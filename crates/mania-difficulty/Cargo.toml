@@ -1,0 +1,8 @@
+[package]
+name = "mania-difficulty"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+mania-parser.workspace = true
+serde.workspace = true
