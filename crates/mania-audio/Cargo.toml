@@ -8,6 +8,10 @@ license.workspace = true
 name = "mania_audio"
 path = "src/lib.rs"
 
+[[bin]]
+name = "mania-audio"
+path = "src/main.rs"
+
 [dependencies]
 serde.workspace = true
 

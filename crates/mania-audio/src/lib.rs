@@ -36,17 +36,29 @@ impl<'a> PcmInput<'a> {
         if frames > MAX_INPUT_FRAMES {
             return Err(AudioError::InvalidConfig("PCM input exceeds frame limit"));
         }
-        let mut mono = Vec::with_capacity(frames);
+        let mut analyzer = StreamingAnalyzer::new(self.sample_rate, config.clone())?;
+        let mut mono = Vec::with_capacity(4096);
         for frame in self.samples.chunks_exact(channels) {
             mono.push(
                 frame
                     .iter()
-                    .map(|v| if v.is_finite() { *v } else { 0.0 })
+                    .map(|v| {
+                        if v.is_finite() {
+                            v.clamp(-1.0, 1.0)
+                        } else {
+                            0.0
+                        }
+                    })
                     .sum::<f32>()
                     / channels as f32,
             );
+            if mono.len() == mono.capacity() {
+                analyzer.push(&mono);
+                mono.clear();
+            }
         }
-        analyze(&mono, self.sample_rate, config)
+        analyzer.push(&mono);
+        Ok(analyzer.finish())
     }
 }
 
@@ -185,7 +197,11 @@ impl StreamingAnalyzer {
     /// Consume any PCM chunk. Non-finite samples are treated as silence.
     pub fn push(&mut self, pcm: &[f32]) {
         for &sample in pcm {
-            self.frame[self.write_index] = if sample.is_finite() { sample } else { 0.0 };
+            self.frame[self.write_index] = if sample.is_finite() {
+                sample.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
             self.write_index = (self.write_index + 1) % self.config.window_size;
             self.total_samples += 1;
             if self.total_samples >= self.config.window_size as u64
