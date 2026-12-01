@@ -1,0 +1,11 @@
+# ManiaForge Replay Interchange v1
+MFR1
+keys=2
+110,0,down
+120,1,down
+130,0,up
+140,1,up
+310,0,down
+510,1,down
+520,1,up
+530,0,up

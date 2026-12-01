@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/mania-parser", "crates/mania-difficulty", "crates/mania-cli", "crates/mania-patterns", "crates/mania-linter", "crates/mania-wasm"]
+members = ["crates/mania-parser", "crates/mania-difficulty", "crates/mania-cli", "crates/mania-patterns", "crates/mania-linter", "crates/mania-wasm", "crates/mania-replay"]
 resolver = "2"
 
 [workspace.package]
