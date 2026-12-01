@@ -53,6 +53,8 @@ pub struct GenerationReport {
     pub density_profile: Vec<DensitySample>,
     #[serde(default)]
     pub provenance: GenerationProvenance,
+    #[serde(default)]
+    pub pattern_targets: Vec<PatternTargetResult>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -99,6 +101,28 @@ pub struct GenerationConfig {
     pub minimum_spacing_ms: u32,
     #[serde(default = "default_patterns")]
     pub patterns: Vec<PatternPrimitive>,
+    #[serde(default)]
+    pub pattern_targets: Vec<PatternTarget>,
+}
+
+/// Desired share of ticks assigned to a primitive. Weights control how strongly
+/// candidate selection favors matching each share.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PatternTarget {
+    pub pattern: PatternPrimitive,
+    pub proportion: f64,
+    #[serde(default = "default_pattern_weight")]
+    pub weight: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PatternTargetResult {
+    pub pattern: PatternPrimitive,
+    pub target_proportion: f64,
+    pub actual_proportion: f64,
+    pub weighted_error: f64,
+    pub unmet: bool,
+    pub relaxed: bool,
 }
 
 /// Stable, versioned input accepted by the JSON command line interface.
@@ -165,6 +189,16 @@ impl GenerationConfig {
         {
             return Err("beat grid needs positive finite timing, beats, and subdivision".into());
         }
+        if self.pattern_targets.iter().any(|target| {
+            !target.proportion.is_finite()
+                || target.proportion < 0.0
+                || !target.weight.is_finite()
+                || target.weight < 0.0
+        }) {
+            return Err(
+                "pattern target proportions and weights must be finite and nonnegative".into(),
+            );
+        }
         if !self.grid.onset_strength.is_empty()
             && self
                 .grid
@@ -213,6 +247,9 @@ fn default_spacing() -> u32 {
 fn default_patterns() -> Vec<PatternPrimitive> {
     vec![PatternPrimitive::Single]
 }
+fn default_pattern_weight() -> f64 {
+    1.0
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PlacementDiagnostic {
@@ -229,10 +266,94 @@ pub struct DetailedGeneration {
     pub diagnostics: Vec<PlacementDiagnostic>,
 }
 
+fn select_pattern_schedule(
+    config: &GenerationConfig,
+    ticks: usize,
+    rng: &mut Rng,
+) -> Vec<PatternPrimitive> {
+    if config.pattern_targets.is_empty() {
+        return (0..ticks)
+            .map(|_| config.patterns[rng.index(config.patterns.len())].clone())
+            .collect();
+    }
+    let mut best = Vec::new();
+    let mut best_score = f64::INFINITY;
+    for _ in 0..32 {
+        let candidate: Vec<_> = (0..ticks)
+            .map(|_| config.patterns[rng.index(config.patterns.len())].clone())
+            .collect();
+        let score = config
+            .pattern_targets
+            .iter()
+            .map(|target| {
+                let actual = if ticks == 0 {
+                    0.0
+                } else {
+                    candidate
+                        .iter()
+                        .filter(|pattern| **pattern == target.pattern)
+                        .count() as f64
+                        / ticks as f64
+                };
+                (actual - target.proportion).abs() * target.weight
+            })
+            .sum::<f64>();
+        if score < best_score {
+            best = candidate;
+            best_score = score;
+        }
+    }
+    best
+}
+
+fn score_pattern_targets(
+    config: &GenerationConfig,
+    diagnostics: &[PlacementDiagnostic],
+    ticks: usize,
+) -> Vec<PatternTargetResult> {
+    config
+        .pattern_targets
+        .iter()
+        .map(|target| {
+            let actual = if ticks == 0 {
+                0.0
+            } else {
+                diagnostics
+                    .iter()
+                    .filter(|diagnostic| {
+                        diagnostic.pattern == target.pattern && diagnostic.placed > 0
+                    })
+                    .count() as f64
+                    / ticks as f64
+            };
+            let capable = config.patterns.contains(&target.pattern)
+                && !(target.pattern == PatternPrimitive::Chord && config.keys < 2)
+                && !(target.pattern == PatternPrimitive::Stream && config.grid.subdivision < 2);
+            let error = (actual - target.proportion).abs();
+            PatternTargetResult {
+                pattern: target.pattern.clone(),
+                target_proportion: target.proportion,
+                actual_proportion: actual,
+                weighted_error: error * target.weight,
+                unmet: actual + f64::EPSILON < target.proportion,
+                relaxed: !capable,
+            }
+        })
+        .collect()
+}
+
 pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration, String> {
     config.validate()?;
     if config.patterns.is_empty() {
         return Err("at least one pattern primitive is required".into());
+    }
+    let target_total: f64 = config
+        .pattern_targets
+        .iter()
+        .map(|target| target.proportion)
+        .sum();
+    if target_total > 1.0 + f64::EPSILON {
+        return Err("pattern target proportions cannot sum to more than one".into());
     }
     let constraints = Constraints {
         keys: config.keys,
@@ -250,10 +371,11 @@ pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration
         .beats
         .saturating_mul(usize::from(config.grid.subdivision));
     let mut rng = Rng(config.seed);
+    let schedule = select_pattern_schedule(config, ticks, &mut rng);
+    let mut rng = Rng(config.seed);
     let mut diagnostics = Vec::new();
     let mut placed = Vec::<HitObject>::new();
-    for tick in 0..ticks {
-        let pattern = &config.patterns[rng.index(config.patterns.len())];
+    for (tick, pattern) in schedule.iter().enumerate() {
         let time = config.grid.start_ms.saturating_add(
             (tick as f64 * config.grid.beat_length_ms / f64::from(config.grid.subdivision)).round()
                 as i64,
@@ -355,6 +477,7 @@ pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration
         .filter(|diagnostic| diagnostic.placed == 0)
         .count();
     report.violations = analyze_constraints(&chart, &constraints, config.grid.beat_length_ms);
+    report.pattern_targets = score_pattern_targets(config, &diagnostics, ticks);
     if chart.hit_objects.len()
         < (config.grid.beats as f64 * config.target_notes_per_beat).round() as usize
     {
@@ -393,6 +516,7 @@ pub fn generate(
         hold_beats: constraints.hold_beats,
         minimum_spacing_ms: 0,
         patterns: default_patterns(),
+        pattern_targets: vec![],
     };
     config.validate()?;
     if !grid.beat_length_ms.is_finite()
@@ -613,6 +737,7 @@ pub fn generate(
                 input_onsets: grid.onset_strength.len(),
                 seed: constraints.seed,
             },
+            pattern_targets: vec![],
         },
     ))
 }
@@ -926,6 +1051,7 @@ mod tests {
             hold_beats: 1.0,
             minimum_spacing_ms: 60,
             patterns: vec![PatternPrimitive::Chord],
+            pattern_targets: vec![],
         };
         let a = generate_detailed(&config).unwrap();
         let b = generate_detailed(&config).unwrap();
@@ -964,6 +1090,7 @@ mod tests {
                 hold_beats: 1.0,
                 minimum_spacing_ms: 0,
                 patterns: vec![PatternPrimitive::Single],
+                pattern_targets: vec![],
             },
         };
         let first = request.generate().unwrap();
@@ -1005,6 +1132,18 @@ mod tests {
             hold_beats: 1.0,
             minimum_spacing_ms: 0,
             patterns: vec![PatternPrimitive::Chord],
+            pattern_targets: vec![
+                PatternTarget {
+                    pattern: PatternPrimitive::Single,
+                    proportion: 0.5,
+                    weight: 2.0,
+                },
+                PatternTarget {
+                    pattern: PatternPrimitive::Chord,
+                    proportion: 0.5,
+                    weight: 1.0,
+                },
+            ],
         };
         let result = generate_detailed(&config).unwrap();
         assert!(result
@@ -1012,6 +1151,9 @@ mod tests {
             .violations
             .iter()
             .any(|v| v.code == "target_density_unmet"));
+        assert!(result.report.pattern_targets[0].unmet);
+        assert!(result.report.pattern_targets[0].relaxed);
+        assert!(result.report.pattern_targets[1].relaxed);
         config.grid.subdivision = 0;
         assert!(config.validate().is_err());
         let request = GenerationRequest {
