@@ -60,6 +60,10 @@ pub struct AnalysisConfig {
     pub max_bpm: f64,
     /// Maximum local-maximum threshold relative to recent mean flux.
     pub peak_sensitivity: f64,
+    /// Number of preceding flux frames used to estimate the local noise floor.
+    pub threshold_history: usize,
+    /// Minimum spectral flux for an onset candidate.
+    pub minimum_flux: f64,
 }
 
 impl Default for AnalysisConfig {
@@ -70,6 +74,8 @@ impl Default for AnalysisConfig {
             min_bpm: 60.0,
             max_bpm: 200.0,
             peak_sensitivity: 1.35,
+            threshold_history: 16,
+            minimum_flux: 1.0e-7,
         }
     }
 }
@@ -81,10 +87,29 @@ pub struct Analysis {
     pub confidence: f64,
     pub beat_positions: Vec<f64>,
     pub onsets: Vec<f64>,
+    pub onset_evidence: Vec<OnsetEvidence>,
     pub tempo_alternatives: Vec<TempoAlternative>,
     pub ambiguity: TempoAmbiguity,
     pub duration_seconds: f64,
     pub sample_rate: u32,
+    pub detector: DetectorSettings,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct DetectorSettings {
+    pub window_size: usize,
+    pub hop_size: usize,
+    pub peak_sensitivity: f64,
+    pub threshold_history: usize,
+    pub minimum_flux: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct OnsetEvidence {
+    pub time_seconds: f64,
+    pub spectral_flux: f64,
+    pub local_threshold: f64,
+    pub prominence: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -132,6 +157,7 @@ pub struct StreamingAnalyzer {
     flux_history: Vec<f32>,
     frame_count: u64,
     onsets: Vec<f64>,
+    onset_evidence: Vec<OnsetEvidence>,
 }
 
 impl StreamingAnalyzer {
@@ -146,9 +172,10 @@ impl StreamingAnalyzer {
             previous_magnitude: vec![0.0; config.window_size],
             fft_real: vec![0.0; config.window_size],
             fft_imag: vec![0.0; config.window_size],
-            flux_history: Vec::with_capacity(3),
+            flux_history: Vec::with_capacity(config.threshold_history + 3),
             frame_count: 0,
             onsets: Vec::new(),
+            onset_evidence: Vec::new(),
             config,
             sample_rate,
             total_samples: 0,
@@ -186,14 +213,15 @@ impl StreamingAnalyzer {
             let baseline = self.flux_history[..length - 2]
                 .iter()
                 .rev()
-                .take(16)
+                .take(self.config.threshold_history)
                 .copied()
                 .sum::<f32>()
-                / (length.saturating_sub(2).min(16) as f32).max(1.0);
+                / (length.saturating_sub(2).min(self.config.threshold_history) as f32).max(1.0);
+            let threshold = (baseline * self.config.peak_sensitivity as f32)
+                .max(self.config.minimum_flux as f32);
             if candidate > self.flux_history[length - 3]
                 && candidate >= flux
-                && candidate > 1.0e-7
-                && candidate > baseline * self.config.peak_sensitivity as f32
+                && candidate > threshold
             {
                 let time = ((self.frame_count.saturating_sub(2)) as f64
                     * self.config.hop_size as f64
@@ -206,9 +234,15 @@ impl StreamingAnalyzer {
                         .is_none_or(|last| time - last >= (60.0 / self.config.max_bpm) * 0.35)
                 {
                     self.onsets.push(time);
+                    self.onset_evidence.push(OnsetEvidence {
+                        time_seconds: time,
+                        spectral_flux: candidate as f64,
+                        local_threshold: threshold as f64,
+                        prominence: (candidate / threshold.max(f32::MIN_POSITIVE)) as f64,
+                    });
                 }
             }
-            if self.flux_history.len() > 18 {
+            if self.flux_history.len() > self.config.threshold_history + 2 {
                 self.flux_history.remove(0);
             }
         }
@@ -217,6 +251,7 @@ impl StreamingAnalyzer {
     pub fn finish(self) -> Analysis {
         estimate(
             self.onsets,
+            self.onset_evidence,
             self.total_samples,
             self.sample_rate,
             &self.config,
@@ -259,6 +294,16 @@ fn validate_config(config: &AnalysisConfig) -> Result<(), AudioError> {
     if !config.peak_sensitivity.is_finite() || config.peak_sensitivity < 0.0 {
         return Err(AudioError::InvalidConfig(
             "peak_sensitivity must be finite and nonnegative",
+        ));
+    }
+    if config.threshold_history == 0 || config.threshold_history > 4096 {
+        return Err(AudioError::InvalidConfig(
+            "threshold_history must be in 1..=4096",
+        ));
+    }
+    if !config.minimum_flux.is_finite() || config.minimum_flux <= 0.0 {
+        return Err(AudioError::InvalidConfig(
+            "minimum_flux must be finite and positive",
         ));
     }
     Ok(())
@@ -331,12 +376,13 @@ fn fft(real: &mut [f32], imag: &mut [f32]) {
 
 fn estimate(
     onsets: Vec<f64>,
+    onset_evidence: Vec<OnsetEvidence>,
     total_samples: u64,
     sample_rate: u32,
     config: &AnalysisConfig,
 ) -> Analysis {
     let duration = total_samples as f64 / sample_rate as f64;
-    let mut candidates = Vec::new();
+    let mut scored_candidates = Vec::new();
     let mut bpm = 0.0;
     let mut best = 0.0;
     for step in 0..=((config.max_bpm - config.min_bpm) * 4.0) as usize {
@@ -345,13 +391,25 @@ fn estimate(
             break;
         }
         let score = tempo_score(&onsets, 60.0 / tempo);
-        candidates.push(TempoAlternative { bpm: tempo, score });
+        scored_candidates.push(TempoAlternative { bpm: tempo, score });
         if score > best {
             best = score;
             bpm = tempo;
         }
     }
-    candidates.sort_by(|left, right| right.score.total_cmp(&left.score));
+    scored_candidates.sort_by(|left, right| right.score.total_cmp(&left.score));
+    let mut candidates: Vec<TempoAlternative> = Vec::new();
+    for candidate in scored_candidates {
+        if candidates
+            .iter()
+            .all(|existing| (existing.bpm - candidate.bpm).abs() >= 2.0)
+        {
+            candidates.push(candidate);
+            if candidates.len() == 5 {
+                break;
+            }
+        }
+    }
     candidates.truncate(5);
     let half = (bpm / 2.0).max(config.min_bpm);
     let double = (bpm * 2.0).min(config.max_bpm);
@@ -377,11 +435,12 @@ fn estimate(
         beats
     };
     Analysis {
-        schema_version: 1,
+        schema_version: 2,
         bpm,
         confidence,
         beat_positions,
         onsets,
+        onset_evidence,
         tempo_alternatives: candidates,
         ambiguity: TempoAmbiguity {
             half_tempo_score: half_score,
@@ -391,6 +450,13 @@ fn estimate(
         },
         duration_seconds: duration,
         sample_rate,
+        detector: DetectorSettings {
+            window_size: config.window_size,
+            hop_size: config.hop_size,
+            peak_sensitivity: config.peak_sensitivity,
+            threshold_history: config.threshold_history,
+            minimum_flux: config.minimum_flux,
+        },
     }
 }
 
@@ -492,7 +558,10 @@ mod tests {
         )
         .unwrap();
         let json = serde_json::to_value(result).unwrap();
-        assert!(json.get("bpm").is_some());
+        assert_eq!(json["schema_version"], 2);
+        assert!(json["detector"]["window_size"].as_u64().is_some());
+        assert!(json["onset_evidence"].as_array().unwrap().len() > 2);
+        assert!(json["tempo_alternatives"].as_array().unwrap().len() > 1);
         assert!(StreamingAnalyzer::new(
             16_000,
             AnalysisConfig {
@@ -501,5 +570,24 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn detector_configuration_changes_onset_evidence() {
+        let pcm = clicks(120.0, 0.0, 4.0, 0.0);
+        let config = AnalysisConfig {
+            window_size: 512,
+            hop_size: 128,
+            minimum_flux: 1.0e-4,
+            threshold_history: 8,
+            ..AnalysisConfig::default()
+        };
+        let result = analyze(&pcm, 16_000, &config).unwrap();
+        assert_eq!(result.detector.window_size, 512);
+        assert_eq!(result.detector.hop_size, 128);
+        assert!(!result.onset_evidence.is_empty());
+        assert!(result.onset_evidence.iter().all(|evidence| {
+            evidence.spectral_flux >= evidence.local_threshold && evidence.prominence >= 1.0
+        }));
     }
 }
