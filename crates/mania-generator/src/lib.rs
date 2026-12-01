@@ -1,7 +1,7 @@
 use mania_parser::{Chart, DiagnosticCode, HitObject, Metadata, TimingPoint};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct BeatGrid {
     pub start_ms: i64,
     pub beat_length_ms: f64,
@@ -86,6 +86,7 @@ pub struct OnsetCandidate {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct GenerationConfig {
+    pub grid: BeatGrid,
     pub keys: u8,
     pub seed: u64,
     pub target_notes_per_beat: f64,
@@ -94,6 +95,10 @@ pub struct GenerationConfig {
     pub max_hand_imbalance: f64,
     pub hold_probability: f64,
     pub hold_beats: f64,
+    #[serde(default = "default_spacing")]
+    pub minimum_spacing_ms: u32,
+    #[serde(default = "default_patterns")]
+    pub patterns: Vec<PatternPrimitive>,
 }
 
 impl GenerationConfig {
@@ -144,15 +149,6 @@ pub enum PatternPrimitive {
     Stream,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct GenerationConfig {
-    pub grid: BeatGrid,
-    pub constraints: Constraints,
-    #[serde(default = "default_spacing")]
-    pub minimum_spacing_ms: u32,
-    #[serde(default = "default_patterns")]
-    pub patterns: Vec<PatternPrimitive>,
-}
 fn default_spacing() -> u32 {
     0
 }
@@ -179,37 +175,107 @@ pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration
     if config.patterns.is_empty() {
         return Err("at least one pattern primitive is required".into());
     }
-    let (mut chart, report) = generate(&config.grid, &config.constraints)?;
-    let spacing = i64::from(config.minimum_spacing_ms);
+    let constraints = Constraints {
+        keys: config.keys,
+        seed: config.seed,
+        notes_per_beat: config.target_notes_per_beat,
+        max_notes_per_beat: config.max_notes_per_beat,
+        max_jack_ratio: config.max_jack_ratio,
+        max_hand_imbalance: config.max_hand_imbalance,
+        hold_probability: config.hold_probability,
+        hold_beats: config.hold_beats,
+    };
+    let (_, mut report) = generate(&config.grid, &constraints)?;
+    let ticks = config
+        .grid
+        .beats
+        .saturating_mul(usize::from(config.grid.subdivision));
+    let mut rng = Rng(config.seed);
     let mut diagnostics = Vec::new();
-    for (tick, pattern) in config
-        .patterns
-        .iter()
-        .cycle()
-        .take(
-            config
-                .grid
-                .beats
-                .saturating_mul(usize::from(config.grid.subdivision)),
-        )
-        .enumerate()
-    {
+    let mut placed = Vec::<HitObject>::new();
+    for tick in 0..ticks {
+        let pattern = &config.patterns[rng.index(config.patterns.len())];
         let time = config.grid.start_ms.saturating_add(
             (tick as f64 * config.grid.beat_length_ms / f64::from(config.grid.subdivision)).round()
                 as i64,
         );
-        let before = chart.hit_objects.len();
-        chart
-            .hit_objects
-            .retain(|o| o.time < time || o.time.saturating_sub(time) >= spacing);
-        let removed = before - chart.hit_objects.len();
+        let onset = config.grid.onset_strength.get(tick).copied().unwrap_or(1.0);
+        let desired = match pattern {
+            PatternPrimitive::Single => 1,
+            PatternPrimitive::Chord => 2,
+            PatternPrimitive::Stream => {
+                1 + usize::from(tick % usize::from(config.grid.subdivision) != 0)
+            }
+        };
+        let desired = desired.min(config.max_notes_per_beat);
+        if placed
+            .iter()
+            .filter(|p| {
+                p.time >= time.saturating_sub(config.grid.beat_length_ms.round() as i64)
+                    && p.time <= time
+            })
+            .count()
+            >= config.max_notes_per_beat
+            || onset == 0.0
+        {
+            diagnostics.push(PlacementDiagnostic {
+                tick,
+                pattern: pattern.clone(),
+                placed: 0,
+                reason: None,
+            });
+            continue;
+        }
+        let mut accepted = 0;
+        let mut rejected_spacing = false;
+        let mut columns: Vec<usize> = (0..usize::from(config.keys)).collect();
+        for i in (1..columns.len()).rev() {
+            let j = rng.index(i + 1);
+            columns.swap(i, j);
+        }
+        for column in columns.into_iter().take(desired) {
+            if placed.iter().any(|prior| {
+                prior.time != time
+                    && prior.time.abs_diff(time) < u64::from(config.minimum_spacing_ms)
+            }) {
+                rejected_spacing = true;
+                continue;
+            }
+            let object = HitObject {
+                time,
+                end_time: time,
+                column: column as u8,
+                is_hold: false,
+            };
+            placed.push(object);
+            accepted += 1;
+        }
         diagnostics.push(PlacementDiagnostic {
             tick,
             pattern: pattern.clone(),
-            placed: usize::from(chart.hit_objects.iter().any(|o| o.time == time)),
-            reason: (removed > 0).then(|| format!("minimum spacing of {spacing} ms")),
+            placed: accepted,
+            reason: rejected_spacing
+                .then(|| format!("minimum spacing of {} ms", config.minimum_spacing_ms)),
         });
     }
+    let mut chart = Chart {
+        version: 14,
+        keys: constraints.keys,
+        metadata: Metadata {
+            title: "Generated".into(),
+            artist: "".into(),
+            creator: "ManiaForge".into(),
+            version: format!("seed-{}", constraints.seed),
+            source: "".into(),
+        },
+        timing_points: vec![TimingPoint {
+            time: config.grid.start_ms as f64,
+            beat_length: config.grid.beat_length_ms,
+            uninherited: true,
+        }],
+        hit_objects: placed,
+        warnings: vec![],
+    };
     chart.hit_objects.sort_by_key(|o| (o.time, o.column));
     let text = mania_parser::serialize(&chart);
     let parsed = mania_parser::parse(&text)
@@ -217,7 +283,6 @@ pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration
     if parsed != chart {
         return Err("serialized chart did not round-trip".into());
     }
-    let mut report = report;
     report.notes = chart.hit_objects.len();
     Ok(DetailedGeneration {
         chart,
@@ -236,6 +301,7 @@ pub fn generate(
     constraints: &Constraints,
 ) -> Result<(Chart, GenerationReport), String> {
     let config = GenerationConfig {
+        grid: grid.clone(),
         keys: constraints.keys,
         seed: constraints.seed,
         target_notes_per_beat: constraints.notes_per_beat,
@@ -244,6 +310,8 @@ pub fn generate(
         max_hand_imbalance: constraints.max_hand_imbalance,
         hold_probability: constraints.hold_probability,
         hold_beats: constraints.hold_beats,
+        minimum_spacing_ms: 0,
+        patterns: default_patterns(),
     };
     config.validate()?;
     if !grid.beat_length_ms.is_finite()
@@ -755,5 +823,41 @@ mod tests {
             .unwrap()
             .contains("seeded-lane-balance-v1"));
         assert!(mania_parser::parse(&chart_osu(&chart)).is_ok());
+    }
+
+    #[test]
+    fn seeded_patterns_place_chords_and_enforce_spacing_across_adjacent_ticks() {
+        let config = GenerationConfig {
+            grid: BeatGrid {
+                start_ms: 0,
+                beat_length_ms: 100.0,
+                beats: 4,
+                subdivision: 2,
+                onset_strength: vec![],
+            },
+            keys: 4,
+            seed: 9,
+            target_notes_per_beat: 4.0,
+            max_notes_per_beat: 4,
+            max_jack_ratio: 1.0,
+            max_hand_imbalance: 1.0,
+            hold_probability: 0.0,
+            hold_beats: 1.0,
+            minimum_spacing_ms: 60,
+            patterns: vec![PatternPrimitive::Chord],
+        };
+        let a = generate_detailed(&config).unwrap();
+        let b = generate_detailed(&config).unwrap();
+        assert_eq!(a.chart.hit_objects, b.chart.hit_objects);
+        assert!(a.diagnostics.iter().any(|d| d.placed == 2));
+        let times: Vec<_> = a
+            .chart
+            .hit_objects
+            .iter()
+            .map(|o| o.time)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert!(times.windows(2).all(|w| w[1] - w[0] >= 60));
     }
 }
