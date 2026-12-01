@@ -91,7 +91,6 @@ pub fn estimate(chart: &Chart, config: &CalibratedConfig) -> Result<CalibratedAn
         let end_time = start.saturating_add(config.section_ms);
         let mut strain = 0.0;
         let mut hand = 0.0;
-        let mut lane = 0.0;
         let mut pattern = 0.0;
         let begin = at;
         let mut last_lane = None;
@@ -109,13 +108,7 @@ pub fn estimate(chart: &Chart, config: &CalibratedConfig) -> Result<CalibratedAn
                 });
                 let density = (1000.0 / gap).min(20.0);
                 lane_state[ix] = lane_state[ix] * (-gap / config.decay_ms).exp() + density;
-                lane += density;
-                hand += density
-                    * if ix < chart.keys as usize / 2 {
-                        1.0
-                    } else {
-                        1.0
-                    };
+                hand += density;
                 pattern += if last_lane.is_some_and(|prev| prev == ix) {
                     1.0
                 } else {
@@ -177,7 +170,7 @@ pub fn estimate(chart: &Chart, config: &CalibratedConfig) -> Result<CalibratedAn
     if peaks.iter().any(|v| *v > 20.0) {
         uncertainty_flags.push("extreme_profile".into());
     }
-    let uncertainty = (0.08
+    let uncertainty = (0.08_f64
         + if objects.len() < 16 { 0.25 } else { 0.0 }
         + if peaks.iter().any(|v| *v > 20.0) {
             0.20

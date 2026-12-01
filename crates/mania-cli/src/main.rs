@@ -1,4 +1,4 @@
-use mania_difficulty::{analyze, calculate, estimate, CalibratedConfig, DifficultyConfig};
+use mania_difficulty::{calculate, estimate, CalibratedConfig};
 use mania_generator::{convert_osu, generate, BeatGrid, Constraints, UnsupportedPolicy};
 use mania_parser::{parse, Chart};
 use serde::Serialize;
