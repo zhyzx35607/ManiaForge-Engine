@@ -7,6 +7,7 @@ use serde::Serialize;
 use std::fmt;
 
 pub const MAX_INPUT_FRAMES: usize = 100_000_000;
+pub const MAX_ONSETS: usize = 1_000_000;
 /// Supported PCM rates are 8 kHz through 192 kHz.
 pub const MIN_SAMPLE_RATE: u32 = 8_000;
 pub const MAX_SAMPLE_RATE: u32 = 192_000;
@@ -249,7 +250,7 @@ impl StreamingAnalyzer {
         for &sample in pcm {
             if self.total_samples >= MAX_INPUT_FRAMES as u64 {
                 self.exceeded_limit = true;
-                break;
+                return;
             }
             self.frame[self.write_index] = if sample.is_finite() {
                 sample.clamp(-1.0, 1.0)
@@ -323,6 +324,10 @@ impl StreamingAnalyzer {
                         .last()
                         .is_none_or(|last| time - last >= (60.0 / self.config.max_bpm) * 0.35)
                 {
+                    if self.onsets.len() >= MAX_ONSETS {
+                        self.exceeded_limit = true;
+                        return;
+                    }
                     self.onsets.push(time);
                     self.onset_evidence.push(OnsetEvidence {
                         time_seconds: time,
@@ -355,6 +360,16 @@ impl StreamingAnalyzer {
         )
     }
 
+    /// Finish analysis and report if input or onset evidence exceeded its cap.
+    pub fn try_finish(self) -> Result<Analysis, AudioError> {
+        if self.exceeded_limit {
+            return Err(AudioError::InvalidConfig(
+                "PCM input or onset evidence exceeds limit",
+            ));
+        }
+        Ok(self.finish())
+    }
+
     pub fn exceeded_limit(&self) -> bool {
         self.exceeded_limit
     }
@@ -371,7 +386,7 @@ pub fn analyze(
     }
     let mut analyzer = StreamingAnalyzer::new(sample_rate, config.clone())?;
     analyzer.push(pcm);
-    Ok(analyzer.finish())
+    analyzer.try_finish()
 }
 
 fn validate_config(config: &AnalysisConfig) -> Result<(), AudioError> {
