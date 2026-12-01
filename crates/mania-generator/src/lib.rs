@@ -45,6 +45,82 @@ pub struct GenerationReport {
     pub repaired: usize,
     pub hand_balance: [f64; 2],
     pub max_density: usize,
+    /// Human-readable constraint failures in the final chart. Generation can still
+    /// return a chart when a target is infeasible; callers can inspect these.
+    #[serde(default)]
+    pub violations: Vec<ConstraintViolation>,
+    #[serde(default)]
+    pub density_profile: Vec<DensitySample>,
+    #[serde(default)]
+    pub provenance: GenerationProvenance,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GenerationProvenance {
+    pub algorithm: String,
+    pub schema_version: u8,
+    pub input_onsets: usize,
+    pub seed: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConstraintViolation {
+    pub code: String,
+    pub message: String,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct DensitySample {
+    pub beat: usize,
+    pub notes: usize,
+}
+
+/// Event candidate suitable for feeding the generator independently of audio
+/// analysis. Times are absolute milliseconds and strengths must be nonnegative.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct OnsetCandidate {
+    pub time_ms: i64,
+    pub strength: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GenerationConfig {
+    pub keys: u8,
+    pub seed: u64,
+    pub target_notes_per_beat: f64,
+    pub max_notes_per_beat: usize,
+    pub max_jack_ratio: f64,
+    pub max_hand_imbalance: f64,
+    pub hold_probability: f64,
+    pub hold_beats: f64,
+}
+
+impl GenerationConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=18).contains(&self.keys) {
+            return Err("keys must be between 1 and 18".into());
+        }
+        for (name, value) in [
+            ("target_notes_per_beat", self.target_notes_per_beat),
+            ("max_jack_ratio", self.max_jack_ratio),
+            ("max_hand_imbalance", self.max_hand_imbalance),
+            ("hold_probability", self.hold_probability),
+            ("hold_beats", self.hold_beats),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                return Err(format!("{name} must be finite and nonnegative"));
+            }
+        }
+        if self.max_jack_ratio > 1.0
+            || self.max_hand_imbalance > 1.0
+            || self.hold_probability > 1.0
+            || self.target_notes_per_beat > self.max_notes_per_beat as f64
+        {
+            return Err("constraint ratios must be at most one and target density cannot exceed maximum density".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -64,33 +140,23 @@ pub fn generate(
     grid: &BeatGrid,
     constraints: &Constraints,
 ) -> Result<(Chart, GenerationReport), String> {
-    if !(1..=18).contains(&constraints.keys) {
-        return Err("keys must be between 1 and 18".into());
-    }
+    let config = GenerationConfig {
+        keys: constraints.keys,
+        seed: constraints.seed,
+        target_notes_per_beat: constraints.notes_per_beat,
+        max_notes_per_beat: constraints.max_notes_per_beat,
+        max_jack_ratio: constraints.max_jack_ratio,
+        max_hand_imbalance: constraints.max_hand_imbalance,
+        hold_probability: constraints.hold_probability,
+        hold_beats: constraints.hold_beats,
+    };
+    config.validate()?;
     if !grid.beat_length_ms.is_finite()
         || grid.beat_length_ms <= 0.0
         || grid.beats == 0
         || grid.subdivision == 0
     {
         return Err("beat grid needs positive finite timing, beats, and subdivision".into());
-    }
-    for (name, value) in [
-        ("notes_per_beat", constraints.notes_per_beat),
-        ("max_jack_ratio", constraints.max_jack_ratio),
-        ("max_hand_imbalance", constraints.max_hand_imbalance),
-        ("hold_probability", constraints.hold_probability),
-        ("hold_beats", constraints.hold_beats),
-    ] {
-        if !value.is_finite() || value < 0.0 {
-            return Err(format!("{name} must be finite and nonnegative"));
-        }
-    }
-    if constraints.max_jack_ratio > 1.0
-        || constraints.max_hand_imbalance > 1.0
-        || constraints.hold_probability > 1.0
-        || constraints.notes_per_beat > constraints.max_notes_per_beat as f64
-    {
-        return Err("constraint ratios must be at most one and target density cannot exceed maximum density".into());
     }
     if !grid.onset_strength.is_empty()
         && grid
@@ -122,7 +188,7 @@ pub fn generate(
         let density = objects
             .iter()
             .filter(|n| {
-                n.time >= time.saturating_sub(grid.beat_length_ms.round() as i64) && n.time < time
+                n.time >= time.saturating_sub(grid.beat_length_ms.round() as i64) && n.time <= time
             })
             .count();
         if density >= constraints.max_notes_per_beat {
@@ -133,6 +199,9 @@ pub fn generate(
         let mut candidates: Vec<usize> = (0..usize::from(constraints.keys))
             .filter(|&column| {
                 previous_column != Some(column as u8)
+                    && !objects
+                        .iter()
+                        .any(|object| object.time == time && object.column as usize == column)
                     && !objects.iter().any(|object| {
                         object.column as usize == column && object.is_hold && object.end_time > time
                     })
@@ -161,15 +230,28 @@ pub fn generate(
         }
         if candidates.is_empty() {
             candidates = (0..usize::from(constraints.keys))
-                .filter(|&c| previous_column != Some(c as u8))
+                .filter(|&c| {
+                    previous_column != Some(c as u8)
+                        && !objects
+                            .iter()
+                            .any(|object| object.time == time && object.column as usize == c)
+                })
                 .collect();
+        }
+        if candidates.is_empty() {
+            repaired += 1;
+            continue;
         }
         let col = candidates[rng.index(candidates.len())];
         let hold = constraints.hold_probability > 0.0
             && rng.unit() < constraints.hold_probability
             && constraints.hold_beats > 0.0;
+        let chart_end = grid
+            .start_ms
+            .saturating_add((grid.beats as f64 * grid.beat_length_ms).round() as i64);
         let end_time = if hold {
             time.saturating_add((grid.beat_length_ms * constraints.hold_beats).round() as i64)
+                .min(chart_end.max(time))
         } else {
             time
         };
@@ -216,10 +298,6 @@ pub fn generate(
             repaired += 1;
         }
     }
-    if objects.len() > target {
-        objects.truncate(target);
-        repaired += 1;
-    }
     let total = left + right;
     let balance = if total == 0 {
         [0.5, 0.5]
@@ -244,6 +322,22 @@ pub fn generate(
         hit_objects: objects,
         warnings: vec![],
     };
+    let density_profile: Vec<DensitySample> = (0..grid.beats)
+        .map(|beat| {
+            let start = grid
+                .start_ms
+                .saturating_add((beat as f64 * grid.beat_length_ms).round() as i64);
+            let end = start.saturating_add(grid.beat_length_ms.round() as i64);
+            DensitySample {
+                beat,
+                notes: chart
+                    .hit_objects
+                    .iter()
+                    .filter(|o| o.time >= start && o.time < end)
+                    .count(),
+            }
+        })
+        .collect();
     let max_density = chart
         .hit_objects
         .iter()
@@ -267,6 +361,14 @@ pub fn generate(
             repaired,
             hand_balance: balance,
             max_density,
+            violations: analyze_constraints(&chart, constraints, grid.beat_length_ms),
+            density_profile,
+            provenance: GenerationProvenance {
+                algorithm: "seeded-lane-balance-v1".into(),
+                schema_version: 1,
+                input_onsets: grid.onset_strength.len(),
+                seed: constraints.seed,
+            },
         },
     ))
 }
@@ -287,6 +389,82 @@ pub fn validate_and_repair(chart: &mut Chart) -> usize {
         .hit_objects
         .dedup_by(|a, b| a.time == b.time && a.column == b.column);
     before - chart.hit_objects.len()
+}
+
+/// Recomputes auditable hard-constraint violations and density against a chart.
+pub fn analyze_constraints(
+    chart: &Chart,
+    constraints: &Constraints,
+    beat_ms: f64,
+) -> Vec<ConstraintViolation> {
+    let mut violations = Vec::new();
+    let invalid_lanes = chart
+        .hit_objects
+        .iter()
+        .filter(|o| o.column >= chart.keys)
+        .count();
+    if invalid_lanes > 0 {
+        violations.push(ConstraintViolation {
+            code: "lane_out_of_range".into(),
+            message: "notes use a lane outside the chart key count".into(),
+            count: invalid_lanes,
+        });
+    }
+    let bad_timing = chart
+        .hit_objects
+        .iter()
+        .filter(|o| o.end_time < o.time)
+        .count()
+        + chart
+            .hit_objects
+            .windows(2)
+            .filter(|w| w[0].time > w[1].time)
+            .count();
+    if bad_timing > 0 {
+        violations.push(ConstraintViolation {
+            code: "invalid_timing".into(),
+            message: "notes are not time ordered or a hold ends before it starts".into(),
+            count: bad_timing,
+        });
+    }
+    if beat_ms.is_finite() && beat_ms > 0.0 {
+        let max_density = chart
+            .hit_objects
+            .iter()
+            .map(|o| {
+                chart
+                    .hit_objects
+                    .iter()
+                    .filter(|n| n.time >= o.time && (n.time as f64) < o.time as f64 + beat_ms)
+                    .count()
+            })
+            .max()
+            .unwrap_or(0);
+        if max_density > constraints.max_notes_per_beat {
+            violations.push(ConstraintViolation {
+                code: "density_exceeded".into(),
+                message: "a beat-length window exceeds the maximum note density".into(),
+                count: max_density,
+            });
+        }
+    }
+    let hold_violations = chart
+        .hit_objects
+        .iter()
+        .filter(|o| {
+            o.is_hold
+                && (o.end_time <= o.time
+                    || o.end_time as f64 - o.time as f64 > beat_ms * constraints.hold_beats + 1.0)
+        })
+        .count();
+    if hold_violations > 0 {
+        violations.push(ConstraintViolation {
+            code: "hold_constraint".into(),
+            message: "hold duration is zero or exceeds the configured maximum".into(),
+            count: hold_violations,
+        });
+    }
+    violations
 }
 
 /// Converts osu!mania text to a chart and reports unsupported hit-object event lines.
@@ -378,13 +556,15 @@ mod tests {
             notes_per_beat: 1.5,
             ..Constraints::default()
         };
-        let (a, _) = generate(&grid, &c).unwrap();
+        let (a, report) = generate(&grid, &c).unwrap();
         let (b, _) = generate(&grid, &c).unwrap();
         assert_eq!(a, b);
         assert!(a
             .hit_objects
             .windows(2)
             .all(|w| (w[0].time, w[0].column) <= (w[1].time, w[1].column)));
+        assert!(a.hit_objects.iter().all(|o| o.column < a.keys));
+        assert!(report.violations.is_empty());
     }
     #[test]
     fn conversion_reports_unsupported_spinner_and_preserves_timing_metadata() {
