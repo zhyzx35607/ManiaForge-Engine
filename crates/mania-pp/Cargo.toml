@@ -1,0 +1,17 @@
+[package]
+name = "mania-pp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "mania-pp"
+path = "src/main.rs"
+
+[[bench]]
+name = "profiles"
+harness = false
