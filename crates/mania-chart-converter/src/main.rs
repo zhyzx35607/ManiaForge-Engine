@@ -1,11 +1,15 @@
-use mania_chart_convert::{
+use mania_chart_converter::{
     convert, export, import, normalize, round_trip_diff, summarize, Format, LossPolicy, Severity,
 };
-use std::{env, fs};
+use std::{
+    env,
+    fs::{self, File},
+    io::Read,
+};
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("mania-chart-convert: {error}");
+        eprintln!("mania-chart-converter: {error}");
         std::process::exit(2);
     }
 }
@@ -13,10 +17,17 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
-        return Err("usage: mania-chart-convert detect|validate|parse|normalize|summary|round-trip-diff INPUT [--from osu|json] [--output FILE] [--report FILE] | convert INPUT --to osu|json [--from osu|json] [--strict] [--output FILE] [--report FILE]".into());
+        return Err("usage: mania-chart-converter detect|validate|parse|normalize|summary|round-trip-diff INPUT [--from osu|json] [--output FILE] [--report FILE] | convert INPUT --to osu|json [--from osu|json] [--strict] [--output FILE] [--report FILE]".into());
     }
     let command = args[1].as_str();
-    let input = fs::read_to_string(&args[2])?;
+    let mut bytes = Vec::new();
+    File::open(&args[2])?
+        .take((mania_parser::MAX_INPUT_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > mania_parser::MAX_INPUT_BYTES {
+        return Err(format!("input exceeds {} byte limit", mania_parser::MAX_INPUT_BYTES).into());
+    }
+    let input = String::from_utf8(bytes)?;
     let from = option(&args[3..], "--from")
         .map(str::parse)
         .transpose()?
@@ -124,7 +135,7 @@ mod tests {
         let mut expected = report.chart;
         expected.normalize();
         let output = serde_json::to_string_pretty(&expected).unwrap();
-        let actual: mania_chart_convert::CanonicalChart = serde_json::from_str(&output).unwrap();
+        let actual: mania_chart_converter::CanonicalChart = serde_json::from_str(&output).unwrap();
         assert_eq!(actual, expected);
         assert_eq!(actual.hit_objects.len(), 2);
     }

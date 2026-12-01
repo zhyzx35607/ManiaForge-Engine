@@ -52,7 +52,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mania-chart-convert"
+name = "mania-chart-converter"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
@@ -163,16 +163,6 @@ name = "mania-replay"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mania-replay-analysis"
-version = "0.1.0"
-dependencies = [
- "mania-parser",
- "mania-replay",
  "serde",
  "serde_json",
 ]

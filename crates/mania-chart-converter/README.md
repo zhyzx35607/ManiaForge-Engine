@@ -1,6 +1,6 @@
-# mania-convert
+# mania-chart-converter
 
-`mania-convert` provides a typed interchange boundary between osu!mania `.osu`
+`mania-chart-converter` provides a typed interchange boundary between osu!mania `.osu`
 text and the ManiaForge chart model (`version`, key count, supported metadata,
 timing points, and tap/hold objects). osu!mania `Mode: 3` and `CircleSize`
 from 1 through 18 are required. Hit-object `x` is mapped to a zero-based lane
@@ -15,7 +15,7 @@ The library exposes `import`, `export`, `convert`, `normalize`, and
 first at ties) and objects by timestamp, lane, end time, then object type.
 The CLI emits JSON for `parse`, `normalize`, `summary`, and `round-trip-diff`. The
 `convert INPUT --to json` operation emits the normalized canonical chart JSON
-(`version`, `keys`, `metadata`, `timing_points`, `hit_objects`, and
+(`version`, `keys`, `lane_geometry`, `metadata`, `timing_points`, `hit_objects`, and
 `provenance`) to stdout or `--output FILE`. Normalized output has an empty
 provenance array. Use `--report FILE` to write the JSON conversion report,
 including diagnostics and source provenance. Without `--report`, the report is
@@ -23,11 +23,11 @@ written to stderr. `--strict` rejects conversions with warning or error
 diagnostics.
 
 ```text
-cargo run -p mania-convert -- parse chart.osu
-cargo run -p mania-convert -- normalize chart.osu --output normalized.json
-cargo run -p mania-convert -- summary chart.osu
-cargo run -p mania-convert -- round-trip-diff chart.osu
-cargo run -p mania-convert -- convert chart.osu --to json --report losses.json
+cargo run -p mania-chart-converter -- parse chart.osu
+cargo run -p mania-chart-converter -- normalize chart.osu --output normalized.json
+cargo run -p mania-chart-converter -- summary chart.osu
+cargo run -p mania-chart-converter -- round-trip-diff chart.osu
+cargo run -p mania-chart-converter -- convert chart.osu --to json --report losses.json
 ```
 
 The supported osu!mania input subset is `Mode: 3` with 1–18 keys, metadata,
@@ -37,6 +37,6 @@ chart; the optional report retains conversion diagnostics and provenance.
 
 ## Canonical JSON format
 
-The second interchange format is the independently specified `maniaforge-chart-json` format: one UTF-8 JSON object with `version` (osu file version), `keys` (1–18), `metadata` (`title`, `artist`, `creator`, `version`, `source` strings), `timing_points` (finite `time` and `beat_length` numbers plus `uninherited` boolean), and `hit_objects` (`time`, `end_time` integer milliseconds, zero-based `column`, and `is_hold` boolean). Holds use inclusive start and end timestamps as represented by the osu!mania parser. Provenance and diagnostics belong to the conversion report and do not affect chart semantics.
+The second interchange format is the independently specified `maniaforge-chart-json` format: one UTF-8 JSON object with `version` (osu file version), `keys` (1–18), `lane_geometry` (`lanes`, `min_x`, and `max_x`; currently osu!'s 0..512 playfield split evenly), `metadata` (`title`, `artist`, `creator`, `version`, `source` strings), `timing_points` (finite `time` and `beat_length` numbers plus `uninherited` boolean), and `hit_objects` (`time`, `end_time` integer milliseconds, zero-based `column`, and `is_hold` boolean). Holds use inclusive start and end timestamps as represented by the osu!mania parser. Provenance and diagnostics belong to the conversion report and do not affect chart semantics.
 
 `round-trip-diff` classifies a cycle as `semantic_equality`, `representational_difference`, or `irrecoverable_loss`. The `equal` field remains as a compatibility convenience. Warning or error diagnostics identify source information outside this canonical subset; diagnostics retain field names and source lines where available.
