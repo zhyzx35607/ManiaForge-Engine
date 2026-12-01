@@ -373,6 +373,55 @@ pub fn generate(
     ))
 }
 
+/// Places explicit onset events on the nearest subdivision before applying the
+/// seeded lane allocator and chart constraints.
+pub fn generate_from_onsets(
+    grid: &BeatGrid,
+    onsets: &[OnsetCandidate],
+    constraints: &Constraints,
+) -> Result<(Chart, GenerationReport), String> {
+    if onsets
+        .iter()
+        .any(|onset| !onset.strength.is_finite() || onset.strength < 0.0)
+    {
+        return Err("onset strengths must be finite and nonnegative".into());
+    }
+    let tick_count = grid.beats.saturating_mul(usize::from(grid.subdivision));
+    let mut strengths = vec![0.0_f64; tick_count];
+    if !grid.beat_length_ms.is_finite() || grid.beat_length_ms <= 0.0 || grid.subdivision == 0 {
+        return Err("beat grid needs positive finite timing and subdivision".into());
+    }
+    for onset in onsets {
+        let relative = (onset.time_ms as f64 - grid.start_ms as f64) / grid.beat_length_ms
+            * f64::from(grid.subdivision);
+        let tick = relative.round();
+        if tick >= 0.0 && tick < tick_count as f64 {
+            let strength = &mut strengths[tick as usize];
+            *strength = strength.max(onset.strength);
+        }
+    }
+    let mut adjusted = grid.clone();
+    adjusted.onset_strength = strengths;
+    let (chart, mut report) = generate(&adjusted, constraints)?;
+    report.provenance.input_onsets = onsets.len();
+    Ok((chart, report))
+}
+
+/// Serializes a generated chart in the workspace's JSON chart schema.
+pub fn chart_json(chart: &Chart) -> Result<String, String> {
+    serde_json::to_string_pretty(chart).map_err(|error| error.to_string())
+}
+
+/// Serializes a generation report as JSON for reproducible batch workflows.
+pub fn report_json(report: &GenerationReport) -> Result<String, String> {
+    serde_json::to_string_pretty(report).map_err(|error| error.to_string())
+}
+
+/// Serializes a chart as an osu!mania .osu file.
+pub fn chart_osu(chart: &Chart) -> String {
+    mania_parser::serialize(chart)
+}
+
 pub fn validate_and_repair(chart: &mut Chart) -> usize {
     chart.hit_objects.retain_mut(|o| {
         if o.column >= chart.keys {
@@ -573,5 +622,43 @@ mod tests {
         assert_eq!(out.dropped_events.len(), 1);
         assert_eq!(out.chart.metadata.title, "Example");
         assert_eq!(out.chart.timing_points.len(), 1);
+    }
+
+    #[test]
+    fn onset_events_are_seeded_and_export_chart_and_report() {
+        let grid = BeatGrid {
+            start_ms: 0,
+            beat_length_ms: 500.0,
+            beats: 8,
+            subdivision: 4,
+            onset_strength: vec![],
+        };
+        let onsets = [
+            OnsetCandidate {
+                time_ms: 0,
+                strength: 1.0,
+            },
+            OnsetCandidate {
+                time_ms: 250,
+                strength: 2.0,
+            },
+            OnsetCandidate {
+                time_ms: 1000,
+                strength: 1.5,
+            },
+        ];
+        let (chart, report) =
+            generate_from_onsets(&grid, &onsets, &Constraints::default()).unwrap();
+        let (repeat, _) = generate_from_onsets(&grid, &onsets, &Constraints::default()).unwrap();
+        assert_eq!(chart, repeat);
+        assert_eq!(report.provenance.input_onsets, onsets.len());
+        assert_eq!(
+            serde_json::from_str::<Chart>(&chart_json(&chart).unwrap()).unwrap(),
+            chart
+        );
+        assert!(report_json(&report)
+            .unwrap()
+            .contains("seeded-lane-balance-v1"));
+        assert!(mania_parser::parse(&chart_osu(&chart)).is_ok());
     }
 }
