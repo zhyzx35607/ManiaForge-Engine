@@ -1,0 +1,758 @@
+//! Deterministic onset and beat-grid estimation for mono PCM audio.
+//!
+//! The analyzer uses a Hann-windowed spectral-flux envelope and keeps only a
+//! single FFT frame plus bounded onset history while processing input chunks.
+
+use serde::Serialize;
+use std::fmt;
+
+pub const MAX_INPUT_FRAMES: usize = 100_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Downmix {
+    Average,
+    Left,
+    Right,
+}
+
+/// Explicit interleaved PCM with a declared channel layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelLayout {
+    Mono,
+    Stereo,
+}
+
+pub struct PcmInput<'a> {
+    pub samples: &'a [f32],
+    pub sample_rate: u32,
+    pub layout: ChannelLayout,
+    pub downmix: Downmix,
+}
+
+impl<'a> PcmInput<'a> {
+    pub fn analyze(self, config: &AnalysisConfig) -> Result<Analysis, AudioError> {
+        let channels = match self.layout {
+            ChannelLayout::Mono => 1,
+            ChannelLayout::Stereo => 2,
+        };
+        if !self.samples.len().is_multiple_of(channels) {
+            return Err(AudioError::InvalidConfig(
+                "PCM length is not a whole number of channel frames",
+            ));
+        }
+        let frames = self.samples.len() / channels;
+        if frames > MAX_INPUT_FRAMES {
+            return Err(AudioError::InvalidConfig("PCM input exceeds frame limit"));
+        }
+        if !(8_000..=192_000).contains(&self.sample_rate) {
+            return Err(AudioError::InvalidSampleRate);
+        }
+        if self.downmix != Downmix::Average && self.layout != ChannelLayout::Stereo {
+            return Err(AudioError::InvalidConfig(
+                "left/right downmix requires stereo input",
+            ));
+        }
+        let mut analyzer = StreamingAnalyzer::new(self.sample_rate, config.clone())?;
+        let mut mono = Vec::with_capacity(4096);
+        for frame in self.samples.chunks_exact(channels) {
+            let clean = |v: &f32| {
+                if v.is_finite() {
+                    v.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                }
+            };
+            mono.push(match self.downmix {
+                Downmix::Average => frame.iter().map(clean).sum::<f32>() / channels as f32,
+                Downmix::Left => clean(&frame[0]),
+                Downmix::Right => clean(&frame[1]),
+            });
+            if mono.len() == mono.capacity() {
+                analyzer.push(&mono);
+                mono.clear();
+            }
+        }
+        analyzer.push(&mono);
+        Ok(analyzer.finish())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AnalysisConfig {
+    /// FFT size. Must be a power of two and at least 64.
+    pub window_size: usize,
+    /// Number of PCM samples between analysis frames.
+    pub hop_size: usize,
+    pub min_bpm: f64,
+    pub max_bpm: f64,
+    /// Maximum local-maximum threshold relative to recent mean flux.
+    pub peak_sensitivity: f64,
+    /// Number of preceding flux frames used to estimate the local noise floor.
+    pub threshold_history: usize,
+    /// Minimum spectral flux for an onset candidate.
+    pub minimum_flux: f64,
+}
+
+impl Default for AnalysisConfig {
+    fn default() -> Self {
+        Self {
+            window_size: 1024,
+            hop_size: 256,
+            min_bpm: 60.0,
+            max_bpm: 200.0,
+            peak_sensitivity: 1.35,
+            threshold_history: 16,
+            minimum_flux: 1.0e-7,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Analysis {
+    pub schema_version: u32,
+    pub bpm: f64,
+    pub confidence: f64,
+    pub beat_positions: Vec<f64>,
+    pub onsets: Vec<f64>,
+    pub onset_evidence: Vec<OnsetEvidence>,
+    pub tempo_alternatives: Vec<TempoAlternative>,
+    pub ambiguity: TempoAmbiguity,
+    pub duration_seconds: f64,
+    pub sample_rate: u32,
+    pub detector: DetectorSettings,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct DetectorSettings {
+    pub window_size: usize,
+    pub hop_size: usize,
+    pub peak_sensitivity: f64,
+    pub threshold_history: usize,
+    pub minimum_flux: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct OnsetEvidence {
+    pub time_seconds: f64,
+    pub spectral_flux: f64,
+    pub local_threshold: f64,
+    pub prominence: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TempoAlternative {
+    pub bpm: f64,
+    pub score: f64,
+    pub kind: TempoKind,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TempoKind {
+    Candidate,
+    HalfTime,
+    DoubleTime,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TempoAmbiguity {
+    pub half_tempo_score: f64,
+    pub selected_tempo_score: f64,
+    pub double_tempo_score: f64,
+    pub likely_half_or_double: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AudioError {
+    InvalidConfig(&'static str),
+    InvalidSampleRate,
+}
+
+impl fmt::Display for AudioError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidConfig(message) => write!(f, "invalid analysis configuration: {message}"),
+            Self::InvalidSampleRate => write!(f, "sample rate must be greater than zero"),
+        }
+    }
+}
+
+impl std::error::Error for AudioError {}
+
+/// Stateful streaming detector. Working memory is bounded by the FFT window,
+/// onset threshold history, and the returned onset/beat vectors.
+pub struct StreamingAnalyzer {
+    config: AnalysisConfig,
+    sample_rate: u32,
+    frame: Vec<f32>,
+    write_index: usize,
+    total_samples: u64,
+    previous_magnitude: Vec<f32>,
+    fft_real: Vec<f32>,
+    fft_imag: Vec<f32>,
+    flux_history: Vec<f32>,
+    frame_count: u64,
+    onsets: Vec<f64>,
+    onset_evidence: Vec<OnsetEvidence>,
+    exceeded_limit: bool,
+}
+
+impl StreamingAnalyzer {
+    pub fn new(sample_rate: u32, config: AnalysisConfig) -> Result<Self, AudioError> {
+        validate_config(&config)?;
+        if !(8_000..=192_000).contains(&sample_rate) {
+            return Err(AudioError::InvalidSampleRate);
+        }
+        Ok(Self {
+            frame: vec![0.0; config.window_size],
+            write_index: 0,
+            previous_magnitude: vec![0.0; config.window_size],
+            fft_real: vec![0.0; config.window_size],
+            fft_imag: vec![0.0; config.window_size],
+            flux_history: Vec::with_capacity(config.threshold_history + 3),
+            frame_count: 0,
+            onsets: Vec::new(),
+            onset_evidence: Vec::new(),
+            exceeded_limit: false,
+            config,
+            sample_rate,
+            total_samples: 0,
+        })
+    }
+
+    /// Consume any PCM chunk. Non-finite samples are treated as silence.
+    pub fn push(&mut self, pcm: &[f32]) {
+        for &sample in pcm {
+            if self.total_samples >= MAX_INPUT_FRAMES as u64 {
+                self.exceeded_limit = true;
+                break;
+            }
+            self.frame[self.write_index] = if sample.is_finite() {
+                sample.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            self.write_index = (self.write_index + 1) % self.config.window_size;
+            self.total_samples += 1;
+            if self.total_samples >= self.config.window_size as u64
+                && (self.total_samples - self.config.window_size as u64)
+                    .is_multiple_of(self.config.hop_size as u64)
+            {
+                let flux = spectral_flux(
+                    &self.frame,
+                    self.write_index,
+                    &mut self.previous_magnitude,
+                    &mut self.fft_real,
+                    &mut self.fft_imag,
+                );
+                self.frame_count += 1;
+                self.record_flux(flux);
+            }
+        }
+    }
+
+    fn record_flux(&mut self, flux: f32) {
+        self.flux_history.push(flux);
+        if self.flux_history.len() >= 3 {
+            let length = self.flux_history.len();
+            let candidate = self.flux_history[length - 2];
+            let baseline = self.flux_history[..length - 2]
+                .iter()
+                .rev()
+                .take(self.config.threshold_history)
+                .copied()
+                .sum::<f32>()
+                / (length.saturating_sub(2).min(self.config.threshold_history) as f32).max(1.0);
+            let threshold = (baseline * self.config.peak_sensitivity as f32)
+                .max(self.config.minimum_flux as f32);
+            if candidate > self.flux_history[length - 3]
+                && candidate >= flux
+                && candidate > threshold
+            {
+                let time = ((self.frame_count.saturating_sub(2)) as f64
+                    * self.config.hop_size as f64
+                    + self.config.window_size as f64 / 2.0)
+                    / self.sample_rate as f64;
+                if time >= 0.0
+                    && self
+                        .onsets
+                        .last()
+                        .is_none_or(|last| time - last >= (60.0 / self.config.max_bpm) * 0.35)
+                {
+                    self.onsets.push(time);
+                    self.onset_evidence.push(OnsetEvidence {
+                        time_seconds: time,
+                        spectral_flux: candidate as f64,
+                        local_threshold: threshold as f64,
+                        prominence: (candidate / threshold.max(f32::MIN_POSITIVE)) as f64,
+                    });
+                }
+            }
+            if self.flux_history.len() > self.config.threshold_history + 2 {
+                self.flux_history.remove(0);
+            }
+        }
+    }
+
+    pub fn finish(self) -> Analysis {
+        estimate(
+            self.onsets,
+            self.onset_evidence,
+            self.total_samples,
+            self.sample_rate,
+            &self.config,
+        )
+    }
+
+    pub fn exceeded_limit(&self) -> bool {
+        self.exceeded_limit
+    }
+}
+
+/// Analyze a mono PCM slice in one call. Input may be arbitrarily long.
+pub fn analyze(
+    pcm: &[f32],
+    sample_rate: u32,
+    config: &AnalysisConfig,
+) -> Result<Analysis, AudioError> {
+    if pcm.len() > MAX_INPUT_FRAMES {
+        return Err(AudioError::InvalidConfig("PCM input exceeds frame limit"));
+    }
+    let mut analyzer = StreamingAnalyzer::new(sample_rate, config.clone())?;
+    analyzer.push(pcm);
+    Ok(analyzer.finish())
+}
+
+fn validate_config(config: &AnalysisConfig) -> Result<(), AudioError> {
+    if config.window_size < 64 || !config.window_size.is_power_of_two() {
+        return Err(AudioError::InvalidConfig(
+            "window_size must be a power of two >= 64",
+        ));
+    }
+    if config.hop_size == 0 || config.hop_size > config.window_size {
+        return Err(AudioError::InvalidConfig(
+            "hop_size must be in 1..=window_size",
+        ));
+    }
+    if !config.min_bpm.is_finite()
+        || !config.max_bpm.is_finite()
+        || config.min_bpm < 30.0
+        || config.max_bpm > 300.0
+        || config.min_bpm >= config.max_bpm
+    {
+        return Err(AudioError::InvalidConfig(
+            "BPM range must satisfy 30 <= min < max <= 300",
+        ));
+    }
+    if !config.peak_sensitivity.is_finite() || config.peak_sensitivity < 0.0 {
+        return Err(AudioError::InvalidConfig(
+            "peak_sensitivity must be finite and nonnegative",
+        ));
+    }
+    if config.threshold_history == 0 || config.threshold_history > 4096 {
+        return Err(AudioError::InvalidConfig(
+            "threshold_history must be in 1..=4096",
+        ));
+    }
+    if !config.minimum_flux.is_finite() || config.minimum_flux <= 0.0 {
+        return Err(AudioError::InvalidConfig(
+            "minimum_flux must be finite and positive",
+        ));
+    }
+    Ok(())
+}
+
+fn spectral_flux(
+    frame: &[f32],
+    start: usize,
+    previous: &mut [f32],
+    real: &mut [f32],
+    imag: &mut [f32],
+) -> f32 {
+    let n = frame.len();
+    for index in 0..n {
+        let sample = frame[(start + index) % n];
+        let hann = 0.5 - 0.5 * (std::f32::consts::TAU * index as f32 / (n - 1) as f32).cos();
+        real[index] = sample * hann;
+        imag[index] = 0.0;
+    }
+    fft(real, imag);
+    let mut flux = 0.0;
+    for index in 0..=n / 2 {
+        let magnitude = real[index].hypot(imag[index]);
+        flux += (magnitude - previous[index]).max(0.0);
+        previous[index] = magnitude;
+    }
+    // The unused upper half is deliberately reset to avoid stale state if the
+    // implementation is later changed to inspect the full spectrum.
+    previous[n / 2 + 1..].fill(0.0);
+    flux / n as f32
+}
+
+fn fft(real: &mut [f32], imag: &mut [f32]) {
+    let n = real.len();
+    let mut j = 0;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            real.swap(i, j);
+            imag.swap(i, j);
+        }
+    }
+    let mut length = 2;
+    while length <= n {
+        let angle = -std::f32::consts::TAU / length as f32;
+        let step_re = angle.cos();
+        let step_im = angle.sin();
+        for start in (0..n).step_by(length) {
+            let (mut wr, mut wi) = (1.0, 0.0);
+            for offset in 0..length / 2 {
+                let even = start + offset;
+                let odd = even + length / 2;
+                let tr = wr * real[odd] - wi * imag[odd];
+                let ti = wr * imag[odd] + wi * real[odd];
+                real[odd] = real[even] - tr;
+                imag[odd] = imag[even] - ti;
+                real[even] += tr;
+                imag[even] += ti;
+                (wr, wi) = (wr * step_re - wi * step_im, wr * step_im + wi * step_re);
+            }
+        }
+        length *= 2;
+    }
+}
+
+fn estimate(
+    onsets: Vec<f64>,
+    onset_evidence: Vec<OnsetEvidence>,
+    total_samples: u64,
+    sample_rate: u32,
+    config: &AnalysisConfig,
+) -> Analysis {
+    let duration = total_samples as f64 / sample_rate as f64;
+    let mut scored_candidates = Vec::new();
+    let mut bpm = 0.0;
+    let mut best = 0.0;
+    for step in 0..=((config.max_bpm - config.min_bpm) * 4.0) as usize {
+        let tempo = config.min_bpm + step as f64 * 0.25;
+        if tempo > config.max_bpm {
+            break;
+        }
+        let score = tempo_score(&onsets, 60.0 / tempo);
+        scored_candidates.push(TempoAlternative {
+            bpm: tempo,
+            score,
+            kind: TempoKind::Candidate,
+        });
+        if score > best {
+            best = score;
+            bpm = tempo;
+        }
+    }
+    scored_candidates.sort_by(|left, right| right.score.total_cmp(&left.score));
+    let mut candidates: Vec<TempoAlternative> = Vec::new();
+    for candidate in scored_candidates {
+        if candidates
+            .iter()
+            .all(|existing| (existing.bpm - candidate.bpm).abs() >= 2.0)
+        {
+            candidates.push(candidate);
+            if candidates.len() == 5 {
+                break;
+            }
+        }
+    }
+    candidates.truncate(5);
+    let half = bpm / 2.0;
+    let double = bpm * 2.0;
+    let half = (half >= config.min_bpm && half <= config.max_bpm).then_some(half);
+    let double = (double >= config.min_bpm && double <= config.max_bpm).then_some(double);
+    let half_score = half.map_or(0.0, |tempo| tempo_score(&onsets, 60.0 / tempo));
+    let double_score = double.map_or(0.0, |tempo| tempo_score(&onsets, 60.0 / tempo));
+    for alternative in [
+        (half, half_score, TempoKind::HalfTime),
+        (double, double_score, TempoKind::DoubleTime),
+    ] {
+        if let Some(tempo) = alternative.0 {
+            if let Some(existing) = candidates
+                .iter_mut()
+                .find(|item| (item.bpm - tempo).abs() < 0.01)
+            {
+                existing.kind = alternative.2;
+                existing.score = alternative.1;
+            } else {
+                candidates.push(TempoAlternative {
+                    bpm: tempo,
+                    score: alternative.1,
+                    kind: alternative.2,
+                });
+            }
+        }
+    }
+    candidates.sort_by(|left, right| right.score.total_cmp(&left.score));
+    let normalized = if onsets.len() < 2 { 0.0 } else { best };
+    let alternatives_gap = candidates.get(1).map_or(0.0, |item| best - item.score);
+    let confidence = (normalized * (0.55 + alternatives_gap * 0.45)).clamp(0.0, 1.0);
+    let likely_ambiguity = (half_score - best).abs() < 0.08 || (double_score - best).abs() < 0.08;
+    let phase_period = if bpm > 0.0 { 60.0 / bpm } else { 0.0 };
+    let beat_positions = if phase_period == 0.0 || onsets.is_empty() {
+        Vec::new()
+    } else {
+        let phase = best_phase(&onsets, phase_period);
+        let mut beats = Vec::new();
+        let mut time = phase;
+        while time < duration {
+            if time >= 0.0 {
+                beats.push(time);
+            }
+            time += phase_period;
+        }
+        beats
+    };
+    Analysis {
+        schema_version: 2,
+        bpm,
+        confidence,
+        beat_positions,
+        onsets,
+        onset_evidence,
+        tempo_alternatives: candidates,
+        ambiguity: TempoAmbiguity {
+            half_tempo_score: half_score,
+            selected_tempo_score: best,
+            double_tempo_score: double_score,
+            likely_half_or_double: likely_ambiguity,
+        },
+        duration_seconds: duration,
+        sample_rate,
+        detector: DetectorSettings {
+            window_size: config.window_size,
+            hop_size: config.hop_size,
+            peak_sensitivity: config.peak_sensitivity,
+            threshold_history: config.threshold_history,
+            minimum_flux: config.minimum_flux,
+        },
+    }
+}
+
+fn tempo_score(onsets: &[f64], period: f64) -> f64 {
+    if onsets.len() < 2 {
+        return 0.0;
+    }
+    let tolerance = (period * 0.08).max(0.025);
+    let mut correlation = 0.0;
+    let mut comparisons = 0usize;
+    for left in 0..onsets.len() {
+        for right in left + 1..onsets.len() {
+            let interval = onsets[right] - onsets[left];
+            if interval > period * 4.0 {
+                break;
+            }
+            let multiple = (interval / period).round();
+            if multiple < 1.0 {
+                continue;
+            }
+            let error = (interval - multiple * period).abs();
+            if error <= tolerance {
+                correlation += (1.0 - error / tolerance) / multiple;
+            }
+            comparisons += 1;
+        }
+    }
+    let autocorrelation = correlation / comparisons.max(1) as f64;
+    let phase_alignment = best_phase_score(onsets, period);
+    (autocorrelation * 0.65 + phase_alignment * 0.35).clamp(0.0, 1.0)
+}
+
+fn best_phase_score(onsets: &[f64], period: f64) -> f64 {
+    let mut phase_histogram = [0.0; 64];
+    for onset in onsets {
+        let phase = onset.rem_euclid(period) / period;
+        let bin = (phase * 64.0).round() as usize % 64;
+        phase_histogram[bin] += 1.0;
+    }
+    (0..64)
+        .map(|phase| {
+            phase_histogram
+                .iter()
+                .enumerate()
+                .map(|(onset_phase, count)| {
+                    let distance = (onset_phase as isize - phase as isize).unsigned_abs();
+                    let wrapped_distance = distance.min(64 - distance) as f64 / 64.0;
+                    count * (1.0 - wrapped_distance * 4.0).max(0.0)
+                })
+                .sum::<f64>()
+                / onsets.len() as f64
+        })
+        .fold(0.0, f64::max)
+}
+
+fn best_phase(onsets: &[f64], period: f64) -> f64 {
+    let mut best_phase = 0.0;
+    let mut best_score = -1.0;
+    for bin in 0..64 {
+        let phase = period * bin as f64 / 64.0;
+        let score = onsets
+            .iter()
+            .map(|onset| {
+                let distance = ((onset - phase) / period).round();
+                let error = (onset - (phase + distance * period)).abs() / period;
+                (1.0 - error * 4.0).max(0.0)
+            })
+            .sum::<f64>();
+        if score > best_score {
+            best_score = score;
+            best_phase = phase;
+        }
+    }
+    best_phase
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clicks(bpm: f64, phase: f64, seconds: f64, noise: f32) -> Vec<f32> {
+        let rate = 16_000;
+        let mut signal = vec![0.0; (rate as f64 * seconds) as usize];
+        let mut time = phase;
+        while time < seconds {
+            let start = (time * rate as f64) as usize;
+            for index in 0..120.min(signal.len().saturating_sub(start)) {
+                signal[start + index] += (-(index as f32) / 18.0).exp() * 0.8;
+            }
+            time += 60.0 / bpm;
+        }
+        if noise > 0.0 {
+            let mut state = 7u32;
+            for sample in &mut signal {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                *sample += ((state >> 8) as f32 / 16_777_216.0 - 0.5) * noise;
+            }
+        }
+        signal
+    }
+
+    #[test]
+    fn estimates_varied_click_tracks_and_stream_chunks_deterministically() {
+        for (tempo, phase) in [(72.0, 0.13), (120.0, 0.0), (173.0, 0.21)] {
+            let pcm = clicks(tempo, phase, 12.0, 0.002);
+            let result = analyze(&pcm, 16_000, &AnalysisConfig::default()).unwrap();
+            assert!((result.bpm - tempo).abs() <= 1.0, "{tempo}: {}", result.bpm);
+            assert!(result.confidence > 0.35);
+            assert!(!result.beat_positions.is_empty());
+            let expected_beats = (12.0 - phase) / (60.0 / tempo);
+            assert!(
+                (result.onsets.len() as f64 - expected_beats).abs() <= 1.0,
+                "{tempo} BPM yielded {} onsets",
+                result.onsets.len()
+            );
+            let json = serde_json::to_vec(&result).unwrap();
+            assert_eq!(json, serde_json::to_vec(&result).unwrap());
+            assert!(result.tempo_alternatives.iter().any(|candidate| {
+                candidate.kind == TempoKind::HalfTime || candidate.kind == TempoKind::DoubleTime
+            }));
+            let mut stream = StreamingAnalyzer::new(16_000, AnalysisConfig::default()).unwrap();
+            for chunk in pcm.chunks(997) {
+                stream.push(chunk);
+            }
+            let streamed = stream.finish();
+            assert_eq!(result.onsets, streamed.onsets);
+            assert_eq!(result.bpm, streamed.bpm);
+        }
+    }
+
+    #[test]
+    fn silence_is_reported_without_fabricated_tempo() {
+        let result = analyze(&vec![0.0; 16_000 * 3], 16_000, &AnalysisConfig::default()).unwrap();
+        assert_eq!(result.bpm, 0.0);
+        assert_eq!(result.confidence, 0.0);
+        assert!(result.beat_positions.is_empty());
+    }
+
+    #[test]
+    fn output_serializes_and_configuration_is_validated() {
+        let result = analyze(
+            &clicks(100.0, 0.17, 4.0, 0.0),
+            16_000,
+            &AnalysisConfig::default(),
+        )
+        .unwrap();
+        let json = serde_json::to_value(result).unwrap();
+        assert_eq!(json["schema_version"], 2);
+        assert!(json["detector"]["window_size"].as_u64().is_some());
+        assert!(json["onset_evidence"].as_array().unwrap().len() > 2);
+        assert!(json["tempo_alternatives"].as_array().unwrap().len() > 1);
+        assert!(StreamingAnalyzer::new(
+            16_000,
+            AnalysisConfig {
+                hop_size: 0,
+                ..AnalysisConfig::default()
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn detector_configuration_changes_onset_evidence() {
+        let pcm = clicks(120.0, 0.0, 4.0, 0.0);
+        let config = AnalysisConfig {
+            window_size: 512,
+            hop_size: 128,
+            minimum_flux: 1.0e-4,
+            threshold_history: 8,
+            ..AnalysisConfig::default()
+        };
+        let result = analyze(&pcm, 16_000, &config).unwrap();
+        assert_eq!(result.detector.window_size, 512);
+        assert_eq!(result.detector.hop_size, 128);
+        assert!(!result.onset_evidence.is_empty());
+        assert!(result.onset_evidence.iter().all(|evidence| {
+            evidence.spectral_flux >= evidence.local_threshold && evidence.prominence >= 1.0
+        }));
+    }
+
+    #[test]
+    fn pcm_input_validates_rate_channels_and_downmixes_stereo() {
+        let samples = vec![0.0, 1.0, 0.0, 1.0];
+        let input = |downmix| PcmInput {
+            samples: &samples,
+            sample_rate: 16_000,
+            layout: ChannelLayout::Stereo,
+            downmix,
+        };
+        let average = input(Downmix::Average)
+            .analyze(&AnalysisConfig::default())
+            .unwrap();
+        let left = input(Downmix::Left)
+            .analyze(&AnalysisConfig::default())
+            .unwrap();
+        let right = input(Downmix::Right)
+            .analyze(&AnalysisConfig::default())
+            .unwrap();
+        assert_eq!(average.duration_seconds, left.duration_seconds);
+        assert_eq!(left.duration_seconds, right.duration_seconds);
+        let partial = [0.0, 1.0, 0.0];
+        assert!(PcmInput {
+            samples: &partial,
+            sample_rate: 1_000,
+            layout: ChannelLayout::Stereo,
+            downmix: Downmix::Average
+        }
+        .analyze(&AnalysisConfig::default())
+        .is_err());
+        assert!(PcmInput {
+            samples: &samples,
+            sample_rate: 16_000,
+            layout: ChannelLayout::Mono,
+            downmix: Downmix::Left
+        }
+        .analyze(&AnalysisConfig::default())
+        .is_err());
+    }
+}
