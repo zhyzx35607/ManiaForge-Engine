@@ -1,4 +1,4 @@
-use mania_audio::{AnalysisConfig, ChannelLayout, PcmInput};
+use mania_audio::{AnalysisConfig, ChannelLayout, Downmix, PcmInput};
 use std::{error::Error, path::Path};
 
 pub fn run(path: &str) -> Result<(), Box<dyn Error>> {
@@ -38,6 +38,7 @@ fn analyze_wav(path: &str) -> Result<mania_audio::Analysis, Box<dyn Error>> {
         samples: &pcm,
         sample_rate: spec.sample_rate,
         layout,
+        downmix: Downmix::Average,
     }
     .analyze(&AnalysisConfig::default())?;
     if samples == 0 {
