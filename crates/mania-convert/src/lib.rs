@@ -317,8 +317,21 @@ pub fn round_trip_diff(input: &str, format: Format) -> Result<RoundTripDiff, Con
     let original = normalize(input, format)?;
     let encoded = export(&original.chart, format)?;
     let after = normalize(&encoded, format)?;
+    let equal = original.chart.to_chart() == after.chart.to_chart();
+    let has_loss = original
+        .diagnostics
+        .iter()
+        .chain(&after.diagnostics)
+        .any(|diagnostic| diagnostic.severity >= Severity::Warning);
     Ok(RoundTripDiff {
-        equal: original.chart.to_chart() == after.chart.to_chart(),
+        classification: if has_loss {
+            RoundTripClassification::IrrecoverableLoss
+        } else if equal {
+            RoundTripClassification::SemanticEquality
+        } else {
+            RoundTripClassification::RepresentationalDifference
+        },
+        equal,
         before: original.chart,
         after: after.chart,
         diagnostics: original
@@ -331,10 +344,19 @@ pub fn round_trip_diff(input: &str, format: Format) -> Result<RoundTripDiff, Con
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct RoundTripDiff {
+    pub classification: RoundTripClassification,
     pub equal: bool,
     pub before: CanonicalChart,
     pub after: CanonicalChart,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoundTripClassification {
+    SemanticEquality,
+    RepresentationalDifference,
+    IrrecoverableLoss,
 }
 
 pub fn export(chart: &CanonicalChart, format: Format) -> Result<String, ConvertError> {

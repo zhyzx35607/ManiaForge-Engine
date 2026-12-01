@@ -33,3 +33,9 @@ The supported osu!mania input subset is `Mode: 3` with 1–18 keys, metadata,
 timing points, and taps or holds. Unrepresented sections, attributes, and
 objects are reported as diagnostics. The JSON output contains the canonical
 chart; the optional report retains conversion diagnostics and provenance.
+
+## Canonical JSON format
+
+The second interchange format is the independently specified `maniaforge-chart-json` format: one UTF-8 JSON object with `version` (osu file version), `keys` (1–18), `metadata` (`title`, `artist`, `creator`, `version`, `source` strings), `timing_points` (finite `time` and `beat_length` numbers plus `uninherited` boolean), and `hit_objects` (`time`, `end_time` integer milliseconds, zero-based `column`, and `is_hold` boolean). Holds use inclusive start and end timestamps as represented by the osu!mania parser. Provenance and diagnostics belong to the conversion report and do not affect chart semantics.
+
+`round-trip-diff` classifies a cycle as `semantic_equality`, `representational_difference`, or `irrecoverable_loss`. The `equal` field remains as a compatibility convenience. Warning or error diagnostics identify source information outside this canonical subset; diagnostics retain field names and source lines where available.
