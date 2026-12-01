@@ -1,0 +1,27 @@
+{
+  "profile": {
+    "lanes": 4,
+    "seed": 271828,
+    "beat_length_ms": 500.0,
+    "start_ms": 0,
+    "beats": 4,
+    "subdivision": 4,
+    "target_notes_per_beat": 1.0,
+    "max_notes_per_beat": 2,
+    "minimum_spacing_ms": 100,
+    "difficulty": 0.8,
+    "allowed_patterns": ["single", "chord"]
+  },
+  "onsets": [
+    {"time_ms": 0, "strength": 1.0},
+    {"time_ms": 125, "strength": 0.8},
+    {"time_ms": 250, "strength": 1.2},
+    {"time_ms": 375, "strength": 0.9},
+    {"time_ms": 500, "strength": 1.1},
+    {"time_ms": 750, "strength": 1.4},
+    {"time_ms": 1000, "strength": 0.7},
+    {"time_ms": 1250, "strength": 1.3},
+    {"time_ms": 1500, "strength": 1.0},
+    {"time_ms": 1750, "strength": 1.5}
+  ]
+}

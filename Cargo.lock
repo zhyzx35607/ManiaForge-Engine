@@ -58,15 +58,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mania-convert"
-version = "0.1.0"
-dependencies = [
- "mania-parser",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mania-difficulty"
 version = "0.1.0"
 dependencies = [
@@ -77,18 +68,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-event-index"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "mania-generator"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mania-judgement"
-version = "0.1.0"
-dependencies = [
+ "mania-validation",
  "serde",
  "serde_json",
 ]
@@ -122,6 +113,8 @@ dependencies = [
 name = "mania-pp"
 version = "0.1.0"
 dependencies = [
+ "mania-difficulty",
+ "mania-parser",
  "serde",
  "serde_json",
 ]
@@ -140,6 +133,16 @@ name = "mania-replay"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-replay-analysis"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "mania-replay",
  "serde",
  "serde_json",
 ]

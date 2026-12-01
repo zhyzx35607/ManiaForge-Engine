@@ -38,7 +38,7 @@ impl Default for Constraints {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct GenerationReport {
     pub seed: u64,
     pub notes: usize,
@@ -53,6 +53,8 @@ pub struct GenerationReport {
     pub density_profile: Vec<DensitySample>,
     #[serde(default)]
     pub provenance: GenerationProvenance,
+    #[serde(default)]
+    pub pattern_targets: Vec<PatternTargetResult>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -99,6 +101,62 @@ pub struct GenerationConfig {
     pub minimum_spacing_ms: u32,
     #[serde(default = "default_patterns")]
     pub patterns: Vec<PatternPrimitive>,
+    #[serde(default)]
+    pub pattern_targets: Vec<PatternTarget>,
+}
+
+/// Desired share of ticks assigned to a primitive. Weights control how strongly
+/// candidate selection favors matching each share.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PatternTarget {
+    pub pattern: PatternPrimitive,
+    pub proportion: f64,
+    #[serde(default = "default_pattern_weight")]
+    pub weight: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PatternTargetResult {
+    pub pattern: PatternPrimitive,
+    pub target_proportion: f64,
+    pub actual_proportion: f64,
+    pub weighted_error: f64,
+    pub unmet: bool,
+    pub relaxed: bool,
+}
+
+/// Stable, versioned input accepted by the JSON command line interface.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GenerationRequest {
+    pub schema_version: u8,
+    pub config: GenerationConfig,
+}
+
+/// Stable output containing the generated chart, diagnostics, and scored targets.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GenerationResult {
+    pub schema_version: u8,
+    pub chart: Chart,
+    pub report: GenerationReport,
+    pub diagnostics: Vec<PlacementDiagnostic>,
+}
+
+impl GenerationRequest {
+    pub fn generate(&self) -> Result<GenerationResult, String> {
+        if self.schema_version != 1 {
+            return Err(format!(
+                "unsupported generation request schema version {}",
+                self.schema_version
+            ));
+        }
+        let generated = generate_detailed(&self.config)?;
+        Ok(GenerationResult {
+            schema_version: 1,
+            chart: generated.chart,
+            report: generated.report,
+            diagnostics: generated.diagnostics,
+        })
+    }
 }
 
 impl GenerationConfig {
@@ -123,6 +181,40 @@ impl GenerationConfig {
             || self.target_notes_per_beat > self.max_notes_per_beat as f64
         {
             return Err("constraint ratios must be at most one and target density cannot exceed maximum density".into());
+        }
+        if !self.grid.beat_length_ms.is_finite()
+            || self.grid.beat_length_ms <= 0.0
+            || self.grid.beats == 0
+            || self.grid.subdivision == 0
+        {
+            return Err("beat grid needs positive finite timing, beats, and subdivision".into());
+        }
+        if self.pattern_targets.iter().any(|target| {
+            !target.proportion.is_finite()
+                || target.proportion < 0.0
+                || !target.weight.is_finite()
+                || target.weight < 0.0
+        }) {
+            return Err(
+                "pattern target proportions and weights must be finite and nonnegative".into(),
+            );
+        }
+        if !self.grid.onset_strength.is_empty()
+            && self
+                .grid
+                .onset_strength
+                .iter()
+                .any(|value| !value.is_finite() || *value < 0.0)
+        {
+            return Err("onset strengths must be finite and nonnegative".into());
+        }
+        let ticks = self
+            .grid
+            .beats
+            .checked_mul(usize::from(self.grid.subdivision))
+            .ok_or_else(|| "beat grid tick count overflows".to_owned())?;
+        if !self.grid.onset_strength.is_empty() && self.grid.onset_strength.len() != ticks {
+            return Err("onset strength count must match beat grid ticks".into());
         }
         Ok(())
     }
@@ -155,6 +247,9 @@ fn default_spacing() -> u32 {
 fn default_patterns() -> Vec<PatternPrimitive> {
     vec![PatternPrimitive::Single]
 }
+fn default_pattern_weight() -> f64 {
+    1.0
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PlacementDiagnostic {
@@ -171,9 +266,94 @@ pub struct DetailedGeneration {
     pub diagnostics: Vec<PlacementDiagnostic>,
 }
 
+fn select_pattern_schedule(
+    config: &GenerationConfig,
+    ticks: usize,
+    rng: &mut Rng,
+) -> Vec<PatternPrimitive> {
+    if config.pattern_targets.is_empty() {
+        return (0..ticks)
+            .map(|_| config.patterns[rng.index(config.patterns.len())].clone())
+            .collect();
+    }
+    let mut best = Vec::new();
+    let mut best_score = f64::INFINITY;
+    for _ in 0..32 {
+        let candidate: Vec<_> = (0..ticks)
+            .map(|_| config.patterns[rng.index(config.patterns.len())].clone())
+            .collect();
+        let score = config
+            .pattern_targets
+            .iter()
+            .map(|target| {
+                let actual = if ticks == 0 {
+                    0.0
+                } else {
+                    candidate
+                        .iter()
+                        .filter(|pattern| **pattern == target.pattern)
+                        .count() as f64
+                        / ticks as f64
+                };
+                (actual - target.proportion).abs() * target.weight
+            })
+            .sum::<f64>();
+        if score < best_score {
+            best = candidate;
+            best_score = score;
+        }
+    }
+    best
+}
+
+fn score_pattern_targets(
+    config: &GenerationConfig,
+    diagnostics: &[PlacementDiagnostic],
+    ticks: usize,
+) -> Vec<PatternTargetResult> {
+    config
+        .pattern_targets
+        .iter()
+        .map(|target| {
+            let actual = if ticks == 0 {
+                0.0
+            } else {
+                diagnostics
+                    .iter()
+                    .filter(|diagnostic| {
+                        diagnostic.pattern == target.pattern && diagnostic.placed > 0
+                    })
+                    .count() as f64
+                    / ticks as f64
+            };
+            let capable = config.patterns.contains(&target.pattern)
+                && !(target.pattern == PatternPrimitive::Chord && config.keys < 2)
+                && !(target.pattern == PatternPrimitive::Stream && config.grid.subdivision < 2);
+            let error = (actual - target.proportion).abs();
+            PatternTargetResult {
+                pattern: target.pattern.clone(),
+                target_proportion: target.proportion,
+                actual_proportion: actual,
+                weighted_error: error * target.weight,
+                unmet: actual + f64::EPSILON < target.proportion,
+                relaxed: !capable,
+            }
+        })
+        .collect()
+}
+
 pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration, String> {
+    config.validate()?;
     if config.patterns.is_empty() {
         return Err("at least one pattern primitive is required".into());
+    }
+    let target_total: f64 = config
+        .pattern_targets
+        .iter()
+        .map(|target| target.proportion)
+        .sum();
+    if target_total > 1.0 + f64::EPSILON {
+        return Err("pattern target proportions cannot sum to more than one".into());
     }
     let constraints = Constraints {
         keys: config.keys,
@@ -191,10 +371,11 @@ pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration
         .beats
         .saturating_mul(usize::from(config.grid.subdivision));
     let mut rng = Rng(config.seed);
+    let schedule = select_pattern_schedule(config, ticks, &mut rng);
+    let mut rng = Rng(config.seed);
     let mut diagnostics = Vec::new();
     let mut placed = Vec::<HitObject>::new();
-    for tick in 0..ticks {
-        let pattern = &config.patterns[rng.index(config.patterns.len())];
+    for (tick, pattern) in schedule.iter().enumerate() {
         let time = config.grid.start_ms.saturating_add(
             (tick as f64 * config.grid.beat_length_ms / f64::from(config.grid.subdivision)).round()
                 as i64,
@@ -207,7 +388,13 @@ pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration
                 1 + usize::from(tick % usize::from(config.grid.subdivision) != 0)
             }
         };
-        let desired = desired.min(config.max_notes_per_beat);
+        let desired = desired
+            .min(config.max_notes_per_beat)
+            .min(usize::from(config.keys));
+        let target_remaining =
+            (config.grid.beats as f64 * config.target_notes_per_beat).round() as usize;
+        let already_placed = placed.len();
+        let desired = desired.min(target_remaining.saturating_sub(already_placed));
         if placed
             .iter()
             .filter(|p| {
@@ -217,6 +404,7 @@ pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration
             .count()
             >= config.max_notes_per_beat
             || onset == 0.0
+            || desired == 0
         {
             diagnostics.push(PlacementDiagnostic {
                 tick,
@@ -284,6 +472,22 @@ pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration
         return Err("serialized chart did not round-trip".into());
     }
     report.notes = chart.hit_objects.len();
+    report.repaired = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.placed == 0)
+        .count();
+    report.violations = analyze_constraints(&chart, &constraints, config.grid.beat_length_ms);
+    report.pattern_targets = score_pattern_targets(config, &diagnostics, ticks);
+    if chart.hit_objects.len()
+        < (config.grid.beats as f64 * config.target_notes_per_beat).round() as usize
+    {
+        report.violations.push(ConstraintViolation {
+            code: "target_density_unmet".into(),
+            message: "placement constraints prevented reaching target note density".into(),
+            count: ((config.grid.beats as f64 * config.target_notes_per_beat).round() as usize)
+                .saturating_sub(chart.hit_objects.len()),
+        });
+    }
     Ok(DetailedGeneration {
         chart,
         report,
@@ -312,6 +516,7 @@ pub fn generate(
         hold_beats: constraints.hold_beats,
         minimum_spacing_ms: 0,
         patterns: default_patterns(),
+        pattern_targets: vec![],
     };
     config.validate()?;
     if !grid.beat_length_ms.is_finite()
@@ -532,6 +737,7 @@ pub fn generate(
                 input_onsets: grid.onset_strength.len(),
                 seed: constraints.seed,
             },
+            pattern_targets: vec![],
         },
     ))
 }
@@ -845,6 +1051,7 @@ mod tests {
             hold_beats: 1.0,
             minimum_spacing_ms: 60,
             patterns: vec![PatternPrimitive::Chord],
+            pattern_targets: vec![],
         };
         let a = generate_detailed(&config).unwrap();
         let b = generate_detailed(&config).unwrap();
@@ -859,5 +1066,100 @@ mod tests {
             .into_iter()
             .collect();
         assert!(times.windows(2).all(|w| w[1] - w[0] >= 60));
+    }
+
+    #[test]
+    fn versioned_json_request_is_reproducible_and_structurally_valid() {
+        let request = GenerationRequest {
+            schema_version: 1,
+            config: GenerationConfig {
+                grid: BeatGrid {
+                    start_ms: -250,
+                    beat_length_ms: 500.0,
+                    beats: 8,
+                    subdivision: 4,
+                    onset_strength: vec![],
+                },
+                keys: 4,
+                seed: 77,
+                target_notes_per_beat: 1.0,
+                max_notes_per_beat: 3,
+                max_jack_ratio: 0.5,
+                max_hand_imbalance: 0.5,
+                hold_probability: 0.0,
+                hold_beats: 1.0,
+                minimum_spacing_ms: 0,
+                patterns: vec![PatternPrimitive::Single],
+                pattern_targets: vec![],
+            },
+        };
+        let first = request.generate().unwrap();
+        let second = request.generate().unwrap();
+        assert_eq!(
+            serde_json::to_vec(&first).unwrap(),
+            serde_json::to_vec(&second).unwrap()
+        );
+        assert!(mania_validation::validate(
+            &first.chart,
+            &mania_validation::ValidationConfig::default()
+        )
+        .findings
+        .is_empty());
+        assert_eq!(
+            serde_json::from_str::<GenerationRequest>(&serde_json::to_string(&request).unwrap())
+                .unwrap(),
+            request
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_grid_and_reports_relaxed_pattern_target() {
+        let mut config = GenerationConfig {
+            grid: BeatGrid {
+                start_ms: 0,
+                beat_length_ms: 500.0,
+                beats: 4,
+                subdivision: 2,
+                onset_strength: vec![],
+            },
+            keys: 1,
+            seed: 1,
+            target_notes_per_beat: 2.0,
+            max_notes_per_beat: 2,
+            max_jack_ratio: 1.0,
+            max_hand_imbalance: 1.0,
+            hold_probability: 0.0,
+            hold_beats: 1.0,
+            minimum_spacing_ms: 0,
+            patterns: vec![PatternPrimitive::Chord],
+            pattern_targets: vec![
+                PatternTarget {
+                    pattern: PatternPrimitive::Single,
+                    proportion: 0.5,
+                    weight: 2.0,
+                },
+                PatternTarget {
+                    pattern: PatternPrimitive::Chord,
+                    proportion: 0.5,
+                    weight: 1.0,
+                },
+            ],
+        };
+        let result = generate_detailed(&config).unwrap();
+        assert!(result
+            .report
+            .violations
+            .iter()
+            .any(|v| v.code == "target_density_unmet"));
+        assert!(result.report.pattern_targets[0].unmet);
+        assert!(result.report.pattern_targets[0].relaxed);
+        assert!(result.report.pattern_targets[1].relaxed);
+        config.grid.subdivision = 0;
+        assert!(config.validate().is_err());
+        let request = GenerationRequest {
+            schema_version: 2,
+            config,
+        };
+        assert!(request.generate().is_err());
     }
 }

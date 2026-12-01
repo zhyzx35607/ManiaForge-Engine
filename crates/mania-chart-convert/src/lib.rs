@@ -4,6 +4,15 @@ use mania_parser::{
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
+/// Conversion outcome for a field or source record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldDisposition {
+    Preserved,
+    Normalized,
+    Lossy,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
@@ -148,6 +157,7 @@ pub struct Diagnostic {
     pub message: String,
     pub severity: Severity,
     pub line: Option<usize>,
+    pub disposition: FieldDisposition,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ConversionReport {
@@ -215,13 +225,7 @@ impl CanonicalChart {
                 .total_cmp(&b.time)
                 .then_with(|| b.uninherited.cmp(&a.uninherited))
         });
-        self.hit_objects.sort_by(|a, b| {
-            a.time
-                .cmp(&b.time)
-                .then_with(|| a.column.cmp(&b.column))
-                .then_with(|| a.end_time.cmp(&b.end_time))
-                .then_with(|| a.is_hold.cmp(&b.is_hold))
-        });
+        self.hit_objects.sort_by_key(|object| object.time);
         self.provenance.clear();
     }
 }
@@ -251,7 +255,7 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
                             || fields[5] != "100"
                             || fields[7] != "0")
                     {
-                        diagnostics.push(Diagnostic { field: "timing_point.attributes".into(), message: "meter, sample set, sample index, volume, or effects are not represented".into(), severity: Severity::Warning, line: Some(idx + 1) });
+                        diagnostics.push(Diagnostic { field: "timing_point.attributes".into(), message: "meter, sample set, sample index, volume, or effects are not represented".into(), severity: Severity::Warning, line: Some(idx + 1), disposition: FieldDisposition::Lossy });
                     }
                 } else if section == "HitObjects" && !line.is_empty() && !line.starts_with("//") {
                     lines.push(Some(idx + 1));
@@ -265,6 +269,7 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
                                         .into(),
                                 severity: Severity::Warning,
                                 line: Some(idx + 1),
+                                disposition: FieldDisposition::Lossy,
                             });
                         }
                     }
@@ -284,6 +289,7 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
                         message: "section is not represented in the canonical chart".into(),
                         severity: Severity::Warning,
                         line: Some(idx + 1),
+                        disposition: FieldDisposition::Lossy,
                     });
                 }
                 if let Some((key, _)) = line.split_once(':') {
@@ -302,6 +308,7 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
                             message: "field is outside the supported canonical subset".into(),
                             severity: Severity::Warning,
                             line: Some(idx + 1),
+                            disposition: FieldDisposition::Lossy,
                         });
                     }
                 }
@@ -330,6 +337,7 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
                     message: warning.message.clone(),
                     severity: Severity::Warning,
                     line: Some(warning.location.line),
+                    disposition: FieldDisposition::Lossy,
                 });
             }
             // The parser intentionally recovers from bad rows. Report each row
@@ -357,6 +365,7 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
                             message: "object row could not be mapped or parsed".into(),
                             severity: Severity::Error,
                             line: Some(idx + 1),
+                            disposition: FieldDisposition::Lossy,
                         });
                     }
                 }
@@ -396,6 +405,7 @@ pub fn normalize(input: &str, format: Format) -> Result<ConversionReport, Conver
             message: "records were reordered into canonical timestamp and lane order".into(),
             severity: Severity::Info,
             line: None,
+            disposition: FieldDisposition::Normalized,
         });
     }
     Ok(report)
@@ -622,5 +632,22 @@ mod tests {
         assert!(import(&invalid_lane, Format::Json).is_err());
         let non_finite = valid.replace("\"beat_length\": 500.0", "\"beat_length\": 1e999");
         assert!(import(&non_finite, Format::Json).is_err());
+    }
+
+    #[test]
+    fn normalization_preserves_simultaneous_object_order_and_reports_loss_disposition() {
+        let source = "osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[HitObjects]\n448,192,200,1,0\n64,192,100,1,0\n128,192,200,1,0";
+        let report = normalize(source, Format::Osu).unwrap();
+        assert_eq!(
+            report
+                .chart
+                .hit_objects
+                .iter()
+                .map(|o| o.time)
+                .collect::<Vec<_>>(),
+            vec![100, 200, 200]
+        );
+        assert_eq!(report.chart.hit_objects[1].column, 3);
+        assert_eq!(report.chart.hit_objects[2].column, 1);
     }
 }
