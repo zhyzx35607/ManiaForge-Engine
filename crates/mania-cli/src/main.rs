@@ -27,7 +27,7 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
-        return Err("usage: maniaforge difficulty FILE.osu [--json] | maniaforge difficulty --synthetic NAME [--json] | inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | audio FILE.wav [--json] | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
+        return Err("usage: maniaforge difficulty FILE.osu|FILE.json [--json] | maniaforge difficulty --synthetic sparse|dense|chords|jacks [--json] | inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | audio FILE.wav [--json] | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
     }
     if args[1] == "difficulty" {
         let chart = if args.get(2).map(String::as_str) == Some("--synthetic") {
@@ -180,17 +180,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn synthetic_chart(name: &str) -> Result<Chart, Box<dyn std::error::Error>> {
-    let (keys, pattern): (u8, &[usize]) = match name {
-        "alternating" => (4, &[0, 1, 2, 3]),
-        "jacks" => (4, &[0, 0, 1, 1]),
-        "chords" => (4, &[0, 1, 0, 1]),
-        _ => return Err("synthetic chart must be alternating, jacks, or chords".into()),
+    let (keys, pattern, step, count): (u8, &[usize], usize, usize) = match name {
+        "sparse" => (4, &[0, 1, 2, 3], 600, 32),
+        "dense" => (4, &[0, 1, 2, 3], 80, 64),
+        "jacks" => (4, &[0], 120, 64),
+        "chords" => (4, &[0], 160, 64),
+        "alternating" => (4, &[0, 1, 2, 3], 160, 64),
+        _ => return Err("synthetic chart must be sparse, dense, chords, or jacks".into()),
     };
     let mut source = format!(
         "osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:{keys}\n[HitObjects]\n"
     );
-    for index in 0..64usize {
-        let time = (index / pattern.len()) * 160;
+    for index in 0..count {
+        let time = index * step;
         let lane = pattern[index % pattern.len()];
         let x = ((lane * 512) / usize::from(keys)) + (256 / usize::from(keys));
         source.push_str(&format!("{x},192,{time},1,0\n"));
@@ -211,7 +213,12 @@ fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 fn read_chart(path: &str) -> Result<Chart, Box<dyn std::error::Error>> {
-    Ok(parse(&fs::read_to_string(path)?)?)
+    let input = fs::read_to_string(path)?;
+    if input.trim_start().starts_with('{') {
+        Ok(serde_json::from_str(&input)?)
+    } else {
+        Ok(parse(&input)?)
+    }
 }
 
 fn batch_scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
