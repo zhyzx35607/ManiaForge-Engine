@@ -1,5 +1,5 @@
 use mania_convert::{
-    convert, export, import, normalize, round_trip_diff, Format, LossPolicy, Severity,
+    convert, export, import, normalize, round_trip_diff, summarize, Format, LossPolicy, Severity,
 };
 use std::{env, fs};
 
@@ -13,7 +13,7 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
-        return Err("usage: mania-convert parse|normalize|round-trip-diff INPUT [--from osu|json] [--output FILE] [--report FILE] | convert INPUT --to osu|json [--from osu|json] [--strict] [--output FILE] [--report FILE]".into());
+        return Err("usage: mania-convert parse|normalize|summary|round-trip-diff INPUT [--from osu|json] [--output FILE] [--report FILE] | convert INPUT --to osu|json [--from osu|json] [--strict] [--output FILE] [--report FILE]".into());
     }
     let command = args[1].as_str();
     let input = fs::read_to_string(&args[2])?;
@@ -30,6 +30,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "normalize" => {
             let report = normalize(&input, from)?;
             emit(serde_json::to_string_pretty(&report)?, &args[3..])?;
+        }
+        "summary" => {
+            let report = import(&input, from)?;
+            emit(
+                serde_json::to_string_pretty(&summarize(&report.chart))?,
+                &args[3..],
+            )?;
         }
         "round-trip-diff" => emit(
             serde_json::to_string_pretty(&round_trip_diff(&input, from)?)?,
@@ -61,7 +68,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("{}", serde_json::to_string_pretty(&report)?);
             }
         }
-        _ => return Err("expected parse, convert, normalize, round-trip-diff, or detect".into()),
+        _ => {
+            return Err(
+                "expected parse, convert, normalize, summary, round-trip-diff, or detect".into(),
+            )
+        }
     }
     Ok(())
 }

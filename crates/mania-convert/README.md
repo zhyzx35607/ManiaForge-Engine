@@ -13,7 +13,7 @@ Malformed records recovered by the underlying parser are also reported.
 The library exposes `import`, `export`, `convert`, `normalize`, and
 `round_trip_diff`. Normalization orders timing points by timestamp (uninherited
 first at ties) and objects by timestamp, lane, end time, then object type.
-The CLI emits JSON for `parse`, `normalize`, and `round-trip-diff`. The
+The CLI emits JSON for `parse`, `normalize`, `summary`, and `round-trip-diff`. The
 `convert INPUT --to json` operation emits the normalized canonical chart JSON
 (`version`, `keys`, `metadata`, `timing_points`, `hit_objects`, and
 `provenance`) to stdout or `--output FILE`. Normalized output has an empty
@@ -25,6 +25,7 @@ diagnostics.
 ```text
 cargo run -p mania-convert -- parse chart.osu
 cargo run -p mania-convert -- normalize chart.osu --output normalized.json
+cargo run -p mania-convert -- summary chart.osu
 cargo run -p mania-convert -- round-trip-diff chart.osu
 cargo run -p mania-convert -- convert chart.osu --to json --report losses.json
 ```

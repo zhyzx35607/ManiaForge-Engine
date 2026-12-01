@@ -1,4 +1,6 @@
-use mania_parser::{parse, serialize, Chart, HitObject, Metadata, TimingPoint};
+use mania_parser::{
+    parse_report, serialize, Chart, HitObject, Metadata, TimingPoint, MAX_INPUT_BYTES,
+};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -225,6 +227,11 @@ impl CanonicalChart {
 }
 
 pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertError> {
+    if input.len() > MAX_INPUT_BYTES {
+        return Err(ConvertError(format!(
+            "input exceeds {MAX_INPUT_BYTES} byte limit"
+        )));
+    }
     let mut diagnostics = Vec::new();
     let chart = match format {
         Format::Osu => {
@@ -299,18 +306,30 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
                     }
                 }
             }
-            let parsed = parse(input).map_err(|e| ConvertError(e.to_string()))?;
-            for warning in &parsed.warnings {
-                let (line, msg) = warning.split_once(": ").unwrap_or(("", warning));
+            let parsed_report = parse_report(input);
+            let parsed = parsed_report.chart.ok_or_else(|| {
+                ConvertError(parsed_report.diagnostics.first().map_or_else(
+                    || "invalid osu!mania chart".to_owned(),
+                    |diagnostic| diagnostic.message.clone(),
+                ))
+            })?;
+            for warning in &parsed_report.diagnostics {
                 diagnostics.push(Diagnostic {
-                    field: if msg.contains(" x") || msg.starts_with("x ") {
-                        "hit_object.lane".into()
-                    } else {
-                        "record".into()
+                    field: match warning.code {
+                        mania_parser::DiagnosticCode::UnsupportedObject => "hit_object.type".into(),
+                        mania_parser::DiagnosticCode::MalformedValue
+                        | mania_parser::DiagnosticCode::InvalidRelationship
+                            if section_at_line(input, warning.location.line) == "HitObjects" =>
+                        {
+                            "hit_object.lane".into()
+                        }
+                        mania_parser::DiagnosticCode::MalformedValue
+                        | mania_parser::DiagnosticCode::InvalidRelationship => "record".into(),
+                        _ => "chart".into(),
                     },
-                    message: msg.into(),
+                    message: warning.message.clone(),
                     severity: Severity::Warning,
-                    line: line.strip_prefix("line ").and_then(|s| s.parse().ok()),
+                    line: Some(warning.location.line),
                 });
             }
             // The parser intentionally recovers from bad rows. Report each row
@@ -331,15 +350,8 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
                     if object_type.is_some_and(|kind| kind & (1 | 128) == 0) {
                         continue;
                     }
-                    let expected = parsed
-                        .hit_objects
-                        .iter()
-                        .any(|o| fields.get(2).and_then(|v| v.parse::<i64>().ok()) == Some(o.time));
-                    if !expected
-                        && !diagnostics
-                            .iter()
-                            .any(|d| d.line == Some(idx + 1) && d.field == "hit_object.lane")
-                    {
+                    let covered = diagnostics.iter().any(|d| d.line == Some(idx + 1));
+                    if !covered {
                         diagnostics.push(Diagnostic {
                             field: "hit_object.lane".into(),
                             message: "object row could not be mapped or parsed".into(),
@@ -358,6 +370,17 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
         }
     };
     Ok(ConversionReport { chart, diagnostics })
+}
+
+fn section_at_line(input: &str, line_number: usize) -> &str {
+    let mut section = "";
+    for line in input.lines().take(line_number) {
+        let line = line.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = &line[1..line.len() - 1];
+        }
+    }
+    section
 }
 
 /// Import and normalize a chart while retaining all import diagnostics.
@@ -426,6 +449,7 @@ pub enum RoundTripClassification {
 }
 
 pub fn export(chart: &CanonicalChart, format: Format) -> Result<String, ConvertError> {
+    validate_chart_parts(chart.keys, &chart.timing_points, &chart.hit_objects)?;
     match format {
         Format::Osu => Ok(serialize(&chart.to_chart())),
         Format::Json => {
@@ -455,6 +479,38 @@ pub fn convert(
     Ok((export(&report.chart, to)?, report))
 }
 
+/// Stable semantic summary suitable for CLI output and scripting.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ChartSummary {
+    pub version: u8,
+    pub keys: u8,
+    pub title: String,
+    pub artist: String,
+    pub timing_points: usize,
+    pub tap_count: usize,
+    pub hold_count: usize,
+}
+
+pub fn summarize(chart: &CanonicalChart) -> ChartSummary {
+    ChartSummary {
+        version: chart.version,
+        keys: chart.keys,
+        title: chart.metadata.title.clone(),
+        artist: chart.metadata.artist.clone(),
+        timing_points: chart.timing_points.len(),
+        tap_count: chart
+            .hit_objects
+            .iter()
+            .filter(|object| !object.is_hold)
+            .count(),
+        hold_count: chart
+            .hit_objects
+            .iter()
+            .filter(|object| object.is_hold)
+            .count(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,9 +522,30 @@ mod tests {
         let json = export(&a, Format::Json).unwrap();
         let b = import(&json, Format::Json).unwrap().chart;
         let osu = export(&b, Format::Osu).unwrap();
+        assert_eq!(osu, export(&b, Format::Osu).unwrap());
         let c = import(&osu, Format::Osu).unwrap().chart;
         assert_eq!(a.to_chart(), b.to_chart());
         assert_eq!(b.to_chart(), c.to_chart());
+    }
+
+    #[test]
+    fn checked_in_json_fixture_preserves_normalized_events_and_timing() {
+        let source = include_str!("../fixtures/synthetic.osu");
+        let original = normalize(source, Format::Osu).unwrap().chart;
+        let json = export(&original, Format::Json).unwrap();
+        let fixture: ChartJson =
+            serde_json::from_str(include_str!("../fixtures/synthetic.json")).unwrap();
+        assert_eq!(serde_json::from_str::<ChartJson>(&json).unwrap(), fixture);
+        let restored = import(include_str!("../fixtures/synthetic.json"), Format::Json)
+            .unwrap()
+            .chart;
+        let mut expected = original.clone();
+        expected.provenance.clear();
+        assert_eq!(restored.to_chart(), expected.to_chart());
+        assert_eq!(
+            export(&restored, Format::Osu).unwrap(),
+            export(&restored, Format::Osu).unwrap()
+        );
     }
     #[test]
     fn strict_policy_rejects_loss_and_provenance_is_available() {
