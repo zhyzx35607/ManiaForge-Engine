@@ -1,0 +1,75 @@
+use mania_replay::{analyze_with_config, AnalysisConfig, JsonChart, Replay};
+use std::{env, fs, process::ExitCode};
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(output) => {
+            println!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("mania-replay: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<String, Box<dyn std::error::Error>> {
+    let args: Vec<String> = env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("analyze") if args.len() == 4 => {
+            let chart: JsonChart = serde_json::from_slice(&fs::read(&args[2])?)?;
+            let replay: Replay = serde_json::from_slice(&fs::read(&args[3])?)?;
+            let result = analyze_with_config(&chart.into(), &replay, AnalysisConfig::default())?;
+            Ok(serde_json::to_string_pretty(&result)?)
+        }
+        Some("bench") if args.len() == 3 => {
+            let seed = args[2].parse::<u64>()?;
+            benchmark(seed)
+        }
+        _ => Err(
+            "usage: mania-replay analyze CHART.json REPLAY.json | mania-replay bench SEED".into(),
+        ),
+    }
+}
+
+fn benchmark(seed: u64) -> Result<String, Box<dyn std::error::Error>> {
+    use mania_parser::{Chart, HitObject};
+    use mania_replay::{analyze, Action, ReplayEvent};
+    use std::time::Instant;
+    let mut state = seed;
+    let mut chart = Chart {
+        keys: 4,
+        ..Chart::default()
+    };
+    let mut events = Vec::new();
+    for index in 0..20_000 {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let time = index * 120 + (state % 9) as i64 - 4;
+        let column = ((state >> 32) % 4) as u8;
+        chart.hit_objects.push(HitObject {
+            time,
+            end_time: time,
+            column,
+            is_hold: false,
+        });
+        events.push(ReplayEvent {
+            time_ms: time + ((state >> 16) % 17) as i64 - 8,
+            column,
+            action: Action::Down,
+        });
+        events.push(ReplayEvent {
+            time_ms: time + ((state >> 16) % 17) as i64 - 7,
+            column,
+            action: Action::Up,
+        });
+    }
+    events.sort_by_key(|event| event.time_ms);
+    let replay = Replay { keys: 4, events };
+    let start = Instant::now();
+    let analysis = analyze(&chart, &replay, Default::default())?;
+    let elapsed = start.elapsed();
+    Ok(serde_json::json!({"seed": seed, "objects": analysis.total_objects, "accuracy": analysis.accuracy, "unstable_rate_ms": analysis.unstable_rate_ms, "elapsed_micros": elapsed.as_micros()}).to_string())
+}

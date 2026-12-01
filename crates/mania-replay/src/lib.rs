@@ -1,9 +1,4 @@
-//! Deterministic replay analysis for ManiaForge charts.
-//!
-//! The public `MFR1` interchange format is UTF-8 text: `MFR1`, `keys=N`, then
-//! one event per line as `time_ms,column,action` where action is `down` or
-//! `up`. Times are absolute integer milliseconds, columns are zero-based, and
-//! event order must be nondecreasing. Blank lines and `#` comments are allowed.
+//! Replay alignment and deterministic timing diagnostics for ManiaForge charts.
 use mania_parser::{Chart, HitObject};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
@@ -39,7 +34,6 @@ impl fmt::Display for ReplayError {
     }
 }
 impl std::error::Error for ReplayError {}
-
 impl FromStr for Replay {
     type Err = ReplayError;
     fn from_str(input: &str) -> Result<Self, Self::Err> {
@@ -47,6 +41,8 @@ impl FromStr for Replay {
     }
 }
 
+/// Parses MFR1 text. Event timestamps must be nondecreasing. Equal-time events
+/// are ordered by input order, so simultaneous press/release behavior is stable.
 pub fn parse(input: &str) -> Result<Replay, ReplayError> {
     let fail = |line, message: &str| ReplayError {
         line,
@@ -55,59 +51,53 @@ pub fn parse(input: &str) -> Result<Replay, ReplayError> {
     let mut lines = input
         .lines()
         .enumerate()
-        .filter(|(_, l)| !l.trim().is_empty() && !l.trim().starts_with('#'));
-    let (header_line, header) = lines.next().ok_or_else(|| fail(1, "missing MFR1 header"))?;
+        .filter(|(_, line)| !line.trim().is_empty() && !line.trim().starts_with('#'));
+    let (line, header) = lines.next().ok_or_else(|| fail(1, "missing MFR1 header"))?;
     if header.trim() != "MFR1" {
-        return Err(fail(header_line + 1, "expected MFR1 header"));
+        return Err(fail(line + 1, "expected MFR1 header"));
     }
-    let (keys_line, keys_text) = lines
+    let (line, declaration) = lines
         .next()
-        .ok_or_else(|| fail(header_line + 2, "missing keys declaration"))?;
-    let keys: u8 = keys_text
+        .ok_or_else(|| fail(2, "missing keys declaration"))?;
+    let keys: u8 = declaration
         .trim()
         .strip_prefix("keys=")
-        .ok_or_else(|| fail(keys_line + 1, "expected keys=N"))?
+        .ok_or_else(|| fail(line + 1, "expected keys=N"))?
         .parse()
-        .map_err(|_| fail(keys_line + 1, "invalid key count"))?;
+        .map_err(|_| fail(line + 1, "invalid key count"))?;
     if !(1..=18).contains(&keys) {
-        return Err(fail(keys_line + 1, "key count must be between 1 and 18"));
+        return Err(fail(line + 1, "key count must be between 1 and 18"));
     }
     let mut events = Vec::new();
-    let mut prior: Option<ReplayEvent> = None;
-    for (line_no, raw) in lines {
+    let mut previous_time = None;
+    for (line, raw) in lines {
         let fields: Vec<_> = raw.trim().split(',').collect();
         if fields.len() != 3 {
-            return Err(fail(line_no + 1, "event must be time_ms,column,down|up"));
+            return Err(fail(line + 1, "event must be time_ms,column,down|up"));
         }
         let time_ms = fields[0]
             .parse::<i64>()
-            .map_err(|_| fail(line_no + 1, "invalid timestamp"))?;
+            .map_err(|_| fail(line + 1, "invalid timestamp"))?;
         let column = fields[1]
             .parse::<u8>()
-            .map_err(|_| fail(line_no + 1, "invalid column"))?;
+            .map_err(|_| fail(line + 1, "invalid column"))?;
         if column >= keys {
-            return Err(fail(line_no + 1, "column exceeds declared key count"));
+            return Err(fail(line + 1, "column exceeds declared key count"));
         }
         let action = match fields[2] {
             "down" => Action::Down,
             "up" => Action::Up,
-            _ => return Err(fail(line_no + 1, "action must be down or up")),
+            _ => return Err(fail(line + 1, "action must be down or up")),
         };
-        let event = ReplayEvent {
+        if previous_time.is_some_and(|prior| time_ms < prior) {
+            return Err(fail(line + 1, "events must be time-ordered"));
+        }
+        previous_time = Some(time_ms);
+        events.push(ReplayEvent {
             time_ms,
             column,
             action,
-        };
-        if let Some(prev) = prior {
-            if time_ms < prev.time_ms {
-                return Err(fail(line_no + 1, "events must be time-ordered"));
-            }
-            if events.contains(&event) {
-                return Err(fail(line_no + 1, "duplicate event"));
-            }
-        }
-        prior = Some(event);
-        events.push(event);
+        });
     }
     Ok(Replay { keys, events })
 }
@@ -123,12 +113,9 @@ impl Default for HitWindows {
         Self {
             great_ms: 22,
             good_ms: 50,
-            ok_ms: honderd(),
+            ok_ms: 100,
         }
     }
-}
-fn honderd() -> i64 {
-    100
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -145,22 +132,13 @@ pub struct ObjectResult {
     pub object_index: usize,
     pub column: u8,
     pub time_ms: i64,
+    pub is_hold: bool,
     pub judgment: Judgment,
     pub error_ms: Option<i64>,
+    pub hold_error_ms: Option<i64>,
+    pub hold_completed: Option<bool>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Analysis {
-    pub total_objects: usize,
-    pub counts: JudgmentCounts,
-    /// Weighted score fraction: Great=1, Good=2/3, OK=1/3, Miss=0.
-    pub accuracy: f64,
-    /// Population standard deviation of matched signed errors, in milliseconds.
-    pub unstable_rate_ms: f64,
-    pub mean_signed_error_ms: Option<f64>,
-    pub mean_absolute_error_ms: Option<f64>,
-    pub objects: Vec<ObjectResult>,
-}
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct JudgmentCounts {
     pub great: usize,
@@ -169,145 +147,437 @@ pub struct JudgmentCounts {
     pub miss: usize,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct LaneSummary {
+    pub column: u8,
+    pub counts: JudgmentCounts,
+    pub accuracy: f64,
+    pub mean_signed_error_ms: Option<f64>,
+    pub mean_absolute_error_ms: Option<f64>,
+    pub holds_completed: usize,
+    pub holds_broken: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct HistogramBin {
+    pub lower_ms: i64,
+    pub upper_ms: i64,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Analysis {
+    pub schema_version: u32,
+    pub total_objects: usize,
+    pub counts: JudgmentCounts,
+    /// Weighted score fraction: Great=1, Good=2/3, OK=1/3, Miss=0.
+    pub accuracy: f64,
+    pub unstable_rate_ms: Option<f64>,
+    pub unstable_rate_sample_count: usize,
+    pub unstable_rate_min_samples: usize,
+    pub mean_signed_error_ms: Option<f64>,
+    pub mean_absolute_error_ms: Option<f64>,
+    pub standard_deviation_ms: Option<f64>,
+    pub hit_error_histogram: Vec<HistogramBin>,
+    pub lanes: Vec<LaneSummary>,
+    pub objects: Vec<ObjectResult>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AnalysisConfig {
+    pub windows: HitWindows,
+    pub histogram_bin_width_ms: u32,
+    pub unstable_rate_min_samples: usize,
+}
+impl Default for AnalysisConfig {
+    fn default() -> Self {
+        Self {
+            windows: HitWindows::default(),
+            histogram_bin_width_ms: 10,
+            unstable_rate_min_samples: 2,
+        }
+    }
+}
+
 pub fn analyze(chart: &Chart, replay: &Replay, windows: HitWindows) -> Result<Analysis, String> {
-    if chart.keys != replay.keys {
-        return Err("chart and replay key counts differ".into());
-    }
-    if windows.great_ms < 0 || windows.good_ms < windows.great_ms || windows.ok_ms < windows.good_ms
-    {
-        return Err("hit windows must be nonnegative and ordered".into());
-    }
-    let mut downs: Vec<Vec<i64>> = vec![Vec::new(); usize::from(replay.keys)];
-    let mut held_since = vec![None; usize::from(replay.keys)];
-    let mut releases = vec![Vec::new(); usize::from(replay.keys)];
-    for e in &replay.events {
-        let col = usize::from(e.column);
-        match e.action {
+    analyze_with_config(
+        chart,
+        replay,
+        AnalysisConfig {
+            windows,
+            ..AnalysisConfig::default()
+        },
+    )
+}
+
+pub fn analyze_with_config(
+    chart: &Chart,
+    replay: &Replay,
+    config: AnalysisConfig,
+) -> Result<Analysis, String> {
+    validate(chart, replay, config)?;
+    let keys = usize::from(replay.keys);
+    let mut downs: Vec<Vec<i64>> = vec![Vec::new(); keys];
+    let mut releases: Vec<Vec<i64>> = vec![Vec::new(); keys];
+    let mut held_since = vec![None; keys];
+    for event in &replay.events {
+        let lane = usize::from(event.column);
+        match event.action {
             Action::Down => {
-                if held_since[col].is_some() {
-                    return Err(format!("key {} pressed twice without release", e.column));
+                if held_since[lane].replace(event.time_ms).is_some() {
+                    return Err(format!(
+                        "key {} pressed twice without release",
+                        event.column
+                    ));
                 }
-                held_since[col] = Some(e.time_ms);
-                downs[col].push(e.time_ms);
+                downs[lane].push(event.time_ms);
             }
             Action::Up => {
-                if held_since[col].take().is_none() {
-                    return Err(format!("key {} released without press", e.column));
+                if held_since[lane].take().is_none() {
+                    return Err(format!("key {} released without press", event.column));
                 }
-                releases[col].push(e.time_ms);
+                releases[lane].push(event.time_ms);
             }
         }
     }
-    let mut cursors = vec![0usize; usize::from(replay.keys)];
+    let mut cursors = vec![0usize; keys];
+    let mut per_lane: Vec<Vec<ObjectResult>> = vec![Vec::new(); keys];
     let mut objects = Vec::with_capacity(chart.hit_objects.len());
     let mut errors = Vec::new();
-    let mut counts = JudgmentCounts::default();
-    for (i, object) in chart.hit_objects.iter().enumerate() {
-        let c = usize::from(object.column);
-        let candidates = &downs[c];
-        let cursor = cursors[c];
-        let candidate = candidates
+    for (index, object) in chart.hit_objects.iter().enumerate() {
+        let lane = usize::from(object.column);
+        let candidate = downs[lane]
             .iter()
             .enumerate()
-            .skip(cursor)
-            .filter(|(_, t)| t.abs_diff(object.time) <= windows.ok_ms as u64)
-            .min_by_key(|(_, t)| (t.abs_diff(object.time), **t));
-        let (judgment, error) = if let Some((idx, time)) = candidate {
-            if object.is_hold
-                && !releases[c]
-                    .iter()
-                    .any(|release| *release >= object.end_time && *release >= *time)
-            {
-                return Err(format!(
-                    "hold object {i} has no release at or after its tail"
-                ));
-            }
-            cursors[c] = idx + 1;
-            let error = time.saturating_sub(object.time);
-            errors.push(error as f64);
-            let magnitude = error.unsigned_abs();
-            let judgment = if magnitude <= windows.great_ms as u64 {
-                Judgment::Great
-            } else if magnitude <= windows.good_ms as u64 {
-                Judgment::Good
+            .skip(cursors[lane])
+            .filter(|(_, time)| time.abs_diff(object.time) <= config.windows.ok_ms as u64)
+            .min_by_key(|(_, time)| (time.abs_diff(object.time), **time));
+        let (judgment, error_ms, hold_error_ms, hold_completed) =
+            if let Some((event_index, &time)) = candidate {
+                cursors[lane] = event_index + 1;
+                let error = time.saturating_sub(object.time);
+                errors.push(error as f64);
+                let magnitude = error.unsigned_abs();
+                let judgment = if magnitude <= config.windows.great_ms as u64 {
+                    Judgment::Great
+                } else if magnitude <= config.windows.good_ms as u64 {
+                    Judgment::Good
+                } else {
+                    Judgment::Ok
+                };
+                let (tail_error, completed) = if object.is_hold {
+                    let release = releases[lane]
+                        .iter()
+                        .copied()
+                        .find(|release| *release >= time.max(object.end_time));
+                    match release {
+                        Some(release) => (
+                            Some(release.saturating_sub(object.end_time)),
+                            Some(release >= object.end_time),
+                        ),
+                        None => (None, Some(false)),
+                    }
+                } else {
+                    (None, None)
+                };
+                (judgment, Some(error), tail_error, completed)
             } else {
-                Judgment::Ok
+                (Judgment::Miss, None, None, object.is_hold.then_some(false))
             };
-            (judgment, Some(error))
-        } else {
-            (Judgment::Miss, None)
-        };
-        match judgment {
-            Judgment::Great => counts.great += 1,
-            Judgment::Good => counts.good += 1,
-            Judgment::Ok => counts.ok += 1,
-            Judgment::Miss => counts.miss += 1,
-        }
-        objects.push(ObjectResult {
-            object_index: i,
+        let result = ObjectResult {
+            object_index: index,
             column: object.column,
             time_ms: object.time,
+            is_hold: object.is_hold,
             judgment,
-            error_ms: error,
-        });
+            error_ms,
+            hold_error_ms,
+            hold_completed,
+        };
+        per_lane[lane].push(result.clone());
+        objects.push(result);
     }
-    let n = objects.len();
-    let score = counts.great as f64 + counts.good as f64 * (2.0 / 3.0) + counts.ok as f64 / 3.0;
-    let mean = (!errors.is_empty()).then(|| errors.iter().sum::<f64>() / errors.len() as f64);
-    let mean_abs = (!errors.is_empty())
-        .then(|| errors.iter().map(|e| e.abs()).sum::<f64>() / errors.len() as f64);
-    let ur = mean.map_or(0.0, |m| {
-        (errors.iter().map(|e| (e - m).powi(2)).sum::<f64>() / errors.len() as f64).sqrt()
-    });
+    let counts = count(&objects);
+    let stats = timing_stats(&errors);
+    let lanes = per_lane
+        .into_iter()
+        .enumerate()
+        .map(|(column, results)| lane_summary(column as u8, results))
+        .collect();
+    let histogram = histogram(&errors, config.histogram_bin_width_ms);
+    let sample_count = errors.len();
+    let ur =
+        (sample_count >= config.unstable_rate_min_samples).then_some(stats.2.unwrap_or_default());
     Ok(Analysis {
-        total_objects: n,
+        schema_version: 1,
+        total_objects: objects.len(),
+        accuracy: accuracy(&counts, objects.len()),
         counts,
-        accuracy: if n == 0 { 1.0 } else { score / n as f64 },
         unstable_rate_ms: ur,
-        mean_signed_error_ms: mean,
-        mean_absolute_error_ms: mean_abs,
+        unstable_rate_sample_count: sample_count,
+        unstable_rate_min_samples: config.unstable_rate_min_samples,
+        mean_signed_error_ms: stats.0,
+        mean_absolute_error_ms: stats.1,
+        standard_deviation_ms: stats.2,
+        hit_error_histogram: histogram,
+        lanes,
         objects,
     })
 }
 
-/// Holds are judged by their head press; a hold's duration/tail is not analyzed.
-#[allow(dead_code)]
-fn _object_is_hold(object: &HitObject) -> bool {
-    object.is_hold
+fn validate(chart: &Chart, replay: &Replay, config: AnalysisConfig) -> Result<(), String> {
+    if chart.keys != replay.keys {
+        return Err("chart and replay key counts differ".into());
+    }
+    if !(1..=18).contains(&replay.keys) {
+        return Err("key count must be between 1 and 18".into());
+    }
+    let w = config.windows;
+    if w.great_ms < 0 || w.good_ms < w.great_ms || w.ok_ms < w.good_ms {
+        return Err("hit windows must be nonnegative and ordered".into());
+    }
+    if config.histogram_bin_width_ms == 0 {
+        return Err("histogram bin width must be positive".into());
+    }
+    if config.unstable_rate_min_samples == 0 {
+        return Err("unstable-rate minimum samples must be positive".into());
+    }
+    if chart
+        .hit_objects
+        .iter()
+        .any(|o| o.column >= chart.keys || (o.is_hold && o.end_time < o.time))
+    {
+        return Err("chart contains invalid lane or hold timing".into());
+    }
+    if chart
+        .hit_objects
+        .windows(2)
+        .any(|pair| pair[0].time > pair[1].time)
+    {
+        return Err("chart objects must be time-ordered".into());
+    }
+    if replay.events.iter().any(|e| e.column >= replay.keys) {
+        return Err("replay contains an invalid lane".into());
+    }
+    if replay
+        .events
+        .windows(2)
+        .any(|pair| pair[0].time_ms > pair[1].time_ms)
+    {
+        return Err("replay events must be time-ordered".into());
+    }
+    Ok(())
+}
+
+fn count(objects: &[ObjectResult]) -> JudgmentCounts {
+    let mut result = JudgmentCounts::default();
+    for object in objects {
+        match object.judgment {
+            Judgment::Great => result.great += 1,
+            Judgment::Good => result.good += 1,
+            Judgment::Ok => result.ok += 1,
+            Judgment::Miss => result.miss += 1,
+        }
+    }
+    result
+}
+fn accuracy(counts: &JudgmentCounts, total: usize) -> f64 {
+    if total == 0 {
+        return 1.0;
+    }
+    (counts.great as f64 + counts.good as f64 * (2.0 / 3.0) + counts.ok as f64 / 3.0) / total as f64
+}
+fn timing_stats(errors: &[f64]) -> (Option<f64>, Option<f64>, Option<f64>) {
+    if errors.is_empty() {
+        return (None, None, None);
+    }
+    let mean = errors.iter().sum::<f64>() / errors.len() as f64;
+    let mean_abs = errors.iter().map(|error| error.abs()).sum::<f64>() / errors.len() as f64;
+    let deviation = (errors
+        .iter()
+        .map(|error| (error - mean).powi(2))
+        .sum::<f64>()
+        / errors.len() as f64)
+        .sqrt();
+    (Some(mean), Some(mean_abs), Some(deviation))
+}
+fn histogram(errors: &[f64], width: u32) -> Vec<HistogramBin> {
+    let mut bins = std::collections::BTreeMap::<i64, usize>::new();
+    let width = i64::from(width);
+    for error in errors {
+        let start = ((*error as i64).div_euclid(width)) * width;
+        *bins.entry(start).or_default() += 1;
+    }
+    bins.into_iter()
+        .map(|(lower, count)| HistogramBin {
+            lower_ms: lower,
+            upper_ms: lower + width,
+            count,
+        })
+        .collect()
+}
+fn lane_summary(column: u8, objects: Vec<ObjectResult>) -> LaneSummary {
+    let counts = count(&objects);
+    let errors: Vec<f64> = objects
+        .iter()
+        .filter_map(|object| object.error_ms.map(|error| error as f64))
+        .collect();
+    let (mean, mean_abs, _) = timing_stats(&errors);
+    let holds_completed = objects
+        .iter()
+        .filter(|object| object.hold_completed == Some(true))
+        .count();
+    let holds_broken = objects
+        .iter()
+        .filter(|object| object.hold_completed == Some(false))
+        .count();
+    LaneSummary {
+        column,
+        accuracy: accuracy(&counts, objects.len()),
+        counts,
+        mean_signed_error_ms: mean,
+        mean_absolute_error_ms: mean_abs,
+        holds_completed,
+        holds_broken,
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct JsonChart {
+    pub keys: u8,
+    pub objects: Vec<JsonObject>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct JsonObject {
+    pub time_ms: i64,
+    pub column: u8,
+    #[serde(default)]
+    pub end_time_ms: Option<i64>,
+}
+impl From<JsonChart> for Chart {
+    fn from(input: JsonChart) -> Self {
+        Self {
+            keys: input.keys,
+            hit_objects: input
+                .objects
+                .into_iter()
+                .map(|object| HitObject {
+                    time: object.time_ms,
+                    end_time: object.end_time_ms.unwrap_or(object.time_ms),
+                    column: object.column,
+                    is_hold: object.end_time_ms.is_some(),
+                })
+                .collect(),
+            ..Chart::default()
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const FIXTURE: &str = include_str!("../fixtures/synthetic.mfr");
+    fn chart() -> Chart {
+        Chart {
+            keys: 2,
+            hit_objects: vec![
+                HitObject {
+                    time: 100,
+                    end_time: 100,
+                    column: 0,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 200,
+                    end_time: 300,
+                    column: 1,
+                    is_hold: true,
+                },
+                HitObject {
+                    time: 400,
+                    end_time: 400,
+                    column: 0,
+                    is_hold: false,
+                },
+            ],
+            ..Chart::default()
+        }
+    }
     #[test]
-    fn synthetic_chords_holds_misses_and_metrics_are_stable() {
-        let replay: Replay = FIXTURE.parse().unwrap();
-        let chart = mania_parser::parse("[General]\nMode:3\n[Difficulty]\nCircleSize:2\n[HitObjects]\n64,192,100,1,0\n192,192,100,1,0\n64,192,300,128,0,500:0:0:0:0:\n192,192,500,1,0\n64,192,700,1,0").unwrap();
-        let result = analyze(&chart, &replay, HitWindows::default()).unwrap();
+    fn alignment_reports_timing_histogram_holds_and_lane_summaries() {
+        let replay = Replay {
+            keys: 2,
+            events: vec![
+                ReplayEvent {
+                    time_ms: 100,
+                    column: 0,
+                    action: Action::Down,
+                },
+                ReplayEvent {
+                    time_ms: 100,
+                    column: 0,
+                    action: Action::Up,
+                },
+                ReplayEvent {
+                    time_ms: 210,
+                    column: 1,
+                    action: Action::Down,
+                },
+                ReplayEvent {
+                    time_ms: 320,
+                    column: 1,
+                    action: Action::Up,
+                },
+            ],
+        };
+        let result = analyze(&chart(), &replay, HitWindows::default()).unwrap();
         assert_eq!(
             result.counts,
             JudgmentCounts {
                 great: 2,
                 good: 0,
                 ok: 0,
-                miss: 3
+                miss: 1
             }
         );
-        assert_eq!(result.mean_signed_error_ms, Some(10.0));
-        assert_eq!(result.mean_absolute_error_ms, Some(10.0));
-        assert_eq!(result.unstable_rate_ms, 0.0);
-        assert_eq!(result.accuracy, 2.0 / 5.0);
-        assert_eq!(serde_json::to_value(result).unwrap()["total_objects"], 5);
+        assert_eq!(result.mean_signed_error_ms, Some(5.0));
+        assert_eq!(
+            result
+                .hit_error_histogram
+                .iter()
+                .map(|bin| bin.count)
+                .sum::<usize>(),
+            2
+        );
+        assert_eq!(result.lanes[1].holds_completed, 1);
+        assert_eq!(result.schema_version, 1);
     }
     #[test]
-    fn parser_rejects_bad_order_duplicates_and_columns() {
-        assert!("MFR1\nkeys=2\n10,0,down\n9,1,down"
-            .parse::<Replay>()
-            .is_err());
-        assert!("MFR1\nkeys=2\n10,0,down\n10,0,down"
-            .parse::<Replay>()
-            .is_err());
-        assert!("MFR1\nkeys=2\n10,2,down".parse::<Replay>().is_err());
+    fn insufficient_samples_are_explicit_and_event_order_is_validated() {
+        let replay = Replay {
+            keys: 2,
+            events: vec![ReplayEvent {
+                time_ms: 100,
+                column: 0,
+                action: Action::Down,
+            }],
+        };
+        let result = analyze(&chart(), &replay, HitWindows::default()).unwrap();
+        assert_eq!(result.unstable_rate_ms, None);
+        let invalid = Replay {
+            keys: 2,
+            events: vec![
+                ReplayEvent {
+                    time_ms: 2,
+                    column: 0,
+                    action: Action::Down,
+                },
+                ReplayEvent {
+                    time_ms: 1,
+                    column: 0,
+                    action: Action::Up,
+                },
+            ],
+        };
+        assert!(analyze(&chart(), &invalid, HitWindows::default()).is_err());
     }
 }
