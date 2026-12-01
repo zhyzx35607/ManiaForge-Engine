@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/mania-parser", "crates/mania-difficulty", "crates/mania-cli", "crates/mania-patterns", "crates/mania-linter", "crates/mania-wasm", "crates/mania-replay", "crates/mania-generator", "crates/mania-audio", "crates/mania-audio-analysis", "crates/mania-chart-convert", "crates/mania-timing", "crates/mania-pp", "crates/mania-validation", "crates/mania-event-index", "crates/mania-chart-synth"]
+members = ["crates/mania-parser", "crates/mania-difficulty", "crates/mania-cli", "crates/mania-patterns", "crates/mania-linter", "crates/mania-wasm", "crates/mania-replay", "crates/mania-generator", "crates/mania-audio", "crates/mania-audio-analysis", "crates/mania-chart-convert", "crates/mania-timing", "crates/mania-pp", "crates/mania-validation", "crates/mania-event-index", "crates/mania-chart-synth", "crates/mania-replay-analysis"]
 resolver = "2"
 
 [workspace.package]

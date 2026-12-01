@@ -3,6 +3,9 @@ use mania_parser::{Chart, HitObject};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
+pub const MAX_REPLAY_INPUT_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_REPLAY_EVENTS: usize = 1_000_000;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
@@ -77,6 +80,12 @@ impl FromStr for Replay {
 /// Parses MFR1 text. Event timestamps must be nondecreasing. Equal-time events
 /// are ordered by input order, so simultaneous press/release behavior is stable.
 pub fn parse(input: &str) -> Result<Replay, ReplayError> {
+    if input.len() > MAX_REPLAY_INPUT_BYTES {
+        return Err(ReplayError {
+            line: 1,
+            message: format!("input exceeds {MAX_REPLAY_INPUT_BYTES} byte limit"),
+        });
+    }
     let fail = |line, message: &str| ReplayError {
         line,
         message: message.into(),
@@ -104,6 +113,9 @@ pub fn parse(input: &str) -> Result<Replay, ReplayError> {
     let mut events = Vec::new();
     let mut previous_time = None;
     for (line, raw) in lines {
+        if events.len() >= MAX_REPLAY_EVENTS {
+            return Err(fail(line + 1, "replay exceeds event-count limit"));
+        }
         let fields: Vec<_> = raw.trim().split(',').collect();
         if fields.len() != 3 {
             return Err(fail(line + 1, "event must be time_ms,column,down|up"));
@@ -585,7 +597,7 @@ pub fn analyze_with_config(
         .map(|(column, results)| lane_summary(column as u8, results))
         .collect();
     let histogram = histogram(&errors, config.histogram_bin_width_ms);
-    let diagnostics = replay
+    let mut diagnostics: Vec<EventDiagnostic> = replay
         .events
         .iter()
         .enumerate()
@@ -598,6 +610,27 @@ pub fn analyze_with_config(
             message: "press did not align with a chart object".into(),
         })
         .collect();
+    let mut active_press = vec![None; keys];
+    for (event_index, event) in replay.events.iter().enumerate() {
+        let lane = usize::from(event.column);
+        match event.action {
+            Action::Down => active_press[lane] = Some(event_index),
+            Action::Up => {
+                if active_press[lane].is_some_and(|press_index| !consumed_downs[press_index]) {
+                    diagnostics.push(EventDiagnostic {
+                        event_index,
+                        time_ms: event.time_ms,
+                        column: event.column,
+                        code: "unmatched_release".into(),
+                        message:
+                            "release belongs to a press that did not align with a chart object"
+                                .into(),
+                    });
+                }
+                active_press[lane] = None;
+            }
+        }
+    }
     let windowed_instability = windowed_instability(&objects, config.instability_window_ms);
     let sample_count = errors.len();
     let ur =
