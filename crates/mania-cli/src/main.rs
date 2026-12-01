@@ -4,6 +4,8 @@ use mania_parser::{parse, Chart};
 use serde::Serialize;
 use std::{env, fs};
 
+mod audio;
+
 #[derive(Serialize)]
 struct BatchResult<'a> {
     file: &'a str,
@@ -23,7 +25,7 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
-        return Err("usage: maniaforge inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
+        return Err("usage: maniaforge inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | audio FILE.wav [--json] | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
     }
     if args[1] == "bench" {
         let count = args
@@ -44,6 +46,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args[1] == "batch-scan" {
         return batch_scan(&args[2..]);
+    }
+    if args[1] == "audio" {
+        if args.len() != 3 && !(args.len() == 4 && args[3] == "--json") {
+            return Err("usage: maniaforge audio FILE.wav [--json]".into());
+        }
+        return audio::run(&args[2]);
     }
     if args[1] == "generate" {
         let grid: BeatGrid = serde_json::from_str(&fs::read_to_string(&args[2])?)?;

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/mania-parser", "crates/mania-difficulty", "crates/mania-cli", "crates/mania-patterns", "crates/mania-linter", "crates/mania-wasm", "crates/mania-replay", "crates/mania-generator"]
+members = ["crates/mania-parser", "crates/mania-difficulty", "crates/mania-cli", "crates/mania-patterns", "crates/mania-linter", "crates/mania-wasm", "crates/mania-replay", "crates/mania-generator", "crates/mania-audio"]
 resolver = "2"
 
 [workspace.package]
@@ -13,5 +13,6 @@ mania-difficulty = { path = "crates/mania-difficulty" }
 mania-patterns = { path = "crates/mania-patterns" }
 mania-linter = { path = "crates/mania-linter" }
 mania-generator = { path = "crates/mania-generator" }
+mania-audio = { path = "crates/mania-audio" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

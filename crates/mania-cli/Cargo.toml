@@ -10,5 +10,7 @@ path = "src/main.rs"
 mania-parser.workspace = true
 mania-difficulty.workspace = true
 mania-generator.workspace = true
+mania-audio.workspace = true
+hound = "3.5"
 serde.workspace = true
 serde_json.workspace = true
