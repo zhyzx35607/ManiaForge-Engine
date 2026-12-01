@@ -1,11 +1,11 @@
-use mania_convert::{
+use mania_chart_convert::{
     convert, export, import, normalize, round_trip_diff, summarize, Format, LossPolicy, Severity,
 };
 use std::{env, fs};
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("mania-convert: {error}");
+        eprintln!("mania-chart-convert: {error}");
         std::process::exit(2);
     }
 }
@@ -13,7 +13,7 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
-        return Err("usage: mania-convert parse|normalize|summary|round-trip-diff INPUT [--from osu|json] [--output FILE] [--report FILE] | convert INPUT --to osu|json [--from osu|json] [--strict] [--output FILE] [--report FILE]".into());
+        return Err("usage: mania-chart-convert detect|validate|parse|normalize|summary|round-trip-diff INPUT [--from osu|json] [--output FILE] [--report FILE] | convert INPUT --to osu|json [--from osu|json] [--strict] [--output FILE] [--report FILE]".into());
     }
     let command = args[1].as_str();
     let input = fs::read_to_string(&args[2])?;
@@ -23,6 +23,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(Format::detect(&input)?);
     match command {
         "detect" => println!("{}", Format::detect(&input)?),
+        "validate" => {
+            let report = import(&input, from)?;
+            emit(
+                serde_json::to_string_pretty(&report.diagnostics)?,
+                &args[3..],
+            )?;
+            if report
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Error)
+            {
+                return Err("chart validation reported errors".into());
+            }
+        }
         "parse" => emit(
             serde_json::to_string_pretty(&import(&input, from)?)?,
             &args[3..],
@@ -70,7 +84,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "expected parse, convert, normalize, summary, round-trip-diff, or detect".into(),
+                "expected parse, convert, validate, normalize, summary, round-trip-diff, or detect"
+                    .into(),
             )
         }
     }
@@ -109,7 +124,7 @@ mod tests {
         let mut expected = report.chart;
         expected.normalize();
         let output = serde_json::to_string_pretty(&expected).unwrap();
-        let actual: mania_convert::CanonicalChart = serde_json::from_str(&output).unwrap();
+        let actual: mania_chart_convert::CanonicalChart = serde_json::from_str(&output).unwrap();
         assert_eq!(actual, expected);
         assert_eq!(actual.hit_objects.len(), 2);
     }
