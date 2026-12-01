@@ -1,64 +1,117 @@
 use mania_difficulty::calculate;
-use mania_parser::parse;
+use mania_parser::{parse, Chart};
+use serde::Serialize;
 use std::{env, fs};
+
+#[derive(Serialize)]
+struct BatchResult<'a> {
+    file: &'a str,
+    keys: u8,
+    objects: usize,
+    star_rating: f64,
+    pp: f64,
+}
+
 fn main() {
-    if let Err(e) = run() {
-        eprintln!("maniaforge: {e}");
-        std::process::exit(2)
+    if let Err(error) = run() {
+        eprintln!("maniaforge: {error}");
+        std::process::exit(2);
     }
 }
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let a: Vec<String> = env::args().collect();
-    if a.len() < 3 {
-        return Err(
-            "usage: maniaforge inspect|sr|pp|batch-scan FILE.osu [--json] | bench [OBJECTS]".into(),
-        );
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 3 {
+        return Err("usage: maniaforge inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | bench [OBJECTS]".into());
     }
-    if a[1] == "bench" {
-        let n = a
+    if args[1] == "bench" {
+        let count = args
             .get(2)
-            .and_then(|x| x.parse::<usize>().ok())
+            .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(10000);
-        let mut s = String::from("[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[HitObjects]\n");
-        for i in 0..n {
-            s.push_str(&format!("64,192,{},1,0\n", i * 100));
+        let mut source =
+            String::from("[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[HitObjects]\n");
+        for index in 0..count {
+            source.push_str(&format!("64,192,{},1,0\n", index * 100));
         }
-        let c = parse(&s)?;
+        let chart = parse(&source)?;
         println!(
-            "generated {} objects; {:.3} stars",
-            n,
-            calculate(&c).star_rating
+            "generated {count} objects; {:.3} stars",
+            calculate(&chart).star_rating
         );
         return Ok(());
     }
-    let text = fs::read_to_string(&a[2])?;
-    let c = parse(&text)?;
-    let d = calculate(&c);
-    match a[1].as_str() {
-        "inspect" => {
-            if a.iter().any(|x| x == "--json") {
-                println!("{}", serde_json::to_string_pretty(&c)?)
-            } else {
-                println!(
-                    "{} [{}K] · {} objects · {} timing points",
-                    c.metadata.title,
-                    c.keys,
-                    c.hit_objects.len(),
-                    c.timing_points.len()
-                )
-            }
+    if args[1] == "batch-scan" {
+        return batch_scan(&args[2..]);
+    }
+    let path = &args[2];
+    let chart = read_chart(path)?;
+    let difficulty = calculate(&chart);
+    match args[1].as_str() {
+        "inspect" if args.iter().any(|value| value == "--json") => {
+            println!("{}", serde_json::to_string_pretty(&chart)?)
         }
-        "sr" => println!("{:.4}", d.star_rating),
-        "pp" => println!("{:.2}", d.pp),
-        "batch-scan" => println!(
-            "file,keys,objects,sr,pp\n{},{},{},{:.4},{:.2}",
-            a[2],
-            c.keys,
-            c.hit_objects.len(),
-            d.star_rating,
-            d.pp
+        "inspect" => println!(
+            "{} [{}K] · {} objects · {} timing points",
+            chart.metadata.title,
+            chart.keys,
+            chart.hit_objects.len(),
+            chart.timing_points.len()
         ),
+        "sr" => println!("{:.4}", difficulty.star_rating),
+        "pp" => println!("{:.2}", difficulty.pp),
         _ => return Err("unknown command".into()),
     }
     Ok(())
+}
+
+fn read_chart(path: &str) -> Result<Chart, Box<dyn std::error::Error>> {
+    Ok(parse(&fs::read_to_string(path)?)?)
+}
+
+fn batch_scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let json = args.iter().any(|value| value == "--json");
+    let files: Vec<_> = args
+        .iter()
+        .filter(|value| value.as_str() != "--json")
+        .collect();
+    if files.is_empty() {
+        return Err("batch-scan requires at least one .osu file".into());
+    }
+    let mut rows = Vec::with_capacity(files.len());
+    for file in &files {
+        let chart = read_chart(file)?;
+        let difficulty = calculate(&chart);
+        rows.push(BatchResult {
+            file,
+            keys: chart.keys,
+            objects: chart.hit_objects.len(),
+            star_rating: difficulty.star_rating,
+            pp: difficulty.pp,
+        });
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+    } else {
+        println!("file,keys,objects,sr,pp");
+        for row in rows {
+            println!(
+                "{},{},{},{:.4},{:.2}",
+                csv_field(row.file),
+                row.keys,
+                row.objects,
+                row.star_rating,
+                row.pp
+            );
+        }
+    }
+    Ok(())
+}
+
+fn csv_field(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
 }
