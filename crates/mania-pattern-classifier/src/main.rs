@@ -1,0 +1,53 @@
+use mania_parser::{parse, Chart};
+use mania_pattern_classifier::{classify, compare_fingerprints, Config};
+use std::{
+    env, fs,
+    io::{self, Read},
+};
+
+fn read_chart(path: &str) -> Result<Chart, Box<dyn std::error::Error>> {
+    let mut input = String::new();
+    if path == "-" {
+        io::stdin().read_to_string(&mut input)?;
+    } else {
+        input = fs::read_to_string(path)?;
+    }
+    Ok(if path.ends_with(".json") || path == "-" {
+        serde_json::from_str(&input)?
+    } else {
+        parse(&input)?
+    })
+}
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("compare") if args.len()==3 => {
+            let equal=compare_fingerprints(&args[1],&args[2]);
+            println!("{{\"equal\":{equal}}}");
+        }
+        Some("classify") if args.len()>=2 => {
+            let chart=read_chart(&args[1])?;
+            let mut config=Config::default();
+            let mut i=2;
+            while i<args.len() {
+                let value=args.get(i+1).ok_or("option requires a value")?;
+                match args[i].as_str() {
+                    "--max-region-ms"=>config.max_region_ms=value.parse()?,
+                    "--max-events"=>config.max_region_events=value.parse()?,
+                    "--max-transition-ms"=>config.max_transition_ms=value.parse()?,
+                    _=>return Err(format!("unknown option {}",args[i]).into()),
+                }
+                i+=2;
+            }
+            println!("{}",serde_json::to_string(&classify(&chart,&config)?)?);
+        }
+        _=>return Err("usage: mania-pattern-classifier classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N] | compare FINGERPRINT FINGERPRINT".into()),
+    }
+    Ok(())
+}
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("mania-pattern-classifier: {e}");
+        std::process::exit(2);
+    }
+}
