@@ -1,12 +1,15 @@
 //! Deterministic onset and beat-grid estimation for mono PCM audio.
 //!
-//! The analyzer uses a Hann-windowed spectral-flux envelope and keeps only a
-//! single FFT frame plus bounded onset history while processing input chunks.
+//! The analyzer combines long- and short-window Hann spectral flux and keeps
+//! only two FFT frames plus bounded onset history while processing chunks.
 
 use serde::Serialize;
 use std::fmt;
 
 pub const MAX_INPUT_FRAMES: usize = 100_000_000;
+/// Supported PCM rates are 8 kHz through 192 kHz.
+pub const MIN_SAMPLE_RATE: u32 = 8_000;
+pub const MAX_SAMPLE_RATE: u32 = 192_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Downmix {
@@ -81,6 +84,10 @@ impl<'a> PcmInput<'a> {
 pub struct AnalysisConfig {
     /// FFT size. Must be a power of two and at least 64.
     pub window_size: usize,
+    /// Second FFT resolution. Must be a power of two >= 64 and no larger than `window_size`.
+    pub short_window_size: usize,
+    /// Enable the short-window spectral-flux stream.
+    pub multi_resolution: bool,
     /// Number of PCM samples between analysis frames.
     pub hop_size: usize,
     pub min_bpm: f64,
@@ -97,6 +104,8 @@ impl Default for AnalysisConfig {
     fn default() -> Self {
         Self {
             window_size: 1024,
+            short_window_size: 256,
+            multi_resolution: true,
             hop_size: 256,
             min_bpm: 60.0,
             max_bpm: 200.0,
@@ -125,6 +134,8 @@ pub struct Analysis {
 #[derive(Clone, Debug, Serialize)]
 pub struct DetectorSettings {
     pub window_size: usize,
+    pub short_window_size: usize,
+    pub multi_resolution: bool,
     pub hop_size: usize,
     pub peak_sensitivity: f64,
     pub threshold_history: usize,
@@ -135,8 +146,11 @@ pub struct DetectorSettings {
 pub struct OnsetEvidence {
     pub time_seconds: f64,
     pub spectral_flux: f64,
+    pub long_window_flux: f64,
+    pub short_window_flux: f64,
     pub local_threshold: f64,
     pub prominence: f64,
+    pub resolution: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -179,7 +193,7 @@ impl fmt::Display for AudioError {
 
 impl std::error::Error for AudioError {}
 
-/// Stateful streaming detector. Working memory is bounded by the FFT window,
+/// Stateful streaming detector. Scratch memory is bounded by two FFT windows,
 /// onset threshold history, and the returned onset/beat vectors.
 pub struct StreamingAnalyzer {
     config: AnalysisConfig,
@@ -188,6 +202,11 @@ pub struct StreamingAnalyzer {
     write_index: usize,
     total_samples: u64,
     previous_magnitude: Vec<f32>,
+    short_frame: Vec<f32>,
+    short_write_index: usize,
+    short_previous_magnitude: Vec<f32>,
+    short_fft_real: Vec<f32>,
+    short_fft_imag: Vec<f32>,
     fft_real: Vec<f32>,
     fft_imag: Vec<f32>,
     flux_history: Vec<f32>,
@@ -207,6 +226,11 @@ impl StreamingAnalyzer {
             frame: vec![0.0; config.window_size],
             write_index: 0,
             previous_magnitude: vec![0.0; config.window_size],
+            short_frame: vec![0.0; config.short_window_size],
+            short_write_index: 0,
+            short_previous_magnitude: vec![0.0; config.short_window_size],
+            short_fft_real: vec![0.0; config.short_window_size],
+            short_fft_imag: vec![0.0; config.short_window_size],
             fft_real: vec![0.0; config.window_size],
             fft_imag: vec![0.0; config.window_size],
             flux_history: Vec::with_capacity(config.threshold_history + 3),
@@ -233,6 +257,12 @@ impl StreamingAnalyzer {
                 0.0
             };
             self.write_index = (self.write_index + 1) % self.config.window_size;
+            self.short_frame[self.short_write_index] = if sample.is_finite() {
+                sample.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            self.short_write_index = (self.short_write_index + 1) % self.config.short_window_size;
             self.total_samples += 1;
             if self.total_samples >= self.config.window_size as u64
                 && (self.total_samples - self.config.window_size as u64)
@@ -245,13 +275,27 @@ impl StreamingAnalyzer {
                     &mut self.fft_real,
                     &mut self.fft_imag,
                 );
+                let short_flux = if self.config.multi_resolution
+                    && self.total_samples >= self.config.short_window_size as u64
+                {
+                    spectral_flux(
+                        &self.short_frame,
+                        self.short_write_index,
+                        &mut self.short_previous_magnitude,
+                        &mut self.short_fft_real,
+                        &mut self.short_fft_imag,
+                    )
+                } else {
+                    0.0
+                };
                 self.frame_count += 1;
-                self.record_flux(flux);
+                self.record_flux_with_resolutions(flux, short_flux);
             }
         }
     }
 
-    fn record_flux(&mut self, flux: f32) {
+    fn record_flux_with_resolutions(&mut self, long_flux: f32, short_flux: f32) {
+        let flux = long_flux;
         self.flux_history.push(flux);
         if self.flux_history.len() >= 3 {
             let length = self.flux_history.len();
@@ -282,9 +326,16 @@ impl StreamingAnalyzer {
                     self.onsets.push(time);
                     self.onset_evidence.push(OnsetEvidence {
                         time_seconds: time,
-                        spectral_flux: candidate as f64,
+                        spectral_flux: candidate as f64 + short_flux as f64,
+                        long_window_flux: long_flux as f64,
+                        short_window_flux: short_flux as f64,
                         local_threshold: threshold as f64,
                         prominence: (candidate / threshold.max(f32::MIN_POSITIVE)) as f64,
+                        resolution: if short_flux > long_flux {
+                            self.config.short_window_size
+                        } else {
+                            self.config.window_size
+                        },
                     });
                 }
             }
@@ -327,6 +378,14 @@ fn validate_config(config: &AnalysisConfig) -> Result<(), AudioError> {
     if config.window_size < 64 || !config.window_size.is_power_of_two() {
         return Err(AudioError::InvalidConfig(
             "window_size must be a power of two >= 64",
+        ));
+    }
+    if config.short_window_size < 64
+        || !config.short_window_size.is_power_of_two()
+        || config.short_window_size > config.window_size
+    {
+        return Err(AudioError::InvalidConfig(
+            "short_window_size must be a power of two >= 64 and <= window_size",
         ));
     }
     if config.hop_size == 0 || config.hop_size > config.window_size {
@@ -532,6 +591,8 @@ fn estimate(
         sample_rate,
         detector: DetectorSettings {
             window_size: config.window_size,
+            short_window_size: config.short_window_size,
+            multi_resolution: config.multi_resolution,
             hop_size: config.hop_size,
             peak_sensitivity: config.peak_sensitivity,
             threshold_history: config.threshold_history,
