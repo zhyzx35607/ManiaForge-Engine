@@ -1,0 +1,1 @@
+{"schema_version":1,"name":"boundary_fixture","windows":{"marvelous_ms":10,"perfect_ms":22,"great_ms":50,"good_ms":80,"ok_ms":100},"weights":{"marvelous":1000,"perfect":950,"great":800,"good":500,"ok":200},"miss_score":0}

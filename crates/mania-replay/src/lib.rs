@@ -216,6 +216,217 @@ pub struct Analysis {
     pub objects: Vec<ObjectResult>,
 }
 
+/// Game rules are deliberately separate from the analyzer's timing metrics.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ScoringProfile {
+    pub schema_version: u32,
+    pub name: String,
+    /// Inclusive absolute-error limits, ordered from highest to lowest tier.
+    pub windows: ScoringWindows,
+    pub weights: ScoreWeights,
+    pub miss_score: u64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScoringWindows {
+    pub marvelous_ms: i64,
+    pub perfect_ms: i64,
+    pub great_ms: i64,
+    pub good_ms: i64,
+    pub ok_ms: i64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScoreWeights {
+    pub marvelous: u64,
+    pub perfect: u64,
+    pub great: u64,
+    pub good: u64,
+    pub ok: u64,
+}
+
+impl Default for ScoringProfile {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            name: "maniaforge_v1".into(),
+            windows: ScoringWindows {
+                marvelous_ms: 10,
+                perfect_ms: 22,
+                great_ms: 50,
+                good_ms: 80,
+                ok_ms: 100,
+            },
+            weights: ScoreWeights {
+                marvelous: 1000,
+                perfect: 950,
+                great: 800,
+                good: 500,
+                ok: 200,
+            },
+            miss_score: 0,
+        }
+    }
+}
+
+impl ScoringProfile {
+    pub fn validate(&self) -> Result<(), String> {
+        let w = self.windows;
+        if self.schema_version != 1 {
+            return Err("unsupported scoring profile schema_version".into());
+        }
+        if self.name.trim().is_empty() {
+            return Err("scoring profile name must not be empty".into());
+        }
+        if w.marvelous_ms < 0
+            || w.perfect_ms < w.marvelous_ms
+            || w.great_ms < w.perfect_ms
+            || w.good_ms < w.great_ms
+            || w.ok_ms < w.good_ms
+        {
+            return Err("scoring windows must be nonnegative and ordered marvelous <= perfect <= great <= good <= ok".into());
+        }
+        if [
+            self.weights.marvelous,
+            self.weights.perfect,
+            self.weights.great,
+            self.weights.good,
+            self.weights.ok,
+        ]
+        .into_iter()
+        .any(|weight| weight == 0)
+        {
+            return Err("judgment weights must be positive".into());
+        }
+        if self.miss_score > self.weights.ok {
+            return Err("miss score must not exceed the OK weight".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScoringJudgment {
+    Marvelous,
+    Perfect,
+    Great,
+    Good,
+    Ok,
+    Miss,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ScoringSummary {
+    pub schema_version: u32,
+    pub profile_name: String,
+    pub profile_schema_version: u32,
+    pub total_score: u64,
+    pub maximum_score: u64,
+    pub accuracy: f64,
+    pub counts: ScoringCounts,
+    pub timing_histogram: Vec<HistogramBin>,
+    pub analysis_schema_version: u32,
+    pub analysis_mean_signed_error_ms: Option<f64>,
+    pub analysis_mean_absolute_error_ms: Option<f64>,
+    pub analysis_standard_deviation_ms: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ScoringCounts {
+    pub marvelous: usize,
+    pub perfect: usize,
+    pub great: usize,
+    pub good: usize,
+    pub ok: usize,
+    pub miss: usize,
+}
+
+pub fn score(analysis: &Analysis, profile: &ScoringProfile) -> Result<ScoringSummary, String> {
+    profile.validate()?;
+    if analysis.schema_version != 1 {
+        return Err("unsupported analysis schema_version".into());
+    }
+    let weights = profile.weights;
+    let mut counts = ScoringCounts::default();
+    let mut total_score = 0u64;
+    let mut errors = Vec::new();
+    for object in &analysis.objects {
+        let judgment = match object.error_ms {
+            None => ScoringJudgment::Miss,
+            Some(error) => {
+                errors.push(error as f64);
+                let magnitude = error.unsigned_abs();
+                let w = profile.windows;
+                if magnitude <= w.marvelous_ms as u64 {
+                    ScoringJudgment::Marvelous
+                } else if magnitude <= w.perfect_ms as u64 {
+                    ScoringJudgment::Perfect
+                } else if magnitude <= w.great_ms as u64 {
+                    ScoringJudgment::Great
+                } else if magnitude <= w.good_ms as u64 {
+                    ScoringJudgment::Good
+                } else if magnitude <= w.ok_ms as u64 {
+                    ScoringJudgment::Ok
+                } else {
+                    ScoringJudgment::Miss
+                }
+            }
+        };
+        let points = match judgment {
+            ScoringJudgment::Marvelous => {
+                counts.marvelous += 1;
+                weights.marvelous
+            }
+            ScoringJudgment::Perfect => {
+                counts.perfect += 1;
+                weights.perfect
+            }
+            ScoringJudgment::Great => {
+                counts.great += 1;
+                weights.great
+            }
+            ScoringJudgment::Good => {
+                counts.good += 1;
+                weights.good
+            }
+            ScoringJudgment::Ok => {
+                counts.ok += 1;
+                weights.ok
+            }
+            ScoringJudgment::Miss => {
+                counts.miss += 1;
+                profile.miss_score
+            }
+        };
+        total_score = total_score
+            .checked_add(points)
+            .ok_or("score total overflow")?;
+    }
+    let maximum_score = (analysis.total_objects as u64)
+        .checked_mul(weights.marvelous)
+        .ok_or("maximum score overflow")?;
+    let accuracy = if maximum_score == 0 {
+        1.0
+    } else {
+        total_score as f64 / maximum_score as f64
+    };
+    Ok(ScoringSummary {
+        schema_version: 1,
+        profile_name: profile.name.clone(),
+        profile_schema_version: profile.schema_version,
+        total_score,
+        maximum_score,
+        accuracy,
+        counts,
+        timing_histogram: histogram(&errors, 10),
+        analysis_schema_version: analysis.schema_version,
+        analysis_mean_signed_error_ms: analysis.mean_signed_error_ms,
+        analysis_mean_absolute_error_ms: analysis.mean_absolute_error_ms,
+        analysis_standard_deviation_ms: analysis.standard_deviation_ms,
+    })
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AnalysisConfig {
     pub windows: HitWindows,
@@ -525,6 +736,56 @@ mod tests {
             ],
             ..Chart::default()
         }
+    }
+    #[test]
+    fn scoring_uses_inclusive_profile_boundaries_and_rejects_invalid_windows() {
+        let objects = [0, 10, 11, 22, 23, 50, 51, 80, 81, 100, 101]
+            .iter()
+            .enumerate()
+            .map(|(index, error)| ObjectResult {
+                object_index: index,
+                column: 0,
+                time_ms: 0,
+                is_hold: false,
+                judgment: Judgment::Great,
+                error_ms: Some(*error),
+                hold_error_ms: None,
+                hold_completed: None,
+            })
+            .collect();
+        let analysis = Analysis {
+            schema_version: 1,
+            total_objects: 11,
+            counts: JudgmentCounts::default(),
+            accuracy: 0.0,
+            unstable_rate_ms: None,
+            unstable_rate_sample_count: 0,
+            unstable_rate_min_samples: 2,
+            mean_signed_error_ms: Some(0.0),
+            mean_absolute_error_ms: Some(0.0),
+            standard_deviation_ms: Some(0.0),
+            hit_error_histogram: vec![],
+            lanes: vec![],
+            objects,
+        };
+        let result = score(&analysis, &ScoringProfile::default()).unwrap();
+        assert_eq!(
+            result.counts,
+            ScoringCounts {
+                marvelous: 2,
+                perfect: 2,
+                great: 2,
+                good: 2,
+                ok: 2,
+                miss: 1
+            }
+        );
+        let mut invalid = ScoringProfile::default();
+        invalid.windows.perfect_ms = invalid.windows.marvelous_ms - 1;
+        assert!(score(&analysis, &invalid).unwrap_err().contains("ordered"));
+        invalid = ScoringProfile::default();
+        invalid.windows.ok_ms = -1;
+        assert!(invalid.validate().is_err());
     }
     #[test]
     fn alignment_reports_timing_histogram_holds_and_lane_summaries() {
