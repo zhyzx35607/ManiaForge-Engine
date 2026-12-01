@@ -45,6 +45,8 @@ pub enum Skill {
     LnInverse,
     Stream,
     HandTransition,
+    Trill,
+    HandAlternation,
     DensityIncrease,
     DensityDecrease,
 }
@@ -73,6 +75,8 @@ pub struct Evidence {
     pub intervals_ms: Vec<i64>,
     pub repeat_ratio: f64,
     pub notes_per_second: f64,
+    pub alternation_ratio: f64,
+    pub distinct_lanes: usize,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LaneTransition {
@@ -155,6 +159,8 @@ pub struct ClassifierConfig {
     pub staircase_max_lane_step: u8,
     pub roll_min_lane_transitions: usize,
     pub chord_transition_max_spacing_ms: i64,
+    /// Optional explicit hand per lane. Unspecified lanes use the default left/right split.
+    pub lane_hands: Vec<Hand>,
 }
 impl Default for ClassifierConfig {
     fn default() -> Self {
@@ -169,8 +175,18 @@ impl Default for ClassifierConfig {
             staircase_max_lane_step: 1,
             roll_min_lane_transitions: 3,
             chord_transition_max_spacing_ms: 100,
+            lane_hands: Vec::new(),
         }
     }
+}
+fn lane_hand(column: usize, keys: usize, explicit: &[Hand]) -> Hand {
+    explicit.get(column).copied().unwrap_or_else(|| {
+        if column < keys.div_ceil(2) {
+            Hand::Left
+        } else {
+            Hand::Right
+        }
+    })
 }
 impl ClassifierConfig {
     pub fn validate(&self) -> Result<(), &'static str> {
@@ -324,30 +340,33 @@ pub fn extract_features(chart: &Chart, window_ms: i64) -> ChartFeatures {
         } else {
             Vec::new()
         };
-    let hold_interactions = chart
+    let mut hold_interactions = Vec::new();
+    for (i, h) in chart
         .hit_objects
         .iter()
-        .filter(|h| h.is_hold)
-        .map(|h| {
-            let (mut notes, mut holds) = (0, 0);
-            for o in &chart.hit_objects {
-                if o.time >= h.time && o.time < h.end_time && o.time != h.time {
-                    if o.is_hold {
-                        holds += 1
-                    } else {
-                        notes += 1
-                    }
-                }
+        .enumerate()
+        .filter(|(_, h)| h.is_hold)
+    {
+        let mut notes = 0;
+        let mut holds = 0;
+        for o in chart.hit_objects[i + 1..]
+            .iter()
+            .take_while(|o| o.time < h.end_time)
+        {
+            if o.is_hold {
+                holds += 1
+            } else {
+                notes += 1
             }
-            HoldInteraction {
-                column: h.column,
-                start_time: h.time,
-                end_time: h.end_time,
-                overlapping_notes: notes,
-                overlapping_holds: holds,
-            }
-        })
-        .collect();
+        }
+        hold_interactions.push(HoldInteraction {
+            column: h.column,
+            start_time: h.time,
+            end_time: h.end_time,
+            overlapping_notes: notes,
+            overlapping_holds: holds,
+        });
+    }
     ChartFeatures {
         schema_version: FEATURE_SCHEMA_VERSION,
         lane_transitions,
@@ -370,12 +389,23 @@ pub fn classify_with_config(chart: &Chart, config: &ClassifierConfig) -> Analysi
     };
     let features = extract_features(chart, config.window_ms);
     let keys = usize::from(chart.keys.max(1));
-    let total = features.left_hand_load + features.right_hand_load;
+    let (left_load, right_load) = chart.hit_objects.iter().fold((0.0, 0.0), |(l, r), o| {
+        let c = usize::from(o.column).min(keys - 1);
+        let load = 1.0
+            + if o.is_hold {
+                o.end_time.saturating_sub(o.time).max(0) as f64 / 4000.0
+            } else {
+                0.0
+            };
+        if lane_hand(c, keys, &config.lane_hands) == Hand::Left {
+            (l + load, r)
+        } else {
+            (l, r + load)
+        }
+    });
+    let total = left_load + right_load;
     let (left_balance, right_balance) = if total > 0.0 {
-        (
-            features.left_hand_load / total,
-            features.right_hand_load / total,
-        )
+        (left_load / total, right_load / total)
     } else {
         (0.5, 0.5)
     };
@@ -417,6 +447,31 @@ pub fn classify_with_config(chart: &Chart, config: &ClassifierConfig) -> Analysi
             counts[usize::from(o.column).min(keys - 1)] += 1;
         }
         let repeated = counts.iter().copied().max().unwrap_or(0) as f64 / notes.len() as f64;
+        let distinct_lanes = counts.iter().filter(|&&n| n > 0).count();
+        let alternation_ratio = if notes.len() > 1 {
+            notes
+                .windows(2)
+                .filter(|p| p[0].column != p[1].column)
+                .count() as f64
+                / (notes.len() - 1) as f64
+        } else {
+            0.0
+        };
+        let two_lane_trill = distinct_lanes == 2 && notes.len() >= 4 && alternation_ratio >= 0.8;
+        let hand_alternation = notes.len() >= 4 && {
+            let hands: Vec<_> = notes
+                .iter()
+                .map(|o| {
+                    lane_hand(
+                        usize::from(o.column).min(keys - 1),
+                        keys,
+                        &config.lane_hands,
+                    )
+                })
+                .collect();
+            hands.windows(2).filter(|p| p[0] != p[1]).count() as f64 / (hands.len() - 1) as f64
+                >= 0.75
+        };
         let nps = notes.len() as f64 * 1000.0 / config.window_ms as f64;
         let chorded = notes.windows(2).any(|p| p[0].time == p[1].time);
         let holds = notes.iter().filter(|o| o.is_hold).count();
@@ -429,7 +484,7 @@ pub fn classify_with_config(chart: &Chart, config: &ClassifierConfig) -> Analysi
             (
                 Skill::Jack,
                 if notes.len() >= config.minimum_jack_notes && max_lane >= 2 {
-                    (repeated - config.jack_repeat_ratio).max(0.0) * 2.0
+                    (repeated - config.jack_repeat_ratio).max(0.0) * 3.0
                 } else {
                     0.0
                 },
@@ -480,6 +535,22 @@ pub fn classify_with_config(chart: &Chart, config: &ClassifierConfig) -> Analysi
                     0.0
                 },
             ),
+            (
+                Skill::Trill,
+                if two_lane_trill {
+                    0.7 + alternation_ratio * 0.3
+                } else {
+                    0.0
+                },
+            ),
+            (
+                Skill::HandAlternation,
+                if hand_alternation {
+                    0.65 + alternation_ratio * 0.35
+                } else {
+                    0.0
+                },
+            ),
         ];
         if let Some(old) = previous_density {
             if nps > old * 1.5 {
@@ -525,6 +596,8 @@ pub fn classify_with_config(chart: &Chart, config: &ClassifierConfig) -> Analysi
                 intervals_ms,
                 repeat_ratio: repeated,
                 notes_per_second: nps,
+                alternation_ratio,
+                distinct_lanes,
             },
         });
     }
@@ -738,8 +811,10 @@ fn skill_order(s: Skill) -> u8 {
         Skill::LnInverse => 6,
         Skill::Stream => 7,
         Skill::HandTransition => 8,
-        Skill::DensityIncrease => 9,
-        Skill::DensityDecrease => 10,
+        Skill::Trill => 9,
+        Skill::HandAlternation => 10,
+        Skill::DensityIncrease => 11,
+        Skill::DensityDecrease => 12,
     }
 }
 pub fn classify(chart: &Chart, window_ms: i64) -> Analysis {
@@ -888,5 +963,23 @@ mod tests {
                 "missing {kind:?}"
             );
         }
+    }
+
+    #[test]
+    fn fixture_classifies_jacks_and_trills_with_feature_evidence() {
+        let jack = mania_parser::parse(include_str!("../fixtures/jacks.osu")).unwrap();
+        let jack_analysis = classify(&jack, 500);
+        assert_eq!(jack_analysis.segments[0].skill, Skill::Jack);
+        assert!(jack_analysis
+            .features
+            .jack_runs
+            .iter()
+            .any(|run| run.note_count >= 4));
+
+        let trill = mania_parser::parse("osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[HitObjects]\n64,192,0,1,0\n192,192,100,1,0\n64,192,200,1,0\n192,192,300,1,0\n64,192,400,1,0\n192,192,500,1,0\n").unwrap();
+        let trill_analysis = classify(&trill, 600);
+        assert_eq!(trill_analysis.segments[0].skill, Skill::Trill);
+        assert_eq!(trill_analysis.segments[0].evidence.distinct_lanes, 2);
+        assert_eq!(trill_analysis.segments[0].evidence.alternation_ratio, 1.0);
     }
 }
