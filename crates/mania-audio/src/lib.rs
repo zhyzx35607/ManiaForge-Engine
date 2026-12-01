@@ -8,6 +8,13 @@ use std::fmt;
 
 pub const MAX_INPUT_FRAMES: usize = 100_000_000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Downmix {
+    Average,
+    Left,
+    Right,
+}
+
 /// Explicit interleaved PCM with a declared channel layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChannelLayout {
@@ -19,6 +26,7 @@ pub struct PcmInput<'a> {
     pub samples: &'a [f32],
     pub sample_rate: u32,
     pub layout: ChannelLayout,
+    pub downmix: Downmix,
 }
 
 impl<'a> PcmInput<'a> {
@@ -36,22 +44,29 @@ impl<'a> PcmInput<'a> {
         if frames > MAX_INPUT_FRAMES {
             return Err(AudioError::InvalidConfig("PCM input exceeds frame limit"));
         }
+        if !(8_000..=192_000).contains(&self.sample_rate) {
+            return Err(AudioError::InvalidSampleRate);
+        }
+        if self.downmix != Downmix::Average && self.layout != ChannelLayout::Stereo {
+            return Err(AudioError::InvalidConfig(
+                "left/right downmix requires stereo input",
+            ));
+        }
         let mut analyzer = StreamingAnalyzer::new(self.sample_rate, config.clone())?;
         let mut mono = Vec::with_capacity(4096);
         for frame in self.samples.chunks_exact(channels) {
-            mono.push(
-                frame
-                    .iter()
-                    .map(|v| {
-                        if v.is_finite() {
-                            v.clamp(-1.0, 1.0)
-                        } else {
-                            0.0
-                        }
-                    })
-                    .sum::<f32>()
-                    / channels as f32,
-            );
+            let clean = |v: &f32| {
+                if v.is_finite() {
+                    v.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                }
+            };
+            mono.push(match self.downmix {
+                Downmix::Average => frame.iter().map(clean).sum::<f32>() / channels as f32,
+                Downmix::Left => clean(&frame[0]),
+                Downmix::Right => clean(&frame[1]),
+            });
             if mono.len() == mono.capacity() {
                 analyzer.push(&mono);
                 mono.clear();
@@ -170,12 +185,13 @@ pub struct StreamingAnalyzer {
     frame_count: u64,
     onsets: Vec<f64>,
     onset_evidence: Vec<OnsetEvidence>,
+    exceeded_limit: bool,
 }
 
 impl StreamingAnalyzer {
     pub fn new(sample_rate: u32, config: AnalysisConfig) -> Result<Self, AudioError> {
         validate_config(&config)?;
-        if sample_rate == 0 {
+        if !(8_000..=192_000).contains(&sample_rate) {
             return Err(AudioError::InvalidSampleRate);
         }
         Ok(Self {
@@ -188,6 +204,7 @@ impl StreamingAnalyzer {
             frame_count: 0,
             onsets: Vec::new(),
             onset_evidence: Vec::new(),
+            exceeded_limit: false,
             config,
             sample_rate,
             total_samples: 0,
@@ -197,6 +214,10 @@ impl StreamingAnalyzer {
     /// Consume any PCM chunk. Non-finite samples are treated as silence.
     pub fn push(&mut self, pcm: &[f32]) {
         for &sample in pcm {
+            if self.total_samples >= MAX_INPUT_FRAMES as u64 {
+                self.exceeded_limit = true;
+                break;
+            }
             self.frame[self.write_index] = if sample.is_finite() {
                 sample.clamp(-1.0, 1.0)
             } else {
@@ -273,6 +294,10 @@ impl StreamingAnalyzer {
             &self.config,
         )
     }
+
+    pub fn exceeded_limit(&self) -> bool {
+        self.exceeded_limit
+    }
 }
 
 /// Analyze a mono PCM slice in one call. Input may be arbitrarily long.
@@ -281,6 +306,9 @@ pub fn analyze(
     sample_rate: u32,
     config: &AnalysisConfig,
 ) -> Result<Analysis, AudioError> {
+    if pcm.len() > MAX_INPUT_FRAMES {
+        return Err(AudioError::InvalidConfig("PCM input exceeds frame limit"));
+    }
     let mut analyzer = StreamingAnalyzer::new(sample_rate, config.clone())?;
     analyzer.push(pcm);
     Ok(analyzer.finish())
@@ -605,5 +633,44 @@ mod tests {
         assert!(result.onset_evidence.iter().all(|evidence| {
             evidence.spectral_flux >= evidence.local_threshold && evidence.prominence >= 1.0
         }));
+    }
+
+    #[test]
+    fn pcm_input_validates_rate_channels_and_downmixes_stereo() {
+        let samples = vec![0.0, 1.0, 0.0, 1.0];
+        let input = |downmix| PcmInput {
+            samples: &samples,
+            sample_rate: 16_000,
+            layout: ChannelLayout::Stereo,
+            downmix,
+        };
+        let average = input(Downmix::Average)
+            .analyze(&AnalysisConfig::default())
+            .unwrap();
+        let left = input(Downmix::Left)
+            .analyze(&AnalysisConfig::default())
+            .unwrap();
+        let right = input(Downmix::Right)
+            .analyze(&AnalysisConfig::default())
+            .unwrap();
+        assert_eq!(average.duration_seconds, left.duration_seconds);
+        assert_eq!(left.duration_seconds, right.duration_seconds);
+        let partial = [0.0, 1.0, 0.0];
+        assert!(PcmInput {
+            samples: &partial,
+            sample_rate: 1_000,
+            layout: ChannelLayout::Stereo,
+            downmix: Downmix::Average
+        }
+        .analyze(&AnalysisConfig::default())
+        .is_err());
+        assert!(PcmInput {
+            samples: &samples,
+            sample_rate: 16_000,
+            layout: ChannelLayout::Mono,
+            downmix: Downmix::Left
+        }
+        .analyze(&AnalysisConfig::default())
+        .is_err());
     }
 }
