@@ -48,6 +48,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-convert"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-difficulty"
 version = "0.1.0"
 dependencies = [
