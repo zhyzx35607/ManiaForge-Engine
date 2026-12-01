@@ -143,6 +143,15 @@ pub struct OnsetEvidence {
 pub struct TempoAlternative {
     pub bpm: f64,
     pub score: f64,
+    pub kind: TempoKind,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TempoKind {
+    Candidate,
+    HalfTime,
+    DoubleTime,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -435,7 +444,11 @@ fn estimate(
             break;
         }
         let score = tempo_score(&onsets, 60.0 / tempo);
-        scored_candidates.push(TempoAlternative { bpm: tempo, score });
+        scored_candidates.push(TempoAlternative {
+            bpm: tempo,
+            score,
+            kind: TempoKind::Candidate,
+        });
         if score > best {
             best = score;
             bpm = tempo;
@@ -455,10 +468,33 @@ fn estimate(
         }
     }
     candidates.truncate(5);
-    let half = (bpm / 2.0).max(config.min_bpm);
-    let double = (bpm * 2.0).min(config.max_bpm);
-    let half_score = tempo_score(&onsets, 60.0 / half);
-    let double_score = tempo_score(&onsets, 60.0 / double);
+    let half = bpm / 2.0;
+    let double = bpm * 2.0;
+    let half = (half >= config.min_bpm && half <= config.max_bpm).then_some(half);
+    let double = (double >= config.min_bpm && double <= config.max_bpm).then_some(double);
+    let half_score = half.map_or(0.0, |tempo| tempo_score(&onsets, 60.0 / tempo));
+    let double_score = double.map_or(0.0, |tempo| tempo_score(&onsets, 60.0 / tempo));
+    for alternative in [
+        (half, half_score, TempoKind::HalfTime),
+        (double, double_score, TempoKind::DoubleTime),
+    ] {
+        if let Some(tempo) = alternative.0 {
+            if let Some(existing) = candidates
+                .iter_mut()
+                .find(|item| (item.bpm - tempo).abs() < 0.01)
+            {
+                existing.kind = alternative.2;
+                existing.score = alternative.1;
+            } else {
+                candidates.push(TempoAlternative {
+                    bpm: tempo,
+                    score: alternative.1,
+                    kind: alternative.2,
+                });
+            }
+        }
+    }
+    candidates.sort_by(|left, right| right.score.total_cmp(&left.score));
     let normalized = if onsets.len() < 2 { 0.0 } else { best };
     let alternatives_gap = candidates.get(1).map_or(0.0, |item| best - item.score);
     let confidence = (normalized * (0.55 + alternatives_gap * 0.45)).clamp(0.0, 1.0);
@@ -509,16 +545,51 @@ fn tempo_score(onsets: &[f64], period: f64) -> f64 {
         return 0.0;
     }
     let tolerance = (period * 0.08).max(0.025);
-    let mut matched = 0.0;
-    for onset in onsets {
-        let nearest = ((onset - onsets[0]) / period).round();
-        let target = onsets[0] + nearest * period;
-        let error = (onset - target).abs();
-        if error <= tolerance {
-            matched += 1.0 - error / tolerance;
+    let mut correlation = 0.0;
+    let mut comparisons = 0usize;
+    for left in 0..onsets.len() {
+        for right in left + 1..onsets.len() {
+            let interval = onsets[right] - onsets[left];
+            if interval > period * 4.0 {
+                break;
+            }
+            let multiple = (interval / period).round();
+            if multiple < 1.0 {
+                continue;
+            }
+            let error = (interval - multiple * period).abs();
+            if error <= tolerance {
+                correlation += (1.0 - error / tolerance) / multiple;
+            }
+            comparisons += 1;
         }
     }
-    matched / onsets.len() as f64
+    let autocorrelation = correlation / comparisons.max(1) as f64;
+    let phase_alignment = best_phase_score(onsets, period);
+    (autocorrelation * 0.65 + phase_alignment * 0.35).clamp(0.0, 1.0)
+}
+
+fn best_phase_score(onsets: &[f64], period: f64) -> f64 {
+    let mut phase_histogram = [0.0; 64];
+    for onset in onsets {
+        let phase = onset.rem_euclid(period) / period;
+        let bin = (phase * 64.0).round() as usize % 64;
+        phase_histogram[bin] += 1.0;
+    }
+    (0..64)
+        .map(|phase| {
+            phase_histogram
+                .iter()
+                .enumerate()
+                .map(|(onset_phase, count)| {
+                    let distance = (onset_phase as isize - phase as isize).unsigned_abs();
+                    let wrapped_distance = distance.min(64 - distance) as f64 / 64.0;
+                    count * (1.0 - wrapped_distance * 4.0).max(0.0)
+                })
+                .sum::<f64>()
+                / onsets.len() as f64
+        })
+        .fold(0.0, f64::max)
 }
 
 fn best_phase(onsets: &[f64], period: f64) -> f64 {
@@ -575,6 +646,17 @@ mod tests {
             assert!((result.bpm - tempo).abs() <= 1.0, "{tempo}: {}", result.bpm);
             assert!(result.confidence > 0.35);
             assert!(!result.beat_positions.is_empty());
+            let expected_beats = (12.0 - phase) / (60.0 / tempo);
+            assert!(
+                (result.onsets.len() as f64 - expected_beats).abs() <= 1.0,
+                "{tempo} BPM yielded {} onsets",
+                result.onsets.len()
+            );
+            let json = serde_json::to_vec(&result).unwrap();
+            assert_eq!(json, serde_json::to_vec(&result).unwrap());
+            assert!(result.tempo_alternatives.iter().any(|candidate| {
+                candidate.kind == TempoKind::HalfTime || candidate.kind == TempoKind::DoubleTime
+            }));
             let mut stream = StreamingAnalyzer::new(16_000, AnalysisConfig::default()).unwrap();
             for chunk in pcm.chunks(997) {
                 stream.push(chunk);
