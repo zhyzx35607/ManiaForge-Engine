@@ -122,6 +122,8 @@ dependencies = [
 name = "mania-pp"
 version = "0.1.0"
 dependencies = [
+ "mania-difficulty",
+ "mania-parser",
  "serde",
  "serde_json",
 ]

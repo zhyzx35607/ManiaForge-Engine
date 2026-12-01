@@ -3,6 +3,295 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+/// Current parameterized performance model schema.
+pub const RULESET_SCHEMA_VERSION: u32 = 1;
+
+/// Inputs accepted by the chart-derived performance engine. Event inputs are
+/// analyzed by mania-difficulty using its deterministic lane-strain algorithm.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct EngineInput {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub ruleset: PerformanceRuleset,
+    pub chart: ChartFeaturesInput,
+    pub replay: ReplaySummary,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ChartFeaturesInput {
+    Events {
+        keys: u8,
+        events: Vec<mania_parser::HitObject>,
+    },
+    Features {
+        object_count: u64,
+        long_note_count: u64,
+        density: f64,
+        chord: f64,
+        jack: f64,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ReplaySummary {
+    pub accuracy: f64,
+    pub misses: u64,
+    #[serde(default)]
+    pub max_combo: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PerformanceRuleset {
+    pub version: u32,
+    pub profile: String,
+    pub accuracy_exponent: f64,
+    pub miss_penalty_per_miss: f64,
+    pub combo_penalty: f64,
+    pub skill_weights: [f64; 3],
+    pub object_scale: f64,
+}
+
+impl Default for PerformanceRuleset {
+    fn default() -> Self {
+        Self {
+            version: RULESET_SCHEMA_VERSION,
+            profile: "maniaforge-configurable-v1".into(),
+            accuracy_exponent: 5.0,
+            miss_penalty_per_miss: 0.02,
+            combo_penalty: 0.1,
+            skill_weights: [1.0; 3],
+            object_scale: 1500.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct EngineResult {
+    pub schema_version: u32,
+    pub algorithm: &'static str,
+    pub ruleset_version: u32,
+    pub ruleset_profile: String,
+    pub object_count: u64,
+    pub difficulty: ComponentDifficulty,
+    pub base_pp: f64,
+    pub accuracy: AccuracyScaling,
+    pub misses: MissPenalty,
+    pub combo_multiplier: f64,
+    pub total_pp: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ComponentDifficulty {
+    pub density: f64,
+    pub chord: f64,
+    pub jack: f64,
+    pub combined: f64,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct AccuracyScaling {
+    pub value: f64,
+    pub exponent: f64,
+    pub multiplier: f64,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct MissPenalty {
+    pub count: u64,
+    pub per_miss: f64,
+    pub multiplier: f64,
+}
+
+impl EngineInput {
+    pub fn calculate(&self) -> Result<EngineResult, InputError> {
+        let mut errors = Vec::new();
+        if self.schema_version != 1 {
+            errors.push(Diagnostic {
+                code: "unsupported_schema",
+                message: "schema_version must be 1".into(),
+            });
+        }
+        let r = &self.ruleset;
+        if r.version != RULESET_SCHEMA_VERSION
+            || r.profile.trim().is_empty()
+            || !r.accuracy_exponent.is_finite()
+            || r.accuracy_exponent <= 0.0
+            || !r.miss_penalty_per_miss.is_finite()
+            || !(0.0..=1.0).contains(&r.miss_penalty_per_miss)
+            || !r.combo_penalty.is_finite()
+            || !(0.0..=1.0).contains(&r.combo_penalty)
+            || r.skill_weights
+                .iter()
+                .any(|weight| !weight.is_finite() || *weight < 0.0)
+            || r.skill_weights.iter().sum::<f64>() <= 0.0
+            || !r.skill_weights.iter().sum::<f64>().is_finite()
+            || !r.object_scale.is_finite()
+            || r.object_scale <= 0.0
+        {
+            errors.push(Diagnostic {
+                code: "invalid_ruleset",
+                message: "ruleset parameters are outside supported ranges".into(),
+            });
+        }
+        let replay = &self.replay;
+        if !replay.accuracy.is_finite() || !(0.0..=1.0).contains(&replay.accuracy) {
+            errors.push(Diagnostic {
+                code: "invalid_accuracy",
+                message: "accuracy must be a finite fraction from 0 to 1".into(),
+            });
+        }
+        let attributes = match &self.chart {
+            ChartFeaturesInput::Events { keys, events } => {
+                let chart = mania_parser::Chart {
+                    keys: *keys,
+                    hit_objects: events.clone(),
+                    ..Default::default()
+                };
+                let config = mania_difficulty::DifficultyConfig {
+                    skill_weights: r.skill_weights,
+                    ..Default::default()
+                };
+                match mania_difficulty::analyze(&chart, &config) {
+                    Ok(analysis) => Some((
+                        events.len() as u64,
+                        events.iter().filter(|event| event.is_hold).count() as u64,
+                        analysis.skills.density,
+                        analysis.skills.chord,
+                        analysis.skills.jack,
+                        analysis.star_rating,
+                    )),
+                    Err(message) => {
+                        errors.push(Diagnostic {
+                            code: "invalid_chart",
+                            message,
+                        });
+                        None
+                    }
+                }
+            }
+            ChartFeaturesInput::Features {
+                object_count,
+                long_note_count,
+                density,
+                chord,
+                jack,
+            } => {
+                if *object_count == 0
+                    || *long_note_count > *object_count
+                    || [density, chord, jack]
+                        .iter()
+                        .any(|v| !v.is_finite() || **v < 0.0)
+                {
+                    errors.push(Diagnostic { code: "invalid_chart_features", message: "object_count must be positive, long notes cannot exceed it, and skills must be finite and nonnegative".into() });
+                    None
+                } else {
+                    let skill = (density * r.skill_weights[0]
+                        + chord * r.skill_weights[1]
+                        + jack * r.skill_weights[2])
+                        / r.skill_weights.iter().sum::<f64>();
+                    if !skill.is_finite() {
+                        errors.push(Diagnostic {
+                            code: "invalid_chart_features",
+                            message: "weighted difficulty exceeds the supported numeric range"
+                                .into(),
+                        });
+                        None
+                    } else {
+                        Some((
+                            *object_count,
+                            *long_note_count,
+                            *density,
+                            *chord,
+                            *jack,
+                            skill,
+                        ))
+                    }
+                }
+            }
+        };
+        if let Some((count, _, _, _, _, _)) = attributes {
+            if count > 0 && (replay.misses > count || replay.max_combo > count) {
+                errors.push(Diagnostic {
+                    code: "invalid_replay",
+                    message: "misses and max_combo cannot exceed chart object count".into(),
+                });
+            }
+        }
+        if !errors.is_empty() {
+            return Err(InputError(errors));
+        }
+        let (count, holds, density, chord, jack, event_star) =
+            attributes.expect("validated chart features");
+        if count == 0 {
+            return Ok(EngineResult {
+                schema_version: 1,
+                algorithm: "maniaforge-performance-v1",
+                ruleset_version: r.version,
+                ruleset_profile: r.profile.clone(),
+                object_count: 0,
+                difficulty: ComponentDifficulty {
+                    density,
+                    chord,
+                    jack,
+                    combined: 0.0,
+                },
+                base_pp: 0.0,
+                accuracy: AccuracyScaling {
+                    value: replay.accuracy,
+                    exponent: r.accuracy_exponent,
+                    multiplier: 0.0,
+                },
+                misses: MissPenalty {
+                    count: 0,
+                    per_miss: r.miss_penalty_per_miss,
+                    multiplier: 1.0,
+                },
+                combo_multiplier: 0.0,
+                total_pp: 0.0,
+            });
+        }
+        let combined = if matches!(self.chart, ChartFeaturesInput::Events { .. }) {
+            event_star
+        } else {
+            (density * r.skill_weights[0] + chord * r.skill_weights[1] + jack * r.skill_weights[2])
+                / r.skill_weights.iter().sum::<f64>()
+        };
+        let base = combined.powi(2)
+            * (1.0 + holds as f64 / count as f64).sqrt()
+            * (count as f64 / r.object_scale).ln_1p();
+        let accuracy_multiplier = replay.accuracy.powf(r.accuracy_exponent);
+        let miss_multiplier = (1.0 - r.miss_penalty_per_miss).powf(replay.misses as f64);
+        let combo_multiplier =
+            (1.0 - r.combo_penalty * (1.0 - replay.max_combo as f64 / count as f64)).max(0.0);
+        Ok(EngineResult {
+            schema_version: 1,
+            algorithm: "maniaforge-performance-v1",
+            ruleset_version: r.version,
+            ruleset_profile: r.profile.clone(),
+            object_count: count,
+            difficulty: ComponentDifficulty {
+                density,
+                chord,
+                jack,
+                combined,
+            },
+            base_pp: base,
+            accuracy: AccuracyScaling {
+                value: replay.accuracy,
+                exponent: r.accuracy_exponent,
+                multiplier: accuracy_multiplier,
+            },
+            misses: MissPenalty {
+                count: replay.misses,
+                per_miss: r.miss_penalty_per_miss,
+                multiplier: miss_multiplier,
+            },
+            combo_multiplier,
+            total_pp: base * accuracy_multiplier * miss_multiplier * combo_multiplier,
+        })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CalculationInput {
     pub schema_version: u32,
@@ -317,5 +606,75 @@ mod tests {
         let errors = input.calculate().unwrap_err();
         assert!(errors.0.iter().any(|e| e.code == "unsupported_schema"));
         assert!(errors.0.iter().any(|e| e.code == "miss_count_mismatch"));
+    }
+
+    fn engine_input(accuracy: f64, misses: u64) -> EngineInput {
+        EngineInput {
+            schema_version: 1,
+            ruleset: PerformanceRuleset::default(),
+            chart: ChartFeaturesInput::Features {
+                object_count: 100,
+                long_note_count: 8,
+                density: 2.0,
+                chord: 1.0,
+                jack: 0.5,
+            },
+            replay: ReplaySummary {
+                accuracy,
+                misses,
+                max_combo: 100 - misses,
+            },
+        }
+    }
+
+    #[test]
+    fn engine_is_monotone_bounded_and_reports_attribution() {
+        let perfect = engine_input(1.0, 0).calculate().unwrap();
+        let lower_accuracy = engine_input(0.9, 0).calculate().unwrap();
+        let extra_miss = engine_input(1.0, 1).calculate().unwrap();
+        assert!(perfect.total_pp > lower_accuracy.total_pp);
+        assert!(perfect.total_pp > extra_miss.total_pp);
+        assert!(perfect.total_pp.is_finite() && perfect.total_pp >= 0.0);
+        assert_eq!(perfect.accuracy.multiplier, 1.0);
+        assert_eq!(perfect.misses.multiplier, 1.0);
+        let encoded = serde_json::to_string(&perfect).unwrap();
+        assert_eq!(
+            encoded,
+            serde_json::to_string(&engine_input(1.0, 0).calculate().unwrap()).unwrap()
+        );
+    }
+
+    #[test]
+    fn engine_versions_empty_charts_and_validates_event_boundaries() {
+        let mut input = engine_input(1.0, 0);
+        input.ruleset.version = 2;
+        assert!(input
+            .calculate()
+            .unwrap_err()
+            .0
+            .iter()
+            .any(|issue| issue.code == "invalid_ruleset"));
+        input.ruleset = PerformanceRuleset::default();
+        input.chart = ChartFeaturesInput::Events {
+            keys: 4,
+            events: vec![],
+        };
+        let empty = input.calculate().unwrap();
+        assert_eq!(empty.total_pp, 0.0);
+        input.chart = ChartFeaturesInput::Events {
+            keys: 4,
+            events: vec![mania_parser::HitObject {
+                time: -1,
+                end_time: -1,
+                column: 0,
+                is_hold: false,
+            }],
+        };
+        assert!(input
+            .calculate()
+            .unwrap_err()
+            .0
+            .iter()
+            .any(|issue| issue.code == "invalid_chart"));
     }
 }
