@@ -137,6 +137,24 @@ impl CanonicalChart {
             warnings: Vec::new(),
         }
     }
+
+    /// Sort records into a reproducible order. Equal-time objects retain their
+    /// original order; timing points at equal timestamps sort by inheritance.
+    pub fn normalize(&mut self) {
+        self.timing_points.sort_by(|a, b| {
+            a.time
+                .total_cmp(&b.time)
+                .then_with(|| b.uninherited.cmp(&a.uninherited))
+        });
+        self.hit_objects.sort_by(|a, b| {
+            a.time
+                .cmp(&b.time)
+                .then_with(|| a.column.cmp(&b.column))
+                .then_with(|| a.end_time.cmp(&b.end_time))
+                .then_with(|| a.is_hold.cmp(&b.is_hold))
+        });
+        self.provenance.clear();
+    }
 }
 
 pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertError> {
@@ -184,6 +202,9 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
                     && section != "HitObjects"
                     && !section.is_empty()
                 {
+                    if line.is_empty() || line.starts_with("//") {
+                        continue;
+                    }
                     diagnostics.push(Diagnostic {
                         field: format!("section.{section}"),
                         message: "section is not represented in the canonical chart".into(),
@@ -191,16 +212,75 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
                         line: Some(idx + 1),
                     });
                 }
+                if let Some((key, _)) = line.split_once(':') {
+                    let known = match section {
+                        "General" => key.trim() == "Mode",
+                        "Metadata" => matches!(
+                            key.trim(),
+                            "Title" | "Artist" | "Creator" | "Version" | "Source"
+                        ),
+                        "Difficulty" => key.trim() == "CircleSize",
+                        _ => true,
+                    };
+                    if !known {
+                        diagnostics.push(Diagnostic {
+                            field: format!("{section}.{}", key.trim()),
+                            message: "field is outside the supported canonical subset".into(),
+                            severity: Severity::Warning,
+                            line: Some(idx + 1),
+                        });
+                    }
+                }
             }
             let parsed = parse(input).map_err(|e| ConvertError(e.to_string()))?;
             for warning in &parsed.warnings {
                 let (line, msg) = warning.split_once(": ").unwrap_or(("", warning));
                 diagnostics.push(Diagnostic {
-                    field: "record".into(),
+                    field: if msg.contains(" x") || msg.starts_with("x ") {
+                        "hit_object.lane".into()
+                    } else {
+                        "record".into()
+                    },
                     message: msg.into(),
                     severity: Severity::Warning,
                     line: line.strip_prefix("line ").and_then(|s| s.parse().ok()),
                 });
+            }
+            // The parser intentionally recovers from bad rows. Report each row
+            // it omitted so callers can distinguish an empty chart from loss.
+            let mut current_section = "";
+            for (idx, raw) in input.lines().enumerate() {
+                let line = raw.trim();
+                if line.starts_with('[') && line.ends_with(']') {
+                    current_section = &line[1..line.len() - 1];
+                    continue;
+                }
+                if line.is_empty() || line.starts_with('[') || line.starts_with("//") {
+                    continue;
+                }
+                if current_section == "HitObjects" && line.split(',').count() >= 5 {
+                    let fields: Vec<_> = line.split(',').collect();
+                    let object_type = fields.get(3).and_then(|value| value.parse::<u16>().ok());
+                    if object_type.is_some_and(|kind| kind & (1 | 128) == 0) {
+                        continue;
+                    }
+                    let expected = parsed
+                        .hit_objects
+                        .iter()
+                        .any(|o| fields.get(2).and_then(|v| v.parse::<i64>().ok()) == Some(o.time));
+                    if !expected
+                        && !diagnostics
+                            .iter()
+                            .any(|d| d.line == Some(idx + 1) && d.field == "hit_object.lane")
+                    {
+                        diagnostics.push(Diagnostic {
+                            field: "hit_object.lane".into(),
+                            message: "object row could not be mapped or parsed".into(),
+                            severity: Severity::Error,
+                            line: Some(idx + 1),
+                        });
+                    }
+                }
             }
             CanonicalChart::from_chart(parsed, format, lines)
         }
@@ -212,6 +292,49 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
         }
     };
     Ok(ConversionReport { chart, diagnostics })
+}
+
+/// Import and normalize a chart while retaining all import diagnostics.
+pub fn normalize(input: &str, format: Format) -> Result<ConversionReport, ConvertError> {
+    let mut report = import(input, format)?;
+    let before = report.chart.to_chart();
+    report.chart.normalize();
+    if before.timing_points != report.chart.timing_points
+        || before.hit_objects != report.chart.hit_objects
+    {
+        report.diagnostics.push(Diagnostic {
+            field: "normalization.order".into(),
+            message: "records were reordered into canonical timestamp and lane order".into(),
+            severity: Severity::Info,
+            line: None,
+        });
+    }
+    Ok(report)
+}
+
+/// Compare canonical semantics after a requested-format round trip.
+pub fn round_trip_diff(input: &str, format: Format) -> Result<RoundTripDiff, ConvertError> {
+    let original = normalize(input, format)?;
+    let encoded = export(&original.chart, format)?;
+    let after = normalize(&encoded, format)?;
+    Ok(RoundTripDiff {
+        equal: original.chart.to_chart() == after.chart.to_chart(),
+        before: original.chart,
+        after: after.chart,
+        diagnostics: original
+            .diagnostics
+            .into_iter()
+            .chain(after.diagnostics)
+            .collect(),
+    })
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RoundTripDiff {
+    pub equal: bool,
+    pub before: CanonicalChart,
+    pub after: CanonicalChart,
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 pub fn export(chart: &CanonicalChart, format: Format) -> Result<String, ConvertError> {
@@ -277,5 +400,32 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn normalizes_deterministically_and_round_trip_diff_is_equal() {
+        let source = include_str!("../fixtures/synthetic.osu");
+        let diff = round_trip_diff(source, Format::Osu).unwrap();
+        assert!(diff.equal);
+        let mut chart = diff.before;
+        chart.hit_objects.reverse();
+        chart.normalize();
+        let objects = chart.hit_objects.clone();
+        chart.normalize();
+        assert_eq!(objects, chart.hit_objects);
+    }
+
+    #[test]
+    fn malformed_rows_and_unrepresented_sections_are_reported() {
+        let source = "osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[HitObjects]\n600,192,100,1,0\n[Events]\n0,0,\"bg.jpg\"";
+        let report = import(source, Format::Osu).unwrap();
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.field == "hit_object.lane"));
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.field == "section.Events"));
     }
 }

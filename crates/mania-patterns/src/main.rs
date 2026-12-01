@@ -25,14 +25,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
     let path = args
         .next()
-        .ok_or("usage: mania-patterns FILE.osu|CHART.json [--window-ms N]")?;
+        .ok_or("usage: mania-patterns FILE.osu|CHART.json [--window-ms N] [--overlap]")?;
     let rest: Vec<_> = args.collect();
     let window_ms = rest
         .iter()
         .position(|a| a == "--window-ms")
         .and_then(|i| rest.get(i + 1))
-        .and_then(|v| v.parse().ok())
+        .map(|v| v.parse::<i64>())
+        .transpose()?
         .unwrap_or(500);
+    if window_ms <= 0 {
+        return Err("--window-ms must be positive".into());
+    }
     let mut input = String::new();
     if path == "-" {
         io::stdin().read_to_string(&mut input)?;
@@ -49,6 +53,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         &chart,
         &ClassifierConfig {
             window_ms,
+            overlap: rest.iter().any(|arg| arg == "--overlap"),
             ..ClassifierConfig::default()
         },
     );

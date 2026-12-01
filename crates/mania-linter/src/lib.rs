@@ -148,7 +148,7 @@ mod tests {
     use super::*;
     #[test]
     fn catches_overlaps_bursts_and_timing_anomalies() {
-        let chart = mania_parser::parse("[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,10,4,2,0,100,1,0\n100,-5,4,2,0,100,0,0\n[HitObjects]\n64,192,0,128,0,500:0:0:0:0:\n64,192,100,1,0\n64,192,120,1,0").unwrap();
+        let chart = mania_parser::parse("osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,10,4,2,0,100,1,0\n100,-5,4,2,0,100,0,0\n[HitObjects]\n64,192,0,128,0,500:0:0:0:0:\n64,192,100,1,0\n64,192,120,1,0").unwrap();
         let diagnostics = lint(&chart);
         assert!(diagnostics.iter().any(|d| d.code == "ln-overlap"));
         assert!(diagnostics.iter().any(|d| d.code == "bpm-anomaly"));

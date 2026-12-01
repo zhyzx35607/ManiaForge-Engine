@@ -1,4 +1,4 @@
-use mania_parser::{Chart, HitObject, Metadata, TimingPoint};
+use mania_parser::{Chart, DiagnosticCode, HitObject, Metadata, TimingPoint};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -291,29 +291,53 @@ pub fn validate_and_repair(chart: &mut Chart) -> usize {
 
 /// Converts osu!mania text to a chart and reports unsupported hit-object event lines.
 pub fn convert_osu(input: &str, policy: UnsupportedPolicy) -> Result<ConversionReport, String> {
-    let parsed = mania_parser::parse(input).map_err(|e| e.to_string())?;
-    let unsupported: Vec<String> = input
-        .lines()
-        .filter(|line| {
-            let line = line.trim();
-            if line.starts_with('[') || line.is_empty() || !line.contains(',') {
-                return false;
-            }
-            let section_hit = input.split("[HitObjects]").nth(1).unwrap_or("");
-            section_hit.lines().any(|hit| hit.trim() == line)
-                && line
-                    .split(',')
-                    .nth(3)
-                    .and_then(|t| t.parse::<u16>().ok())
-                    .is_some_and(|t| t & (1 | 128) == 0)
-        })
-        .map(str::to_owned)
-        .collect();
+    let mut unsupported = Vec::new();
+    let mut filtered_input = String::with_capacity(input.len());
+    let mut in_hit_objects = false;
+    for line in input.lines() {
+        if line.trim() == "[HitObjects]" {
+            in_hit_objects = true;
+        } else if line.trim().starts_with('[') {
+            in_hit_objects = false;
+        }
+        let is_unsupported = in_hit_objects
+            && !line.trim().is_empty()
+            && line
+                .split(',')
+                .nth(3)
+                .and_then(|kind| kind.parse::<u16>().ok())
+                .is_some_and(|kind| kind & (1 | 128) == 0);
+        if is_unsupported {
+            unsupported.push(line.to_owned());
+        } else {
+            filtered_input.push_str(line);
+            filtered_input.push('\n');
+        }
+    }
     if !unsupported.is_empty() && matches!(policy, UnsupportedPolicy::Reject) {
         return Err(format!(
             "{} unsupported non-note event(s)",
             unsupported.len()
         ));
+    }
+    let report = mania_parser::parse_report(&filtered_input);
+    let parsed = report.chart.ok_or_else(|| {
+        report
+            .diagnostics
+            .first()
+            .map(|diagnostic| diagnostic.message.clone())
+            .unwrap_or_else(|| "osu!mania input could not be parsed".to_owned())
+    })?;
+    let parse_errors: Vec<_> = report
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.code != DiagnosticCode::UnsupportedObject
+                && diagnostic.code != DiagnosticCode::UnsupportedMode
+        })
+        .collect();
+    if !parse_errors.is_empty() {
+        return Err(format!("{} parser diagnostic(s)", parse_errors.len()));
     }
     Ok(ConversionReport {
         chart: parsed,
@@ -364,7 +388,7 @@ mod tests {
     }
     #[test]
     fn conversion_reports_unsupported_spinner_and_preserves_timing_metadata() {
-        let source="[General]\nMode:3\n[Metadata]\nTitle:Example\nArtist:A\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,2,0,100,1,0\n[HitObjects]\n64,192,0,1,0\n64,192,500,8,0";
+        let source="osu file format v14\n[General]\nMode:3\n[Metadata]\nTitle:Example\nArtist:A\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,2,0,100,1,0\n[HitObjects]\n64,192,0,1,0\n64,192,500,1,0\n64,192,750,8,0";
         let out = convert_osu(source, UnsupportedPolicy::Drop).unwrap();
         assert_eq!(out.dropped_events.len(), 1);
         assert_eq!(out.chart.metadata.title, "Example");

@@ -62,6 +62,7 @@ version = "0.1.0"
 dependencies = [
  "mania-parser",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -85,6 +86,7 @@ name = "mania-parser"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -101,6 +103,14 @@ name = "mania-replay"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-timing"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
 ]
