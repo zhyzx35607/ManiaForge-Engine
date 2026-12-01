@@ -5,3 +5,8 @@ edition.workspace = true
 license.workspace = true
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "mania-parser"
+path = "src/main.rs"

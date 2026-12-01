@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
+pub const MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Metadata {
     pub title: String,
@@ -39,6 +41,34 @@ pub struct Chart {
     pub hit_objects: Vec<HitObject>,
     pub warnings: Vec<String>,
 }
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SourceLocation {
+    pub line: usize,
+    pub column: usize,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticCode {
+    MalformedValue,
+    DuplicateField,
+    UnsupportedMode,
+    UnsupportedObject,
+    InvalidRelationship,
+    MissingRequired,
+    InputTooLarge,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Diagnostic {
+    pub code: DiagnosticCode,
+    pub message: String,
+    pub location: SourceLocation,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ParseReport {
+    pub schema_version: u8,
+    pub chart: Option<Chart>,
+    pub diagnostics: Vec<Diagnostic>,
+}
 #[derive(Debug)]
 pub struct ParseError(pub String);
 impl fmt::Display for ParseError {
@@ -53,144 +83,392 @@ impl FromStr for Chart {
         parse(s)
     }
 }
+
+/// Parse a bounded osu!mania text file. Recoverable line errors are returned in `chart.warnings`;
+/// use `parse_report` when source locations and diagnostic categories are needed.
 pub fn parse(input: &str) -> Result<Chart, ParseError> {
+    let report = parse_report(input);
+    match report.chart {
+        Some(chart) => Ok(chart),
+        None => Err(ParseError(
+            report
+                .diagnostics
+                .first()
+                .map(|d| d.message.clone())
+                .unwrap_or_else(|| "invalid beatmap".into()),
+        )),
+    }
+}
+
+pub fn parse_report(input: &str) -> ParseReport {
+    let mut diagnostics = Vec::new();
+    if input.len() > MAX_INPUT_BYTES {
+        diagnostics.push(diag(
+            DiagnosticCode::InputTooLarge,
+            format!("input exceeds {MAX_INPUT_BYTES} byte limit"),
+            1,
+            1,
+        ));
+        return ParseReport {
+            schema_version: 1,
+            chart: None,
+            diagnostics,
+        };
+    }
     let mut chart = Chart {
         version: 14,
         ..Chart::default()
     };
-    let mut section = "";
-    let mut mode = 0;
-    for (line_no, raw) in input.lines().enumerate() {
-        let l = raw.trim();
-        if l.is_empty() || l.starts_with("//") {
+    let mut section = String::new();
+    let mut mode = None;
+    let mut saw_version = false;
+    let mut fields = std::collections::HashSet::new();
+    let mut object_order = 0usize;
+    let mut timing_order = 0usize;
+    let mut object_rows = Vec::new();
+    let mut timing_rows = Vec::new();
+    for (index, raw) in input.lines().enumerate() {
+        let line_no = index + 1;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("//") {
             continue;
         }
-        if l.starts_with("osu file format v") {
-            chart.version = l
-                .rsplit('v')
-                .next()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(14);
-            continue;
-        }
-        if l.starts_with('[') && l.ends_with(']') {
-            section = &l[1..l.len() - 1];
-            continue;
-        }
-        let result = (|| -> Result<(), String> {
-            match section {
-                "General" => {
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.trim() == "Mode" {
-                            mode = v.trim().parse().map_err(|_| "invalid Mode")?
-                        }
-                    }
+        if line.starts_with("osu file format v") {
+            let parsed = line
+                .strip_prefix("osu file format v")
+                .and_then(|v| v.parse::<u8>().ok());
+            match parsed {
+                Some(v) => {
+                    chart.version = v;
+                    saw_version = true;
                 }
-                "Metadata" => {
-                    if let Some((k, v)) = l.split_once(':') {
-                        let v = v.trim().to_string();
-                        match k.trim() {
-                            "Title" => chart.metadata.title = v,
-                            "Artist" => chart.metadata.artist = v,
-                            "Creator" => chart.metadata.creator = v,
-                            "Version" => chart.metadata.version = v,
-                            "Source" => chart.metadata.source = v,
-                            _ => {}
-                        }
+                None => diagnostics.push(diag(
+                    DiagnosticCode::MalformedValue,
+                    "invalid format version",
+                    line_no,
+                    1,
+                )),
+            }
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].to_owned();
+            continue;
+        }
+        let result = (|| -> Result<(), Diagnostic> {
+            match section.as_str() {
+                "General" | "Difficulty" | "Metadata" => {
+                    let Some((key, value)) = line.split_once(':') else {
+                        return Err(diag(
+                            DiagnosticCode::MalformedValue,
+                            "expected key:value",
+                            line_no,
+                            1,
+                        ));
+                    };
+                    let key = key.trim();
+                    let value = value.trim();
+                    let known = match section.as_str() {
+                        "General" => key == "Mode",
+                        "Difficulty" => key == "CircleSize",
+                        _ => matches!(key, "Title" | "Artist" | "Creator" | "Version" | "Source"),
+                    };
+                    if !known {
+                        return Ok(());
                     }
-                }
-                "Difficulty" => {
-                    if let Some((k, v)) = l.split_once(':') {
-                        if k.trim() == "CircleSize" {
-                            chart.keys = v.trim().parse().map_err(|_| "invalid CircleSize")?
+                    let identity = format!("{}:{key}", section);
+                    if !fields.insert(identity) {
+                        return Err(diag(
+                            DiagnosticCode::DuplicateField,
+                            format!("duplicate {key} field"),
+                            line_no,
+                            1,
+                        ));
+                    }
+                    match (section.as_str(), key) {
+                        ("General", "Mode") => {
+                            mode = Some(value.parse::<u8>().map_err(|_| {
+                                diag(
+                                    DiagnosticCode::MalformedValue,
+                                    "invalid Mode",
+                                    line_no,
+                                    key_column(line, key),
+                                )
+                            })?)
                         }
+                        ("Difficulty", "CircleSize") => {
+                            chart.keys = value.parse::<u8>().map_err(|_| {
+                                diag(
+                                    DiagnosticCode::MalformedValue,
+                                    "invalid CircleSize",
+                                    line_no,
+                                    key_column(line, key),
+                                )
+                            })?
+                        }
+                        ("Metadata", "Title") => chart.metadata.title = value.into(),
+                        ("Metadata", "Artist") => chart.metadata.artist = value.into(),
+                        ("Metadata", "Creator") => chart.metadata.creator = value.into(),
+                        ("Metadata", "Version") => chart.metadata.version = value.into(),
+                        ("Metadata", "Source") => chart.metadata.source = value.into(),
+                        _ => unreachable!(),
                     }
                 }
                 "TimingPoints" => {
-                    let p: Vec<_> = l.split(',').collect();
+                    let p: Vec<_> = line.split(',').map(str::trim).collect();
                     if p.len() < 2 {
-                        return Err("timing point needs time and beat length".into());
+                        return Err(diag(
+                            DiagnosticCode::MalformedValue,
+                            "timing point needs time and beat length",
+                            line_no,
+                            1,
+                        ));
                     }
-                    let t: f64 = p[0].parse().map_err(|_| "invalid timing time")?;
-                    let b: f64 = p[1].parse().map_err(|_| "invalid beat length")?;
-                    if !t.is_finite() || !b.is_finite() || b == 0.0 {
-                        return Err("timing values must be finite and beat length nonzero".into());
-                    }
-                    let u = p.get(6).map(|v| v.trim() == "1").unwrap_or(true);
-                    chart.timing_points.push(TimingPoint {
-                        time: t,
-                        beat_length: b,
-                        uninherited: u,
-                    })
+                    let t = p[0]
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|x| x.is_finite())
+                        .ok_or_else(|| {
+                            diag(
+                                DiagnosticCode::MalformedValue,
+                                "invalid timing time",
+                                line_no,
+                                1,
+                            )
+                        })?;
+                    let b = p[1]
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|x| x.is_finite() && *x != 0.0)
+                        .ok_or_else(|| {
+                            diag(
+                                DiagnosticCode::MalformedValue,
+                                "beat length must be finite and nonzero",
+                                line_no,
+                                p[0].len() + 2,
+                            )
+                        })?;
+                    let inherited = match p.get(6).copied() {
+                        Some("0") => false,
+                        Some("1") => true,
+                        Some(_) => {
+                            return Err(diag(
+                                DiagnosticCode::MalformedValue,
+                                "uninherited flag must be 0 or 1",
+                                line_no,
+                                1,
+                            ))
+                        }
+                        None => true,
+                    };
+                    timing_rows.push((
+                        t,
+                        timing_order,
+                        TimingPoint {
+                            time: t,
+                            beat_length: b,
+                            uninherited: inherited,
+                        },
+                    ));
+                    timing_order += 1;
                 }
                 "HitObjects" => {
-                    let p: Vec<_> = l.split(',').collect();
+                    let p: Vec<_> = line.split(',').map(str::trim).collect();
                     if p.len() < 5 {
-                        return Err("hit object needs five fields".into());
+                        return Err(diag(
+                            DiagnosticCode::MalformedValue,
+                            "hit object needs five fields",
+                            line_no,
+                            1,
+                        ));
                     }
-                    let x: f64 = p[0].parse().map_err(|_| "invalid x")?;
-                    let time: i64 = p[2].parse().map_err(|_| "invalid hit time")?;
-                    let ty: u16 = p[3].parse().map_err(|_| "invalid hit type")?;
-                    if !x.is_finite() || !(0.0..512.0).contains(&x) {
-                        return Err("x must be finite and in [0, 512)".into());
-                    }
-                    // Slider and spinner type bits are valid osu! objects, but
-                    // they do not contribute notes to a mania chart.
-                    let column = ((x * chart.keys as f64 / 512.0).floor() as i64)
-                        .clamp(0, chart.keys.saturating_sub(1) as i64)
-                        as u8;
+                    let x = p[0]
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|x| x.is_finite() && (0.0..512.0).contains(x))
+                        .ok_or_else(|| {
+                            diag(
+                                DiagnosticCode::MalformedValue,
+                                "x must be finite and in [0, 512)",
+                                line_no,
+                                1,
+                            )
+                        })?;
+                    let time = p[2].parse::<i64>().map_err(|_| {
+                        diag(
+                            DiagnosticCode::MalformedValue,
+                            "invalid hit time",
+                            line_no,
+                            1,
+                        )
+                    })?;
+                    let ty = p[3].parse::<u16>().map_err(|_| {
+                        diag(
+                            DiagnosticCode::MalformedValue,
+                            "invalid hit type",
+                            line_no,
+                            1,
+                        )
+                    })?;
                     let is_hold = ty & 128 != 0;
-                    let is_note = ty & (1 | 128) != 0;
-                    if p.len() < 5 + usize::from(is_hold) {
-                        return Err("hit object is missing required fields".into());
+                    if ty & !(1 | 2 | 4 | 8 | 128) != 0 {
+                        return Err(diag(
+                            DiagnosticCode::UnsupportedObject,
+                            "unsupported hit object type bits",
+                            line_no,
+                            1,
+                        ));
                     }
-                    if is_hold && p.len() < 6 {
-                        return Err("hold object needs an end time".into());
+                    if ty & (2 | 8) != 0 {
+                        return Err(diag(
+                            DiagnosticCode::UnsupportedObject,
+                            "sliders and spinners are unsupported in mania input",
+                            line_no,
+                            1,
+                        ));
                     }
-                    if !is_note {
-                        return Ok(());
+                    if ty & 1 == 0 && !is_hold {
+                        return Err(diag(
+                            DiagnosticCode::UnsupportedObject,
+                            "unsupported non-note object",
+                            line_no,
+                            1,
+                        ));
                     }
                     let end = if is_hold {
-                        p[5].split(':')
+                        let field = p.get(5).ok_or_else(|| {
+                            diag(
+                                DiagnosticCode::MalformedValue,
+                                "hold object needs an end time",
+                                line_no,
+                                1,
+                            )
+                        })?;
+                        field
+                            .split(':')
                             .next()
                             .unwrap_or("")
-                            .parse()
-                            .map_err(|_| "invalid hold end")?
+                            .parse::<i64>()
+                            .map_err(|_| {
+                                diag(
+                                    DiagnosticCode::MalformedValue,
+                                    "invalid hold end",
+                                    line_no,
+                                    1,
+                                )
+                            })?
                     } else {
                         time
                     };
-                    if is_hold && end < time {
-                        return Err("hold end precedes hit time".into());
+                    if end < time {
+                        return Err(diag(
+                            DiagnosticCode::InvalidRelationship,
+                            "hold end precedes hit time",
+                            line_no,
+                            1,
+                        ));
                     }
-                    if is_note {
-                        chart.hit_objects.push(HitObject {
+                    let keys = chart.keys;
+                    let column =
+                        ((x * f64::from(keys) / 512.0).floor() as u8).min(keys.saturating_sub(1));
+                    object_rows.push((
+                        time,
+                        object_order,
+                        HitObject {
                             time,
                             end_time: end,
                             column,
                             is_hold,
-                        })
-                    }
+                        },
+                    ));
+                    object_order += 1;
                 }
                 _ => {}
             }
             Ok(())
         })();
-        if let Err(e) = result {
-            chart.warnings.push(format!("line {}: {}", line_no + 1, e));
+        if let Err(error) = result {
+            diagnostics.push(error);
         }
     }
-    if mode != 3 {
-        return Err(ParseError("beatmap mode is not osu!mania (Mode: 3)".into()));
+    if !saw_version {
+        diagnostics.push(diag(
+            DiagnosticCode::MissingRequired,
+            "missing osu file format version",
+            1,
+            1,
+        ));
+    }
+    match mode {
+        Some(3) => {}
+        Some(m) => diagnostics.push(diag(
+            DiagnosticCode::UnsupportedMode,
+            format!("unsupported beatmap mode {m}; expected osu!mania Mode: 3"),
+            1,
+            1,
+        )),
+        None => diagnostics.push(diag(
+            DiagnosticCode::MissingRequired,
+            "missing General Mode field",
+            1,
+            1,
+        )),
     }
     if !(1..=18).contains(&chart.keys) {
-        return Err(ParseError("CircleSize must be between 1 and 18".into()));
+        diagnostics.push(diag(
+            DiagnosticCode::MissingRequired,
+            "CircleSize must be between 1 and 18",
+            1,
+            1,
+        ));
     }
-    chart
-        .timing_points
-        .sort_by(|a, b| a.time.total_cmp(&b.time));
-    chart.hit_objects.sort_by_key(|o| o.time);
-    Ok(chart)
+    if diagnostics.iter().any(|d| {
+        matches!(
+            d.code,
+            DiagnosticCode::UnsupportedMode | DiagnosticCode::MissingRequired
+        )
+    }) {
+        return ParseReport {
+            schema_version: 1,
+            chart: None,
+            diagnostics,
+        };
+    }
+    timing_rows.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    object_rows.sort_by_key(|a| (a.0, a.1));
+    chart.timing_points = timing_rows.into_iter().map(|r| r.2).collect();
+    chart.hit_objects = object_rows.into_iter().map(|r| r.2).collect();
+    chart.warnings = diagnostics
+        .iter()
+        .map(|d| {
+            format!(
+                "line {}:{}: {}",
+                d.location.line, d.location.column, d.message
+            )
+        })
+        .collect();
+    ParseReport {
+        schema_version: 1,
+        chart: Some(chart),
+        diagnostics,
+    }
 }
+fn key_column(line: &str, key: &str) -> usize {
+    line.find(key).unwrap_or(0) + 1
+}
+fn diag(
+    code: DiagnosticCode,
+    message: impl Into<String>,
+    line: usize,
+    column: usize,
+) -> Diagnostic {
+    Diagnostic {
+        code,
+        message: message.into(),
+        location: SourceLocation { line, column },
+    }
+}
+
 pub fn serialize(chart: &Chart) -> String {
     let mut s=format!("osu file format v{}\n\n[General]\nMode: 3\n\n[Metadata]\nTitle:{}\nArtist:{}\nCreator:{}\nVersion:{}\nSource:{}\n\n[Difficulty]\nCircleSize:{}\n\n[TimingPoints]\n",chart.version,chart.metadata.title,chart.metadata.artist,chart.metadata.creator,chart.metadata.version,chart.metadata.source,chart.keys);
     for t in &chart.timing_points {
@@ -209,43 +487,51 @@ pub fn serialize(chart: &Chart) -> String {
         } else {
             String::new()
         };
-        s.push_str(
-            &format!(
-                "{},{}, {},{},0{}\n",
-                (f64::from(o.column) + 0.5) * 512.0 / f64::from(chart.keys),
-                192,
-                o.time,
-                ty,
-                tail
-            )
-            .replace(", ", ","),
-        );
+        s.push_str(&format!(
+            "{},{},{},{},0{}\n",
+            (f64::from(o.column) + 0.5) * 512.0 / f64::from(chart.keys),
+            192,
+            o.time,
+            ty,
+            tail
+        ));
     }
     s
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    const GOOD: &str = "osu file format v14\n[General]\nMode: 3\n[Metadata]\nTitle: T: X\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,2,0,100,1,0\n1000,-50,4,2,0,100,0,0\n[HitObjects]\n64,192,100,1,0\n192,192,200,128,0,900:0:0:0:0:";
     #[test]
-    fn parses_mapping_hold_and_timing() {
-        let s="osu file format v14\n[General]\nMode: 3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,2,0,100,1,0\n1000,-50,4,2,0,100,0,0\n[HitObjects]\n64,192,100,1,0\n192,192,200,128,0,900:0:0:0:0:";
-        let c = parse(s).unwrap();
+    fn parses_key_mapping_hold_and_timing() {
+        let c = parse(GOOD).unwrap();
+        assert_eq!(c.metadata.title, "T: X");
         assert_eq!(c.hit_objects[1].column, 1);
-        assert!(c.hit_objects[1].is_hold);
+        assert_eq!(c.hit_objects[1].end_time, 900);
         assert_eq!(c.timing_points[0].bpm(), Some(120.));
         assert_eq!(c.timing_points[1].sv(), Some(2.));
     }
     #[test]
-    fn recovers_bad_lines() {
-        let c = parse("[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[HitObjects]\nbad").unwrap();
-        assert_eq!(c.warnings.len(), 1);
+    fn reports_duplicate_malformed_and_bad_hold_with_locations() {
+        let r = parse_report(
+            &GOOD
+                .replace("CircleSize:4", "CircleSize:no\nCircleSize:4")
+                .replace("900:0:0:0:0:", "50:0:0:0:0:"),
+        );
+        assert!(r
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::DuplicateField));
+        assert!(r
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::InvalidRelationship));
+        assert!(r.diagnostics.iter().all(|d| d.location.line > 0));
     }
-
     #[test]
-    fn rejects_incomplete_holds_and_preserves_delimiters_in_metadata() {
-        let chart = parse("[General]\nMode:3\n[Metadata]\nTitle: A: B\n[Difficulty]\nCircleSize:4\n[HitObjects]\n64,192,100,128,0").unwrap();
-        assert_eq!(chart.metadata.title, "A: B");
-        assert_eq!(chart.hit_objects.len(), 0);
-        assert_eq!(chart.warnings.len(), 1);
+    fn enforces_byte_limit() {
+        let r = parse_report(&"x".repeat(MAX_INPUT_BYTES + 1));
+        assert_eq!(r.diagnostics[0].code, DiagnosticCode::InputTooLarge);
     }
 }
