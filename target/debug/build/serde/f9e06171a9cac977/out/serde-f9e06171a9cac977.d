@@ -1,0 +1,14 @@
+/data/factory-workspaces/seed-02-maniaforge-parser-sr/target/debug/build/serde/f9e06171a9cac977/out/serde-f9e06171a9cac977.d: /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /data/factory-workspaces/seed-02-maniaforge-parser-sr/target/debug/build/serde/450c52c7ee7b70ee/out/private.rs
+
+/data/factory-workspaces/seed-02-maniaforge-parser-sr/target/debug/build/serde/f9e06171a9cac977/out/libserde-f9e06171a9cac977.rlib: /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /data/factory-workspaces/seed-02-maniaforge-parser-sr/target/debug/build/serde/450c52c7ee7b70ee/out/private.rs
+
+/data/factory-workspaces/seed-02-maniaforge-parser-sr/target/debug/build/serde/f9e06171a9cac977/out/libserde-f9e06171a9cac977.rmeta: /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /data/factory-workspaces/seed-02-maniaforge-parser-sr/target/debug/build/serde/450c52c7ee7b70ee/out/private.rs
+
+/data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs:
+/data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs:
+/data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs:
+/data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs:
+/data/goal-cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs:
+/data/factory-workspaces/seed-02-maniaforge-parser-sr/target/debug/build/serde/450c52c7ee7b70ee/out/private.rs:
+
+# env-dep:OUT_DIR=/data/factory-workspaces/seed-02-maniaforge-parser-sr/target/debug/build/serde/450c52c7ee7b70ee/out
