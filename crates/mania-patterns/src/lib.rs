@@ -525,7 +525,7 @@ mod tests {
     use super::*;
     #[test]
     fn overlapping_windows_keep_stable_note_evidence_and_boundary_exclusive_end() {
-        let c=mania_parser::parse("[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[HitObjects]\n64,192,0,1,0\n64,192,100,1,0\n64,192,200,1,0\n64,192,300,1,0\n192,192,500,1,0").unwrap();
+        let c=mania_parser::parse("osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[HitObjects]\n64,192,0,1,0\n64,192,100,1,0\n64,192,200,1,0\n64,192,300,1,0\n192,192,500,1,0").unwrap();
         let cfg = ClassifierConfig {
             overlap: true,
             ..ClassifierConfig::default()

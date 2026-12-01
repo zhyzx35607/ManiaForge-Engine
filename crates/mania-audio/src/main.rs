@@ -86,7 +86,7 @@ fn click_track(
             .skip(start)
             .take(120.min(frames - start))
         {
-            *sample += (-((index - start) as f32) / 18.0).exp() * 0.8;
+            *sample += (-((index - start) as f32 / 18.0)).exp() * 0.8;
         }
         beat += interval;
     }
