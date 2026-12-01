@@ -6,6 +6,35 @@ pub const CLASSIFICATION_SCHEMA_VERSION: u8 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum PatternKind {
+    Stream,
+    Jack,
+    Staircase,
+    Roll,
+    ChordTransition,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PatternFeatures {
+    pub density_notes_per_second: f64,
+    pub mean_spacing_ms: f64,
+    pub lane_transitions: usize,
+    pub duration_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pattern {
+    pub kind: PatternKind,
+    /// Half-open indices into the time-sorted source hit_objects array.
+    pub event_range: [usize; 2],
+    pub start_time: i64,
+    pub end_time: i64,
+    pub confidence: f64,
+    pub features: PatternFeatures,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Skill {
     Jack,
     Chordjack,
@@ -107,6 +136,7 @@ pub struct Analysis {
     pub schema_version: u8,
     pub features: ChartFeatures,
     pub segments: Vec<Segment>,
+    pub patterns: Vec<Pattern>,
     pub left_hand_load: f64,
     pub right_hand_load: f64,
     pub left_hand_balance: f64,
@@ -122,6 +152,9 @@ pub struct ClassifierConfig {
     pub handstream_notes_per_second: f64,
     pub technical_repeat_ratio: f64,
     pub overlap: bool,
+    pub staircase_max_lane_step: u8,
+    pub roll_min_lane_transitions: usize,
+    pub chord_transition_max_spacing_ms: i64,
 }
 impl Default for ClassifierConfig {
     fn default() -> Self {
@@ -133,6 +166,9 @@ impl Default for ClassifierConfig {
             handstream_notes_per_second: 12.0,
             technical_repeat_ratio: 0.35,
             overlap: false,
+            staircase_max_lane_step: 1,
+            roll_min_lane_transitions: 3,
+            chord_transition_max_spacing_ms: 100,
         }
     }
 }
@@ -152,6 +188,14 @@ impl ClassifierConfig {
         }
         if self.minimum_jack_notes < 2 {
             return Err("minimum_jack_notes must be at least 2");
+        }
+        if self.staircase_max_lane_step == 0
+            || self.roll_min_lane_transitions == 0
+            || self.chord_transition_max_spacing_ms <= 0
+        {
+            return Err(
+                "lane distance, roll transition, and chord spacing thresholds must be positive",
+            );
         }
         if !self.jumpstream_notes_per_second.is_finite()
             || self.jumpstream_notes_per_second <= 0.0
@@ -484,6 +528,7 @@ pub fn classify_with_config(chart: &Chart, config: &ClassifierConfig) -> Analysi
             },
         });
     }
+    let patterns = detect_patterns(chart, &config);
     Analysis {
         schema_version: CLASSIFICATION_SCHEMA_VERSION,
         left_hand_load: features.left_hand_load,
@@ -493,6 +538,193 @@ pub fn classify_with_config(chart: &Chart, config: &ClassifierConfig) -> Analysi
         finger_load: features.finger_load.clone(),
         features,
         segments,
+        patterns,
+    }
+}
+
+fn detect_patterns(chart: &Chart, config: &ClassifierConfig) -> Vec<Pattern> {
+    let objects = &chart.hit_objects;
+    let mut patterns = Vec::new();
+    let mut i = 0;
+    while i < objects.len() {
+        let mut j = i + 1;
+        let mut transitions = 0usize;
+        let mut same_lane = true;
+        let mut staircase = true;
+        let mut chord_transition = false;
+        let mut all_gaps_short = true;
+        let mut jack_end = i + 1;
+        while jack_end < objects.len()
+            && objects[jack_end].column == objects[i].column
+            && objects[jack_end]
+                .time
+                .saturating_sub(objects[jack_end - 1].time)
+                <= config.window_ms
+            && objects[jack_end].time.saturating_sub(objects[i].time) <= config.window_ms
+        {
+            jack_end += 1;
+        }
+        if jack_end - i >= config.minimum_jack_notes {
+            let count = jack_end - i;
+            let duration = objects[jack_end - 1].time.saturating_sub(objects[i].time);
+            let spacing = duration as f64 / (count - 1) as f64;
+            let density = if duration > 0 {
+                count as f64 * 1000.0 / duration as f64
+            } else {
+                0.0
+            };
+            patterns.push(Pattern {
+                kind: PatternKind::Jack,
+                event_range: [i, jack_end],
+                start_time: objects[i].time,
+                end_time: objects[jack_end - 1].time,
+                confidence: count as f64 / (count as f64 + 1.0),
+                features: PatternFeatures {
+                    density_notes_per_second: density,
+                    mean_spacing_ms: spacing,
+                    lane_transitions: 0,
+                    duration_ms: duration,
+                },
+            });
+        }
+        let mut stair_end = i + 1;
+        while stair_end < objects.len()
+            && objects[stair_end]
+                .time
+                .saturating_sub(objects[stair_end - 1].time)
+                <= config.chord_transition_max_spacing_ms
+            && objects[stair_end]
+                .column
+                .abs_diff(objects[stair_end - 1].column)
+                > 0
+            && objects[stair_end]
+                .column
+                .abs_diff(objects[stair_end - 1].column)
+                <= config.staircase_max_lane_step
+            && objects[stair_end].time.saturating_sub(objects[i].time) <= config.window_ms
+        {
+            stair_end += 1;
+        }
+        if stair_end - i >= 3 {
+            let count = stair_end - i;
+            let duration = objects[stair_end - 1].time.saturating_sub(objects[i].time);
+            let spacing = duration as f64 / (count - 1) as f64;
+            let density = if duration > 0 {
+                count as f64 * 1000.0 / duration as f64
+            } else {
+                0.0
+            };
+            patterns.push(Pattern {
+                kind: PatternKind::Staircase,
+                event_range: [i, stair_end],
+                start_time: objects[i].time,
+                end_time: objects[stair_end - 1].time,
+                confidence: 1.0,
+                features: PatternFeatures {
+                    density_notes_per_second: density,
+                    mean_spacing_ms: spacing,
+                    lane_transitions: count - 1,
+                    duration_ms: duration,
+                },
+            });
+        }
+        while j < objects.len()
+            && objects[j].time.saturating_sub(objects[i].time) <= config.window_ms
+        {
+            let gap = objects[j].time.saturating_sub(objects[j - 1].time);
+            let delta = objects[j].column.abs_diff(objects[j - 1].column);
+            if delta > config.staircase_max_lane_step || delta == 0 {
+                staircase = false;
+            }
+            all_gaps_short &= gap <= config.chord_transition_max_spacing_ms;
+            if delta > 0 {
+                transitions += 1;
+            }
+            if delta != 0 {
+                same_lane = false;
+            }
+            if gap > config.chord_transition_max_spacing_ms {
+                chord_transition = false;
+            } else if objects[j].time != objects[j - 1].time {
+                chord_transition = true;
+            }
+            j += 1;
+        }
+        let count = j - i;
+        if count >= 2 {
+            let duration = objects[j - 1].time.saturating_sub(objects[i].time);
+            let spacing = if count > 1 {
+                duration as f64 / (count - 1) as f64
+            } else {
+                0.0
+            };
+            let density = if duration > 0 {
+                count as f64 * 1000.0 / duration as f64
+            } else {
+                0.0
+            };
+            let push = |kind: PatternKind, confidence: f64, out: &mut Vec<Pattern>| {
+                out.push(Pattern {
+                    kind,
+                    event_range: [i, j],
+                    start_time: objects[i].time,
+                    end_time: objects[j - 1].time,
+                    confidence: confidence.clamp(0.0, 1.0),
+                    features: PatternFeatures {
+                        density_notes_per_second: density,
+                        mean_spacing_ms: spacing,
+                        lane_transitions: transitions,
+                        duration_ms: duration,
+                    },
+                });
+            };
+            if same_lane && count >= config.minimum_jack_notes {
+                push(
+                    PatternKind::Jack,
+                    count as f64 / (count as f64 + 1.0),
+                    &mut patterns,
+                );
+            }
+            if staircase && transitions >= 2 {
+                push(
+                    PatternKind::Staircase,
+                    transitions as f64 / (count - 1) as f64,
+                    &mut patterns,
+                );
+            }
+            if transitions >= config.roll_min_lane_transitions
+                && density >= config.jumpstream_notes_per_second
+            {
+                push(
+                    PatternKind::Roll,
+                    (density / config.jumpstream_notes_per_second).min(1.0),
+                    &mut patterns,
+                );
+            }
+            if count >= 4 && density >= config.jumpstream_notes_per_second && !same_lane {
+                push(
+                    PatternKind::Stream,
+                    (density / config.jumpstream_notes_per_second).min(1.0),
+                    &mut patterns,
+                );
+            }
+            if chord_transition && all_gaps_short {
+                push(PatternKind::ChordTransition, 0.75, &mut patterns);
+            }
+        }
+        // Advance by one event for overlapping attribution; cap each candidate at window size.
+        i += 1;
+    }
+    patterns.sort_by_key(|p| (p.event_range[0], p.event_range[1], pattern_order(p.kind)));
+    patterns
+}
+fn pattern_order(kind: PatternKind) -> u8 {
+    match kind {
+        PatternKind::Stream => 0,
+        PatternKind::Jack => 1,
+        PatternKind::Staircase => 2,
+        PatternKind::Roll => 3,
+        PatternKind::ChordTransition => 4,
     }
 }
 fn skill_order(s: Skill) -> u8 {
@@ -555,5 +787,106 @@ mod tests {
             ..Chart::default()
         };
         assert!(classify(&empty, 500).segments.is_empty());
+    }
+
+    #[test]
+    fn motif_ranges_are_valid_and_results_are_deterministic() {
+        let chart = Chart {
+            keys: 4,
+            hit_objects: vec![
+                HitObject {
+                    time: 0,
+                    end_time: 0,
+                    column: 0,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 100,
+                    end_time: 0,
+                    column: 0,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 200,
+                    end_time: 0,
+                    column: 0,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 300,
+                    end_time: 0,
+                    column: 0,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 400,
+                    end_time: 0,
+                    column: 1,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 500,
+                    end_time: 0,
+                    column: 2,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 600,
+                    end_time: 0,
+                    column: 3,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 650,
+                    end_time: 0,
+                    column: 0,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 700,
+                    end_time: 0,
+                    column: 1,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 700,
+                    end_time: 0,
+                    column: 3,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 750,
+                    end_time: 0,
+                    column: 2,
+                    is_hold: false,
+                },
+            ],
+            ..Chart::default()
+        };
+        let config = ClassifierConfig {
+            window_ms: 500,
+            ..ClassifierConfig::default()
+        };
+        let first = classify_with_config(&chart, &config);
+        let second = classify_with_config(&chart, &config);
+        assert_eq!(first.patterns, second.patterns);
+        assert!(first
+            .patterns
+            .iter()
+            .all(|p| p.event_range[0] < p.event_range[1]
+                && p.event_range[1] <= chart.hit_objects.len()
+                && (0.0..=1.0).contains(&p.confidence)));
+        for kind in [
+            PatternKind::Jack,
+            PatternKind::Staircase,
+            PatternKind::Roll,
+            PatternKind::Stream,
+            PatternKind::ChordTransition,
+        ] {
+            assert!(
+                first.patterns.iter().any(|p| p.kind == kind),
+                "missing {kind:?}"
+            );
+        }
     }
 }

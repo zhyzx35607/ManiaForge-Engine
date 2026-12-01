@@ -43,7 +43,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         input = fs::read_to_string(&path)?;
     }
-    let chart = if path.ends_with(".json") {
+    let chart = if path.ends_with(".json") || path == "-" {
         serde_json::from_str(&input)?
     } else {
         parse(&input)?
@@ -58,8 +58,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     let output = Output {
-        feature_schema_version: 1,
-        classification_schema_version: 1,
+        feature_schema_version: mania_patterns::FEATURE_SCHEMA_VERSION,
+        classification_schema_version: mania_patterns::CLASSIFICATION_SCHEMA_VERSION,
         features: &features,
         analysis: &analysis,
         diagnostics: &chart.warnings,
