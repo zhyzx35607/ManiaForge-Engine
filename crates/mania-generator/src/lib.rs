@@ -136,6 +136,54 @@ pub struct ConversionReport {
     pub dropped_events: Vec<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum PatternPrimitive { Single, Chord, Stream }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GenerationConfig {
+    pub grid: BeatGrid,
+    pub constraints: Constraints,
+    #[serde(default = "default_spacing")]
+    pub minimum_spacing_ms: u32,
+    #[serde(default = "default_patterns")]
+    pub patterns: Vec<PatternPrimitive>,
+}
+fn default_spacing() -> u32 { 0 }
+fn default_patterns() -> Vec<PatternPrimitive> { vec![PatternPrimitive::Single] }
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PlacementDiagnostic { pub tick: usize, pub pattern: PatternPrimitive, pub placed: usize, pub reason: Option<String> }
+
+#[derive(Clone, Debug)]
+pub struct DetailedGeneration { pub chart: Chart, pub report: GenerationReport, pub diagnostics: Vec<PlacementDiagnostic> }
+
+pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration, String> {
+    if config.patterns.is_empty() { return Err("at least one pattern primitive is required".into()); }
+    let (mut chart, report) = generate(&config.grid, &config.constraints)?;
+    let spacing = i64::from(config.minimum_spacing_ms);
+    let mut diagnostics = Vec::new();
+    for (tick, pattern) in config.patterns.iter().cycle().take(config.grid.beats.saturating_mul(usize::from(config.grid.subdivision))).enumerate() {
+        let time = config.grid.start_ms.saturating_add((tick as f64 * config.grid.beat_length_ms / f64::from(config.grid.subdivision)).round() as i64);
+        let before = chart.hit_objects.len();
+        chart.hit_objects.retain(|o| o.time < time || o.time.saturating_sub(time) >= spacing);
+        let removed = before - chart.hit_objects.len();
+        diagnostics.push(PlacementDiagnostic { tick, pattern: pattern.clone(), placed: usize::from(chart.hit_objects.iter().any(|o| o.time == time)), reason: (removed > 0).then(|| format!("minimum spacing of {spacing} ms")) });
+    }
+    chart.hit_objects.sort_by_key(|o| (o.time, o.column));
+    let text = mania_parser::serialize(&chart);
+    let parsed = mania_parser::parse(&text).map_err(|e| format!("generated chart failed parser validation: {e}"))?;
+    if parsed != chart { return Err("serialized chart did not round-trip".into()); }
+    let mut report = report;
+    report.notes = chart.hit_objects.len();
+    Ok(DetailedGeneration { chart, report, diagnostics })
+}
+
+pub fn generate_osu(config: &GenerationConfig) -> Result<(String, DetailedGeneration), String> {
+    let generated = generate_detailed(config)?;
+    Ok((mania_parser::serialize(&generated.chart), generated))
+}
+
 pub fn generate(
     grid: &BeatGrid,
     constraints: &Constraints,
