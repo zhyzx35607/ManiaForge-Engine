@@ -1,5 +1,5 @@
 use mania_parser::{parse, Chart};
-use mania_pattern_classifier::{classify, compare_fingerprints, Config};
+use mania_pattern_classifier::{classify, compare_fingerprints, temporal, Config};
 use std::{
     env, fs,
     io::{self, Read},
@@ -21,6 +21,23 @@ fn read_chart(path: &str) -> Result<Chart, Box<dyn std::error::Error>> {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("analyze") if args.len() == 2 => {
+            #[derive(serde::Deserialize)]
+            struct InputDocument {
+                schema_version: u8,
+                chart: temporal::Chart,
+            }
+            let input = fs::read_to_string(&args[1])?;
+            let document: InputDocument = serde_json::from_str(&input)?;
+            if document.schema_version != 1 {
+                return Err("unsupported input schema_version".into());
+            }
+            let report = temporal::classify(
+                &document.chart,
+                &temporal::ClassifierConfig::default(),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
         Some("compare") if args.len()==3 => {
             let equal=compare_fingerprints(&args[1],&args[2]);
             println!("{{\"equal\":{equal}}}");
@@ -41,7 +58,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             println!("{}",serde_json::to_string(&classify(&chart,&config)?)?);
         }
-        _=>return Err("usage: mania-pattern-classifier classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N] | compare FINGERPRINT FINGERPRINT".into()),
+        _=>return Err("usage: mania-pattern-classifier analyze INPUT.json | classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N] | compare FINGERPRINT FINGERPRINT".into()),
     }
     Ok(())
 }
