@@ -1,4 +1,5 @@
 use mania_difficulty::calculate;
+use mania_generator::{convert_osu, generate, BeatGrid, Constraints, UnsupportedPolicy};
 use mania_parser::{parse, Chart};
 use serde::Serialize;
 use std::{env, fs};
@@ -22,7 +23,7 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
-        return Err("usage: maniaforge inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | bench [OBJECTS]".into());
+        return Err("usage: maniaforge inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
     }
     if args[1] == "bench" {
         let count = args
@@ -44,6 +45,48 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args[1] == "batch-scan" {
         return batch_scan(&args[2..]);
     }
+    if args[1] == "generate" {
+        let grid: BeatGrid = serde_json::from_str(&fs::read_to_string(&args[2])?)?;
+        let mut constraints = Constraints::default();
+        if let Ok(seed) = env::var("MANIAFORGE_SEED") {
+            constraints.seed = seed.parse()?;
+        }
+        if let Ok(keys) = env::var("MANIAFORGE_KEYS") {
+            constraints.keys = keys.parse()?;
+        }
+        if let Ok(density) = env::var("MANIAFORGE_DENSITY") {
+            constraints.notes_per_beat = density.parse()?;
+        }
+        let (chart, report) =
+            generate(&grid, &constraints).map_err(|e| format!("generation: {e}"))?;
+        let output = option(&args[3..], "--output").unwrap_or("-");
+        let encoded = mania_parser::serialize(&chart);
+        if output == "-" {
+            print!("{encoded}");
+        } else {
+            fs::write(output, encoded)?;
+        }
+        eprintln!("{}", serde_json::to_string(&report)?);
+        return Ok(());
+    }
+    if args[1] == "convert" {
+        let input = fs::read_to_string(&args[2])?;
+        let policy = if args.iter().any(|v| v == "--drop-unsupported") {
+            UnsupportedPolicy::Drop
+        } else {
+            UnsupportedPolicy::Reject
+        };
+        let report = convert_osu(&input, policy).map_err(|e| format!("conversion: {e}"))?;
+        let output = option(&args[3..], "--output").unwrap_or("-");
+        let encoded = mania_parser::serialize(&report.chart);
+        if output == "-" {
+            print!("{encoded}");
+        } else {
+            fs::write(output, encoded)?;
+        }
+        eprintln!("{}", serde_json::to_string(&report.dropped_events)?);
+        return Ok(());
+    }
     let path = &args[2];
     let chart = read_chart(path)?;
     let difficulty = calculate(&chart);
@@ -63,6 +106,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("unknown command".into()),
     }
     Ok(())
+}
+
+fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter()
+        .position(|arg| arg == name)
+        .and_then(|index| args.get(index + 1))
+        .map(String::as_str)
 }
 
 fn read_chart(path: &str) -> Result<Chart, Box<dyn std::error::Error>> {

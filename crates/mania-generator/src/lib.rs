@@ -1,0 +1,373 @@
+use mania_parser::{Chart, HitObject, Metadata, TimingPoint};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BeatGrid {
+    pub start_ms: i64,
+    pub beat_length_ms: f64,
+    pub beats: usize,
+    pub subdivision: u8,
+    #[serde(default)]
+    pub onset_strength: Vec<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Constraints {
+    pub keys: u8,
+    pub seed: u64,
+    pub notes_per_beat: f64,
+    pub max_notes_per_beat: usize,
+    pub max_jack_ratio: f64,
+    pub max_hand_imbalance: f64,
+    pub hold_probability: f64,
+    pub hold_beats: f64,
+}
+
+impl Default for Constraints {
+    fn default() -> Self {
+        Self {
+            keys: 4,
+            seed: 1,
+            notes_per_beat: 1.0,
+            max_notes_per_beat: 3,
+            max_jack_ratio: 0.45,
+            max_hand_imbalance: 0.2,
+            hold_probability: 0.0,
+            hold_beats: 2.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GenerationReport {
+    pub seed: u64,
+    pub notes: usize,
+    pub repaired: usize,
+    pub hand_balance: [f64; 2],
+    pub max_density: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UnsupportedPolicy {
+    Reject,
+    Drop,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConversionReport {
+    pub chart: Chart,
+    pub dropped_events: Vec<String>,
+}
+
+pub fn generate(
+    grid: &BeatGrid,
+    constraints: &Constraints,
+) -> Result<(Chart, GenerationReport), String> {
+    if !(1..=18).contains(&constraints.keys) {
+        return Err("keys must be between 1 and 18".into());
+    }
+    if !grid.beat_length_ms.is_finite()
+        || grid.beat_length_ms <= 0.0
+        || grid.beats == 0
+        || grid.subdivision == 0
+    {
+        return Err("beat grid needs positive finite timing, beats, and subdivision".into());
+    }
+    for (name, value) in [
+        ("notes_per_beat", constraints.notes_per_beat),
+        ("max_jack_ratio", constraints.max_jack_ratio),
+        ("max_hand_imbalance", constraints.max_hand_imbalance),
+        ("hold_probability", constraints.hold_probability),
+        ("hold_beats", constraints.hold_beats),
+    ] {
+        if !value.is_finite() || value < 0.0 {
+            return Err(format!("{name} must be finite and nonnegative"));
+        }
+    }
+    if constraints.max_jack_ratio > 1.0
+        || constraints.max_hand_imbalance > 1.0
+        || constraints.hold_probability > 1.0
+        || constraints.notes_per_beat > constraints.max_notes_per_beat as f64
+    {
+        return Err("constraint ratios must be at most one and target density cannot exceed maximum density".into());
+    }
+    if !grid.onset_strength.is_empty()
+        && grid
+            .onset_strength
+            .iter()
+            .any(|v| !v.is_finite() || *v < 0.0)
+    {
+        return Err("onset strengths must be finite and nonnegative".into());
+    }
+    let mut rng = Rng(constraints.seed);
+    let ticks = grid.beats.saturating_mul(usize::from(grid.subdivision));
+    let target = (grid.beats as f64 * constraints.notes_per_beat).round() as usize;
+    let mut objects: Vec<HitObject> = Vec::new();
+    let mut load = vec![0usize; usize::from(constraints.keys)];
+    let mut repaired = 0;
+    for tick in 0..ticks {
+        let onset = grid.onset_strength.get(tick).copied().unwrap_or(1.0);
+        let probability = if ticks == 0 {
+            0.0
+        } else {
+            (target as f64 / ticks as f64 * (0.5 + onset.min(2.0) * 0.5)).min(1.0)
+        };
+        if rng.unit() >= probability {
+            continue;
+        }
+        let time = grid.start_ms.saturating_add(
+            (tick as f64 * grid.beat_length_ms / f64::from(grid.subdivision)).round() as i64,
+        );
+        let density = objects
+            .iter()
+            .filter(|n| {
+                n.time >= time.saturating_sub(grid.beat_length_ms.round() as i64) && n.time < time
+            })
+            .count();
+        if density >= constraints.max_notes_per_beat {
+            repaired += 1;
+            continue;
+        }
+        let previous_column = objects.last().map(|o| o.column);
+        let mut candidates: Vec<usize> = (0..usize::from(constraints.keys))
+            .filter(|&column| {
+                previous_column != Some(column as u8)
+                    && !objects.iter().any(|object| {
+                        object.column as usize == column && object.is_hold && object.end_time > time
+                    })
+            })
+            .collect();
+        if candidates.is_empty() {
+            repaired += 1;
+            continue;
+        }
+        candidates.sort_by_key(|&column| load[column]);
+        let least_load = load[candidates[0]];
+        candidates.retain(|&column| load[column] == least_load);
+        let left_columns = usize::from(constraints.keys).div_ceil(2);
+        let left_load = load[..left_columns].iter().sum::<usize>();
+        let right_load = load[left_columns..].iter().sum::<usize>();
+        if left_load > right_load
+            && right_load as f64 / ((left_load + right_load).max(1) as f64)
+                < (1.0 - constraints.max_hand_imbalance) / 2.0
+        {
+            candidates.retain(|&column| column >= left_columns);
+        } else if right_load > left_load
+            && left_load as f64 / ((left_load + right_load).max(1) as f64)
+                < (1.0 - constraints.max_hand_imbalance) / 2.0
+        {
+            candidates.retain(|&column| column < left_columns);
+        }
+        if candidates.is_empty() {
+            candidates = (0..usize::from(constraints.keys))
+                .filter(|&c| previous_column != Some(c as u8))
+                .collect();
+        }
+        let col = candidates[rng.index(candidates.len())];
+        let hold = constraints.hold_probability > 0.0
+            && rng.unit() < constraints.hold_probability
+            && constraints.hold_beats > 0.0;
+        let end_time = if hold {
+            time.saturating_add((grid.beat_length_ms * constraints.hold_beats).round() as i64)
+        } else {
+            time
+        };
+        objects.push(HitObject {
+            time,
+            end_time,
+            column: col as u8,
+            is_hold: hold,
+        });
+        load[col] += 1;
+    }
+    objects.sort_by_key(|o| (o.time, o.column));
+    // Keep a rolling peak bound on consecutive same-column notes.
+    let jack_limit = (objects.len() as f64 * constraints.max_jack_ratio).floor() as usize;
+    let mut jacks = 0usize;
+    for i in 1..objects.len() {
+        if objects[i].column == objects[i - 1].column {
+            jacks += 1;
+            if jacks > jack_limit {
+                if let Some(column) = (0..constraints.keys).find(|column| {
+                    *column != objects[i - 1].column
+                        && !objects.iter().any(|object| {
+                            object.column == *column
+                                && object.is_hold
+                                && object.end_time > objects[i].time
+                        })
+                }) {
+                    objects[i].column = column;
+                    jacks = jacks.saturating_sub(1);
+                    repaired += 1;
+                }
+            }
+        }
+    }
+    let mut left = 0usize;
+    let mut right = 0usize;
+    for (i, object) in objects.iter().enumerate() {
+        if usize::from(object.column) < usize::from(constraints.keys).div_ceil(2) {
+            left += 1;
+        } else {
+            right += 1;
+        }
+        if i > 0 && objects[i - 1].time == object.time && objects[i - 1].column == object.column {
+            repaired += 1;
+        }
+    }
+    if objects.len() > target {
+        objects.truncate(target);
+        repaired += 1;
+    }
+    let total = left + right;
+    let balance = if total == 0 {
+        [0.5, 0.5]
+    } else {
+        [left as f64 / total as f64, right as f64 / total as f64]
+    };
+    let chart = Chart {
+        version: 14,
+        keys: constraints.keys,
+        metadata: Metadata {
+            title: "Generated".into(),
+            artist: "".into(),
+            creator: "ManiaForge".into(),
+            version: format!("seed-{}", constraints.seed),
+            source: "".into(),
+        },
+        timing_points: vec![TimingPoint {
+            time: grid.start_ms as f64,
+            beat_length: grid.beat_length_ms,
+            uninherited: true,
+        }],
+        hit_objects: objects,
+        warnings: vec![],
+    };
+    let max_density = chart
+        .hit_objects
+        .iter()
+        .map(|o| {
+            chart
+                .hit_objects
+                .iter()
+                .filter(|n| {
+                    n.time >= o.time
+                        && n.time < o.time.saturating_add(grid.beat_length_ms.round() as i64)
+                })
+                .count()
+        })
+        .max()
+        .unwrap_or(0);
+    Ok((
+        chart.clone(),
+        GenerationReport {
+            seed: constraints.seed,
+            notes: chart.hit_objects.len(),
+            repaired,
+            hand_balance: balance,
+            max_density,
+        },
+    ))
+}
+
+pub fn validate_and_repair(chart: &mut Chart) -> usize {
+    chart.hit_objects.retain_mut(|o| {
+        if o.column >= chart.keys {
+            return false;
+        }
+        if o.is_hold && o.end_time < o.time {
+            return false;
+        }
+        true
+    });
+    chart.hit_objects.sort_by_key(|o| (o.time, o.column));
+    let before = chart.hit_objects.len();
+    chart
+        .hit_objects
+        .dedup_by(|a, b| a.time == b.time && a.column == b.column);
+    before - chart.hit_objects.len()
+}
+
+/// Converts osu!mania text to a chart and reports unsupported hit-object event lines.
+pub fn convert_osu(input: &str, policy: UnsupportedPolicy) -> Result<ConversionReport, String> {
+    let parsed = mania_parser::parse(input).map_err(|e| e.to_string())?;
+    let unsupported: Vec<String> = input
+        .lines()
+        .filter(|line| {
+            let line = line.trim();
+            if line.starts_with('[') || line.is_empty() || !line.contains(',') {
+                return false;
+            }
+            let section_hit = input.split("[HitObjects]").nth(1).unwrap_or("");
+            section_hit.lines().any(|hit| hit.trim() == line)
+                && line
+                    .split(',')
+                    .nth(3)
+                    .and_then(|t| t.parse::<u16>().ok())
+                    .is_some_and(|t| t & (1 | 128) == 0)
+        })
+        .map(str::to_owned)
+        .collect();
+    if !unsupported.is_empty() && matches!(policy, UnsupportedPolicy::Reject) {
+        return Err(format!(
+            "{} unsupported non-note event(s)",
+            unsupported.len()
+        ));
+    }
+    Ok(ConversionReport {
+        chart: parsed,
+        dropped_events: unsupported,
+    })
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E3779B97F4A7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        z ^ (z >> 31)
+    }
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / ((1u64 << 53) as f64)
+    }
+    fn index(&mut self, n: usize) -> usize {
+        (self.next() as usize) % n
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn seeded_generation_is_reproducible_and_valid() {
+        let grid = BeatGrid {
+            start_ms: 0,
+            beat_length_ms: 500.0,
+            beats: 32,
+            subdivision: 4,
+            onset_strength: vec![],
+        };
+        let c = Constraints {
+            notes_per_beat: 1.5,
+            ..Constraints::default()
+        };
+        let (a, _) = generate(&grid, &c).unwrap();
+        let (b, _) = generate(&grid, &c).unwrap();
+        assert_eq!(a, b);
+        assert!(a
+            .hit_objects
+            .windows(2)
+            .all(|w| (w[0].time, w[0].column) <= (w[1].time, w[1].column)));
+    }
+    #[test]
+    fn conversion_reports_unsupported_spinner_and_preserves_timing_metadata() {
+        let source="[General]\nMode:3\n[Metadata]\nTitle:Example\nArtist:A\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,2,0,100,1,0\n[HitObjects]\n64,192,0,1,0\n64,192,500,8,0";
+        let out = convert_osu(source, UnsupportedPolicy::Drop).unwrap();
+        assert_eq!(out.dropped_events.len(), 1);
+        assert_eq!(out.chart.metadata.title, "Example");
+        assert_eq!(out.chart.timing_points.len(), 1);
+    }
+}

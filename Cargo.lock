@@ -25,6 +25,7 @@ name = "mania-cli"
 version = "0.1.0"
 dependencies = [
  "mania-difficulty",
+ "mania-generator",
  "mania-parser",
  "serde",
  "serde_json",
@@ -32,6 +33,14 @@ dependencies = [
 
 [[package]]
 name = "mania-difficulty"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
+]
+
+[[package]]
+name = "mania-generator"
 version = "0.1.0"
 dependencies = [
  "mania-parser",

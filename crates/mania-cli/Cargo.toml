@@ -9,5 +9,6 @@ path = "src/main.rs"
 [dependencies]
 mania-parser.workspace = true
 mania-difficulty.workspace = true
+mania-generator.workspace = true
 serde.workspace = true
 serde_json.workspace = true
