@@ -70,7 +70,10 @@ fn analyze_json(input: &[u8]) -> Result<Vec<u8>, (i32, &'static str)> {
     Ok(bytes)
 }
 
-/// Returns ABI metadata. `out` must point to writable `AbiInfo` storage.
+/// Returns ABI metadata.
+///
+/// # Safety
+/// `out` must be null or point to writable storage for one `AbiInfo` value.
 #[no_mangle]
 pub unsafe extern "C" fn mania_abi_info(out: *mut AbiInfo) -> i32 {
     if out.is_null() {
@@ -88,6 +91,12 @@ pub unsafe extern "C" fn mania_abi_info(out: *mut AbiInfo) -> i32 {
 /// Analyze length-delimited chart bytes. `written` always reports required output size
 /// on success or buffer-too-small; `error` receives a stable error code. All buffers
 /// belong to the caller and are valid only for the duration of this call.
+///
+/// # Safety
+/// Each non-null pointer must be valid for the access implied by its length or type.
+/// `input` must be readable for `input_len` bytes, `output` must be writable for
+/// `output_capacity` bytes, and `written` and `error` must be writable. The input and
+/// output regions must not overlap either metadata pointer.
 #[no_mangle]
 pub unsafe extern "C" fn mania_analyze_v1(
     version: u32,
@@ -138,6 +147,11 @@ pub unsafe extern "C" fn mania_analyze_v1(
 
 /// Serialize the current structured error record as deterministic JSON into caller storage.
 /// Returns BUFFER_TOO_SMALL and writes the required byte count when capacity is insufficient.
+///
+/// # Safety
+/// `written` must point to writable `usize` storage. If `output` is non-null, it must
+/// point to writable storage for `capacity` bytes. The output region must not overlap
+/// `written`.
 #[no_mangle]
 pub unsafe extern "C" fn mania_error_v1(
     code: i32,
