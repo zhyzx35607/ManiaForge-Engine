@@ -1,0 +1,12 @@
+[package]
+name = "mania-event-index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[[bench]]
+name = "queries"
+harness = false

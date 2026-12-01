@@ -69,6 +69,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-event-index"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "mania-generator"
 version = "0.1.0"
 dependencies = [
