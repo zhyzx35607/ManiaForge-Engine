@@ -35,6 +35,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-audio-fingerprint"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-cli"
 version = "0.1.0"
 dependencies = [
