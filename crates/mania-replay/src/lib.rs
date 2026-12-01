@@ -23,6 +23,39 @@ pub struct Replay {
     pub events: Vec<ReplayEvent>,
 }
 
+impl Replay {
+    /// Validate key range, lanes, chronological ordering, and balanced key state.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=18).contains(&self.keys) {
+            return Err("key count must be between 1 and 18".into());
+        }
+        let mut held = vec![false; usize::from(self.keys)];
+        for (index, event) in self.events.iter().enumerate() {
+            if event.column >= self.keys {
+                return Err(format!("event {index} has invalid lane"));
+            }
+            if index > 0 && event.time_ms < self.events[index - 1].time_ms {
+                return Err("replay events must be time-ordered".into());
+            }
+            let state = &mut held[usize::from(event.column)];
+            match event.action {
+                Action::Down if *state => {
+                    return Err(format!(
+                        "key {} pressed twice without release",
+                        event.column
+                    ))
+                }
+                Action::Up if !*state => {
+                    return Err(format!("key {} released without press", event.column))
+                }
+                Action::Down => *state = true,
+                Action::Up => *state = false,
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReplayError {
     pub line: usize,
@@ -356,16 +389,7 @@ fn validate(chart: &Chart, replay: &Replay, config: AnalysisConfig) -> Result<()
     {
         return Err("chart objects must be time-ordered".into());
     }
-    if replay.events.iter().any(|e| e.column >= replay.keys) {
-        return Err("replay contains an invalid lane".into());
-    }
-    if replay
-        .events
-        .windows(2)
-        .any(|pair| pair[0].time_ms > pair[1].time_ms)
-    {
-        return Err("replay events must be time-ordered".into());
-    }
+    replay.validate()?;
     Ok(())
 }
 

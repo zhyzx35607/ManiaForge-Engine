@@ -27,10 +27,47 @@ fn run() -> Result<String, Box<dyn std::error::Error>> {
             let seed = args[2].parse::<u64>()?;
             benchmark(seed)
         }
+        Some("fixture") if args.len() == 4 => {
+            let seed = args[2].parse::<u64>()?;
+            let objects = args[3].parse::<usize>()?;
+            let (chart, replay) = fixture(seed, objects);
+            Ok(serde_json::to_string_pretty(&serde_json::json!({"chart": chart, "replay": replay}))?)
+        }
         _ => Err(
-            "usage: mania-replay analyze CHART.json REPLAY.json | mania-replay bench SEED".into(),
+            "usage: mania-replay analyze CHART.json REPLAY.json | mania-replay fixture SEED OBJECTS | mania-replay bench SEED".into(),
         ),
     }
+}
+
+fn fixture(seed: u64, count: usize) -> (JsonChart, Replay) {
+    use mania_replay::{Action, ReplayEvent};
+    let mut state = seed;
+    let mut objects = Vec::with_capacity(count);
+    let mut events = Vec::with_capacity(count * 2);
+    for index in 0..count {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let time = index as i64 * 180 + 500;
+        let column = ((state >> 32) % 4) as u8;
+        let offset = ((state >> 16) % 31) as i64 - 15;
+        objects.push(mania_replay::JsonObject {
+            time_ms: time,
+            column,
+            end_time_ms: None,
+        });
+        events.push(ReplayEvent {
+            time_ms: time + offset,
+            column,
+            action: Action::Down,
+        });
+        events.push(ReplayEvent {
+            time_ms: time + offset,
+            column,
+            action: Action::Up,
+        });
+    }
+    (JsonChart { keys: 4, objects }, Replay { keys: 4, events })
 }
 
 fn benchmark(seed: u64) -> Result<String, Box<dyn std::error::Error>> {
