@@ -6,6 +6,50 @@
 use serde::Serialize;
 use std::fmt;
 
+pub const MAX_INPUT_FRAMES: usize = 100_000_000;
+
+/// Explicit interleaved PCM with a declared channel layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelLayout {
+    Mono,
+    Stereo,
+}
+
+pub struct PcmInput<'a> {
+    pub samples: &'a [f32],
+    pub sample_rate: u32,
+    pub layout: ChannelLayout,
+}
+
+impl<'a> PcmInput<'a> {
+    pub fn analyze(self, config: &AnalysisConfig) -> Result<Analysis, AudioError> {
+        let channels = match self.layout {
+            ChannelLayout::Mono => 1,
+            ChannelLayout::Stereo => 2,
+        };
+        if !self.samples.len().is_multiple_of(channels) {
+            return Err(AudioError::InvalidConfig(
+                "PCM length is not a whole number of channel frames",
+            ));
+        }
+        let frames = self.samples.len() / channels;
+        if frames > MAX_INPUT_FRAMES {
+            return Err(AudioError::InvalidConfig("PCM input exceeds frame limit"));
+        }
+        let mut mono = Vec::with_capacity(frames);
+        for frame in self.samples.chunks_exact(channels) {
+            mono.push(
+                frame
+                    .iter()
+                    .map(|v| if v.is_finite() { *v } else { 0.0 })
+                    .sum::<f32>()
+                    / channels as f32,
+            );
+        }
+        analyze(&mono, self.sample_rate, config)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AnalysisConfig {
     /// FFT size. Must be a power of two and at least 64.
@@ -32,6 +76,7 @@ impl Default for AnalysisConfig {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Analysis {
+    pub schema_version: u32,
     pub bpm: f64,
     pub confidence: f64,
     pub beat_positions: Vec<f64>,
@@ -332,6 +377,7 @@ fn estimate(
         beats
     };
     Analysis {
+        schema_version: 1,
         bpm,
         confidence,
         beat_positions,
