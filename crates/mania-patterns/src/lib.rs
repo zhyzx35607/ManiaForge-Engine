@@ -7,7 +7,9 @@ pub const CLASSIFICATION_SCHEMA_VERSION: u8 = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PatternKind {
+    Tap,
     Stream,
+    Handstream,
     Jack,
     Staircase,
     Roll,
@@ -15,6 +17,7 @@ pub enum PatternKind {
     Chord,
     HandTransition,
     Mixed,
+    TechnicalTransition,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,6 +36,8 @@ pub struct Pattern {
     pub start_time: i64,
     pub end_time: i64,
     pub confidence: f64,
+    /// Human-readable rule that produced the confidence value.
+    pub confidence_explanation: String,
     pub features: PatternFeatures,
 }
 
@@ -711,6 +716,10 @@ fn detect_patterns(chart: &Chart, config: &ClassifierConfig) -> Vec<Pattern> {
                 start_time: objects[i].time,
                 end_time: objects[jack_end - 1].time,
                 confidence: count as f64 / (count as f64 + 1.0),
+                confidence_explanation: format!(
+                    "{} consecutive notes share one lane; confidence is n/(n+1)",
+                    count
+                ),
                 features: PatternFeatures {
                     density_notes_per_second: density,
                     mean_spacing_ms: spacing,
@@ -752,6 +761,8 @@ fn detect_patterns(chart: &Chart, config: &ClassifierConfig) -> Vec<Pattern> {
                 start_time: objects[i].time,
                 end_time: objects[stair_end - 1].time,
                 confidence: 1.0,
+                confidence_explanation:
+                    "every adjacent lane step is nonzero and within the configured maximum".into(),
                 features: PatternFeatures {
                     density_notes_per_second: density,
                     mean_spacing_ms: spacing,
@@ -812,12 +823,27 @@ fn detect_patterns(chart: &Chart, config: &ClassifierConfig) -> Vec<Pattern> {
                 0.0
             };
             let push = |kind: PatternKind, confidence: f64, out: &mut Vec<Pattern>| {
+                let confidence_explanation = match kind {
+                    PatternKind::Stream | PatternKind::Handstream | PatternKind::Roll => format!(
+                        "event density divided by the configured {:.1} notes/second threshold, capped at 1",
+                        config.jumpstream_notes_per_second
+                    ),
+                    PatternKind::Jack => "consecutive repeated-lane notes; confidence is n/(n+1)".into(),
+                    PatternKind::Staircase => "all lane steps meet the configured staircase bound".into(),
+                    PatternKind::ChordTransition => "adjacent events are within the configured transition spacing".into(),
+                    PatternKind::Chord => "simultaneous events occupy distinct lanes".into(),
+                    PatternKind::HandTransition => "confidence is the fraction of adjacent events crossing hands".into(),
+                    PatternKind::Mixed => "repeated-lane and changing-lane transitions coexist".into(),
+                    PatternKind::Tap => "single source event".into(),
+                    PatternKind::TechnicalTransition => "mixed lane repetition and hand movement".into(),
+                };
                 out.push(Pattern {
                     kind,
                     event_range: [i, j],
                     start_time: objects[i].time,
                     end_time: objects[j - 1].time,
                     confidence: confidence.clamp(0.0, 1.0),
+                    confidence_explanation,
                     features: PatternFeatures {
                         density_notes_per_second: density,
                         mean_spacing_ms: spacing,
@@ -856,6 +882,14 @@ fn detect_patterns(chart: &Chart, config: &ClassifierConfig) -> Vec<Pattern> {
                     &mut patterns,
                 );
             }
+            if count >= 4 && density >= config.handstream_notes_per_second && hand_transitions >= 2
+            {
+                push(
+                    PatternKind::Handstream,
+                    (density / config.handstream_notes_per_second).min(1.0),
+                    &mut patterns,
+                );
+            }
             if chord_transition && all_gaps_short {
                 push(PatternKind::ChordTransition, 0.75, &mut patterns);
             }
@@ -871,7 +905,24 @@ fn detect_patterns(chart: &Chart, config: &ClassifierConfig) -> Vec<Pattern> {
             }
             if count >= 4 && repeated_lane && transitions > 0 {
                 push(PatternKind::Mixed, 0.65, &mut patterns);
+                push(PatternKind::TechnicalTransition, 0.65, &mut patterns);
             }
+        } else {
+            let event = &objects[i];
+            patterns.push(Pattern {
+                kind: PatternKind::Tap,
+                event_range: [i, i + 1],
+                start_time: event.time,
+                end_time: event.time,
+                confidence: 1.0,
+                confidence_explanation: "single source event".into(),
+                features: PatternFeatures {
+                    density_notes_per_second: 0.0,
+                    mean_spacing_ms: 0.0,
+                    lane_transitions: 0,
+                    duration_ms: 0,
+                },
+            });
         }
         // Advance by one event for overlapping attribution; cap each candidate at window size.
         i += 1;
@@ -881,14 +932,17 @@ fn detect_patterns(chart: &Chart, config: &ClassifierConfig) -> Vec<Pattern> {
 }
 fn pattern_order(kind: PatternKind) -> u8 {
     match kind {
-        PatternKind::Stream => 0,
-        PatternKind::Jack => 1,
-        PatternKind::Staircase => 2,
-        PatternKind::Roll => 3,
-        PatternKind::ChordTransition => 4,
-        PatternKind::Chord => 5,
-        PatternKind::HandTransition => 6,
-        PatternKind::Mixed => 7,
+        PatternKind::Tap => 0,
+        PatternKind::Stream => 1,
+        PatternKind::Handstream => 2,
+        PatternKind::Jack => 3,
+        PatternKind::Staircase => 4,
+        PatternKind::Roll => 5,
+        PatternKind::ChordTransition => 6,
+        PatternKind::Chord => 7,
+        PatternKind::HandTransition => 8,
+        PatternKind::Mixed => 9,
+        PatternKind::TechnicalTransition => 10,
     }
 }
 fn skill_order(s: Skill) -> u8 {
