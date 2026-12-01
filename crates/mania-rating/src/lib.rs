@@ -312,6 +312,10 @@ mod tests {
             serde_json::to_vec(&first).unwrap(),
             serde_json::to_vec(&second).unwrap()
         );
+        let json = serde_json::to_value(&first).unwrap();
+        assert_eq!(json["rating_version"], RATING_VERSION);
+        assert_eq!(json["components"]["strain"], first.components.strain);
+        assert!(json["diagnostics"].is_array());
         let mut invalid = chart;
         invalid.timing.push(TimingFeature {
             time_ms: -1,
