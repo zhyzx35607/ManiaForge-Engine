@@ -108,6 +108,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-timing"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-wasm"
 version = "0.1.0"
 dependencies = [

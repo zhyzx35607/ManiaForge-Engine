@@ -13,15 +13,6 @@ pub enum TimingPoint {
     GlobalOffset { offset_ms: f64 },
 }
 
-impl TimingPoint {
-    fn timestamp(self) -> Option<f64> {
-        match self {
-            Self::Tempo { time_ms, .. } | Self::Inherited { time_ms, .. } => Some(time_ms),
-            Self::GlobalOffset { .. } => None,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Diagnostic {
     pub code: &'static str,
