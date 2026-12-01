@@ -82,7 +82,7 @@ pub fn parse(input: &str) -> Result<Chart, ParseError> {
                 "General" => {
                     if let Some((k, v)) = l.split_once(':') {
                         if k.trim() == "Mode" {
-                            mode = v.trim().parse().unwrap_or(0)
+                            mode = v.trim().parse().map_err(|_| "invalid Mode")?
                         }
                     }
                 }
@@ -113,7 +113,10 @@ pub fn parse(input: &str) -> Result<Chart, ParseError> {
                     }
                     let t: f64 = p[0].parse().map_err(|_| "invalid timing time")?;
                     let b: f64 = p[1].parse().map_err(|_| "invalid beat length")?;
-                    let u = p.get(6).map(|v| *v == "1").unwrap_or(true);
+                    if !t.is_finite() || !b.is_finite() || b == 0.0 {
+                        return Err("timing values must be finite and beat length nonzero".into());
+                    }
+                    let u = p.get(6).map(|v| v.trim() == "1").unwrap_or(true);
                     chart.timing_points.push(TimingPoint {
                         time: t,
                         beat_length: b,
@@ -128,10 +131,25 @@ pub fn parse(input: &str) -> Result<Chart, ParseError> {
                     let x: f64 = p[0].parse().map_err(|_| "invalid x")?;
                     let time: i64 = p[2].parse().map_err(|_| "invalid hit time")?;
                     let ty: u16 = p[3].parse().map_err(|_| "invalid hit type")?;
+                    if !x.is_finite() || !(0.0..512.0).contains(&x) {
+                        return Err("x must be finite and in [0, 512)".into());
+                    }
+                    // Slider and spinner type bits are valid osu! objects, but
+                    // they do not contribute notes to a mania chart.
                     let column = ((x * chart.keys as f64 / 512.0).floor() as i64)
                         .clamp(0, chart.keys.saturating_sub(1) as i64)
                         as u8;
                     let is_hold = ty & 128 != 0;
+                    let is_note = ty & (1 | 128) != 0;
+                    if p.len() < 5 + usize::from(is_hold) {
+                        return Err("hit object is missing required fields".into());
+                    }
+                    if is_hold && p.len() < 6 {
+                        return Err("hold object needs an end time".into());
+                    }
+                    if !is_note {
+                        return Ok(());
+                    }
                     let end = if is_hold {
                         p[5].split(':')
                             .next()
@@ -141,12 +159,17 @@ pub fn parse(input: &str) -> Result<Chart, ParseError> {
                     } else {
                         time
                     };
-                    chart.hit_objects.push(HitObject {
-                        time,
-                        end_time: end,
-                        column,
-                        is_hold,
-                    })
+                    if is_hold && end < time {
+                        return Err("hold end precedes hit time".into());
+                    }
+                    if is_note {
+                        chart.hit_objects.push(HitObject {
+                            time,
+                            end_time: end,
+                            column,
+                            is_hold,
+                        })
+                    }
                 }
                 _ => {}
             }
@@ -216,5 +239,13 @@ mod tests {
     fn recovers_bad_lines() {
         let c = parse("[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[HitObjects]\nbad").unwrap();
         assert_eq!(c.warnings.len(), 1);
+    }
+
+    #[test]
+    fn rejects_incomplete_holds_and_preserves_delimiters_in_metadata() {
+        let chart = parse("[General]\nMode:3\n[Metadata]\nTitle: A: B\n[Difficulty]\nCircleSize:4\n[HitObjects]\n64,192,100,128,0").unwrap();
+        assert_eq!(chart.metadata.title, "A: B");
+        assert_eq!(chart.hit_objects.len(), 0);
+        assert_eq!(chart.warnings.len(), 1);
     }
 }

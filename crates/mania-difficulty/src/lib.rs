@@ -18,7 +18,7 @@ pub struct Difficulty {
 pub fn calculate(chart: &Chart) -> Difficulty {
     let keys = chart.keys.max(1) as usize;
     let mut columns = vec![0.0_f64; keys];
-    let mut previous = vec![None; keys];
+    let mut previous: Vec<Option<i64>> = vec![None; keys];
     let mut skill_peaks = [0.0_f64; 7];
     let mut skill_current = [0.0_f64; 7];
     let mut previous_time = 0_i64;
@@ -40,7 +40,8 @@ pub fn calculate(chart: &Chart) -> Difficulty {
         let chord_size = end - index;
         for object in &chart.hit_objects[index..end] {
             let column = usize::from(object.column).min(keys - 1);
-            let gap = previous[column].map_or(1000.0, |last| (time - last).max(1) as f64);
+            let gap: f64 =
+                previous[column].map_or(1000.0, |last| time.saturating_sub(last).max(1) as f64);
             let note_strain = 1.0 + (1000.0 / gap).sqrt();
             columns[column] = columns[column] * decay + note_strain;
             total += note_strain;
