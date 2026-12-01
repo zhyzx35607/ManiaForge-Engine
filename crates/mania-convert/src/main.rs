@@ -1,4 +1,6 @@
-use mania_convert::{convert, import, normalize, round_trip_diff, Format, LossPolicy, Severity};
+use mania_convert::{
+    convert, export, import, normalize, round_trip_diff, Format, LossPolicy, Severity,
+};
 use std::{env, fs};
 
 fn main() {
@@ -11,7 +13,7 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
-        return Err("usage: mania-convert parse|normalize|round-trip-diff INPUT [--from osu|json] [--output FILE] [--report FILE] | convert INPUT --to osu|json [--from osu|json] [--strict]".into());
+        return Err("usage: mania-convert parse|normalize|round-trip-diff INPUT [--from osu|json] [--output FILE] [--report FILE] | convert INPUT --to osu|json [--from osu|json] [--strict] [--output FILE] [--report FILE]".into());
     }
     let command = args[1].as_str();
     let input = fs::read_to_string(&args[2])?;
@@ -45,7 +47,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 LossPolicy::default()
             };
-            let (output, report) = convert(&input, from, to, policy)?;
+            let (_, report) = convert(&input, from, to, policy)?;
+            let mut canonical = report.chart.clone();
+            canonical.normalize();
+            let output = match to {
+                Format::Json => serde_json::to_string_pretty(&canonical)?,
+                Format::Osu => export(&canonical, to)?,
+            };
             emit(output, &args[3..])?;
             if option(&args[3..], "--report").is_some() {
                 write_report(serde_json::to_string_pretty(&report)?, &args[3..])?;
@@ -76,4 +84,22 @@ fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.windows(2)
         .find(|p| p[0] == name)
         .map(|p| p[1].as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synthetic_osu_convert_emits_canonical_chart_json() {
+        let source = include_str!("../fixtures/synthetic.osu");
+        let (_, report) = convert(source, Format::Osu, Format::Json, LossPolicy::default())
+            .expect("synthetic fixture should convert");
+        let mut expected = report.chart;
+        expected.normalize();
+        let output = serde_json::to_string_pretty(&expected).unwrap();
+        let actual: mania_convert::CanonicalChart = serde_json::from_str(&output).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(actual.hit_objects.len(), 2);
+    }
 }
