@@ -1,6 +1,7 @@
 //! Explainable, deterministic mania difficulty estimates. Ratings and the
 //! performance model are local heuristics and make no claim of official compatibility.
 use mania_parser::{Chart, HitObject};
+use mania_timing::TimingMap;
 use serde::Serialize;
 
 #[derive(Clone, Debug)]
@@ -9,6 +10,8 @@ pub struct DifficultyConfig {
     pub decay_ms: f64,
     /// Density, chord load, and jack/repetition weights.
     pub skill_weights: [f64; 3],
+    /// Relative weight of lane changes between consecutive objects.
+    pub transition_weight: f64,
     pub normalization: f64,
 }
 impl Default for DifficultyConfig {
@@ -17,6 +20,7 @@ impl Default for DifficultyConfig {
             section_ms: 400,
             decay_ms: 1000.0,
             skill_weights: [1.0; 3],
+            transition_weight: 1.0,
             normalization: 1.0,
         }
     }
@@ -28,6 +32,8 @@ impl DifficultyConfig {
             || self.decay_ms <= 0.0
             || !self.normalization.is_finite()
             || self.normalization <= 0.0
+            || !self.transition_weight.is_finite()
+            || self.transition_weight < 0.0
             || self
                 .skill_weights
                 .iter()
@@ -51,6 +57,7 @@ pub struct DifficultyResult {
     pub skills: SkillComponents,
     pub lane_strain: Vec<f64>,
     pub sections: Vec<SectionAttribution>,
+    pub transition_peak: f64,
     pub diagnostics: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize)]
@@ -66,6 +73,7 @@ pub struct SectionAttribution {
     pub density: f64,
     pub chord: f64,
     pub jack: f64,
+    pub transition: f64,
     pub dominant_skill: &'static str,
     pub note_indices: Vec<usize>,
 }
@@ -77,6 +85,7 @@ pub struct ObjectContribution {
     pub density: f64,
     pub chord: f64,
     pub jack: f64,
+    pub transition: f64,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Analysis {
@@ -88,6 +97,150 @@ pub struct Analysis {
     pub column_strain: Vec<f64>,
     pub contributions: Vec<ObjectContribution>,
     pub sections: Vec<SectionAttribution>,
+    pub timing_segments: usize,
+}
+
+/// Analyze chart and tempo map together. Timing maps must have a valid tempo segment;
+/// chart timestamps remain the canonical event times while tempo context scales density.
+pub fn analyze_with_timing(
+    chart: &Chart,
+    timing: &TimingMap,
+    config: &DifficultyConfig,
+) -> Result<Analysis, String> {
+    let segments = timing.segments();
+    if segments.is_empty() {
+        return Err("timing map must contain at least one tempo segment".into());
+    }
+    analyze_internal(chart, config, Some(segments))
+}
+
+fn analyze_internal(
+    chart: &Chart,
+    config: &DifficultyConfig,
+    timing: Option<&[mania_timing::Segment]>,
+) -> Result<Analysis, String> {
+    config.validate()?;
+    validate_chart(chart)?;
+    let lanes = usize::from(chart.keys);
+    let mut ordered: Vec<(usize, &HitObject)> = chart.hit_objects.iter().enumerate().collect();
+    ordered.sort_by_key(|(index, object)| (object.time, *index));
+    let mut lane_last = vec![None::<i64>; lanes];
+    let mut lane_state = vec![0.0; lanes];
+    let mut contributions: Vec<ObjectContribution> = Vec::with_capacity(ordered.len());
+    let mut sections = Vec::new();
+    let mut at = 0;
+    let mut previous_lane = None;
+    while at < ordered.len() {
+        let start = ordered[at].1.time / config.section_ms * config.section_ms;
+        let stop = start.saturating_add(config.section_ms);
+        let mut section = SectionAttribution {
+            start_time: start,
+            object_count: 0,
+            density: 0.0,
+            chord: 0.0,
+            jack: 0.0,
+            transition: 0.0,
+            dominant_skill: "density",
+            note_indices: Vec::new(),
+        };
+        while at < ordered.len() && ordered[at].1.time < stop {
+            let time = ordered[at].1.time;
+            let mut end = at + 1;
+            while end < ordered.len() && ordered[end].1.time == time {
+                end += 1;
+            }
+            let chord_size = end - at;
+            let tempo_factor = timing.map_or(1.0, |segments| {
+                let segment = segments
+                    .iter()
+                    .rev()
+                    .find(|segment| segment.start_time_ms <= time as f64)
+                    .unwrap_or(&segments[0]);
+                (500.0 / segment.beat_length_ms).sqrt()
+            });
+            for &(index, object) in &ordered[at..end] {
+                let lane = usize::from(object.column);
+                let gap = lane_last[lane].map_or(config.decay_ms, |last| {
+                    time.saturating_sub(last).max(1) as f64
+                });
+                let raw_density = (1000.0 / gap).min(20.0) * tempo_factor;
+                lane_state[lane] = lane_state[lane] * (-gap / config.decay_ms).exp() + raw_density;
+                let jack = if lane_last[lane].is_some() {
+                    raw_density.sqrt()
+                } else {
+                    0.0
+                };
+                let chord = chord_size.saturating_sub(1) as f64 / lanes as f64;
+                let transition = if previous_lane.is_some_and(|previous| previous != object.column)
+                {
+                    config.transition_weight
+                } else {
+                    0.0
+                };
+                section.density += lane_state[lane];
+                section.jack += jack;
+                section.chord += chord;
+                section.transition += transition;
+                section.note_indices.push(index);
+                contributions.push(ObjectContribution {
+                    index,
+                    time,
+                    lane: object.column,
+                    density: lane_state[lane],
+                    chord,
+                    jack,
+                    transition,
+                });
+                lane_last[lane] = Some(time);
+                previous_lane = Some(object.column);
+            }
+            section.object_count += chord_size;
+            at = end;
+        }
+        let norm = (section.object_count.max(1) as f64).sqrt();
+        section.density /= norm;
+        section.chord /= norm;
+        section.jack /= norm;
+        section.transition /= norm;
+        section.dominant_skill =
+            if section.chord >= section.density && section.chord >= section.jack {
+                "chord"
+            } else if section.jack >= section.density {
+                "jack"
+            } else {
+                "density"
+            };
+        sections.push(section);
+    }
+    let peaks = [0, 1, 2].map(|skill| {
+        sections
+            .iter()
+            .map(|section| match skill {
+                0 => section.density,
+                1 => section.chord,
+                _ => section.jack,
+            })
+            .fold(0.0_f64, f64::max)
+    });
+    let values = std::array::from_fn::<_, 3, _>(|index| {
+        peaks[index] * config.skill_weights[index] / config.normalization
+    });
+    let star_rating = values.iter().map(|value| value * value).sum::<f64>().sqrt();
+    Ok(Analysis {
+        schema_version: 1,
+        algorithm: "maniaforge-lane-strain-v1",
+        objects: ordered.len(),
+        star_rating,
+        skills: SkillComponents {
+            density: values[0],
+            chord: values[1],
+            jack: values[2],
+        },
+        column_strain: lane_state,
+        contributions,
+        sections,
+        timing_segments: timing.map_or(0, <[_]>::len),
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -173,121 +326,39 @@ pub fn performance_rating(
 /// Analyze stable `(time, original index)` note order. Section peaks aggregate
 /// exponentially decayed lane states; each section retains original note indices.
 pub fn analyze(chart: &Chart, config: &DifficultyConfig) -> Result<Analysis, String> {
-    config.validate()?;
+    analyze_internal(chart, config, None)
+}
+
+fn validate_chart(chart: &Chart) -> Result<(), String> {
     if !(1..=18).contains(&chart.keys)
-        || chart.hit_objects.iter().any(|o| {
-            o.time < 0
-                || o.end_time < o.time
-                || o.column >= chart.keys
-                || (o.is_hold && o.end_time == o.time)
+        || chart.hit_objects.iter().any(|object| {
+            object.time < 0
+                || object.end_time < object.time
+                || object.column >= chart.keys
+                || (object.is_hold && object.end_time == object.time)
         })
     {
         return Err("chart has invalid key count, time, hold duration, or lane".into());
     }
-    let lanes = usize::from(chart.keys);
-    let mut ordered: Vec<(usize, &HitObject)> = chart.hit_objects.iter().enumerate().collect();
-    ordered.sort_by_key(|(i, o)| (o.time, *i));
-    let mut lane_last = vec![None::<i64>; lanes];
-    let mut lane_state = vec![0.0; lanes];
-    let mut contributions = Vec::with_capacity(ordered.len());
-    let mut sections = Vec::new();
-    let mut at = 0;
-    while at < ordered.len() {
-        let start = ordered[at].1.time / config.section_ms * config.section_ms;
-        let stop = start.saturating_add(config.section_ms);
-        let mut evidence = SectionAttribution {
-            start_time: start,
-            object_count: 0,
-            density: 0.0,
-            chord: 0.0,
-            jack: 0.0,
-            dominant_skill: "density",
-            note_indices: Vec::new(),
-        };
-        while at < ordered.len() && ordered[at].1.time < stop {
-            let time = ordered[at].1.time;
-            let mut end = at + 1;
-            while end < ordered.len() && ordered[end].1.time == time {
-                end += 1;
-            }
-            let chord_size = end - at;
-            for &(index, obj) in &ordered[at..end] {
-                let lane = usize::from(obj.column);
-                let gap = lane_last[lane].map_or(config.decay_ms, |last| {
-                    time.saturating_sub(last).max(1) as f64
-                });
-                let raw_density = (1000.0 / gap).min(20.0);
-                lane_state[lane] = lane_state[lane] * (-gap / config.decay_ms).exp() + raw_density;
-                let density = lane_state[lane];
-                let jack = if lane_last[lane].is_some() {
-                    raw_density.sqrt()
-                } else {
-                    0.0
-                };
-                let chord = chord_size.saturating_sub(1) as f64 / lanes as f64;
-                evidence.density += density;
-                evidence.jack += jack;
-                evidence.chord += chord;
-                evidence.note_indices.push(index);
-                contributions.push(ObjectContribution {
-                    index,
-                    time,
-                    lane: obj.column,
-                    density,
-                    chord,
-                    jack,
-                });
-                lane_last[lane] = Some(time);
-            }
-            evidence.object_count += chord_size;
-            at = end;
-        }
-        let n = (evidence.object_count.max(1) as f64).sqrt();
-        evidence.density /= n;
-        evidence.chord /= n;
-        evidence.jack /= n;
-        evidence.dominant_skill =
-            if evidence.chord >= evidence.density && evidence.chord >= evidence.jack {
-                "chord"
-            } else if evidence.jack >= evidence.density {
-                "jack"
-            } else {
-                "density"
-            };
-        sections.push(evidence);
-    }
-    let peaks = [0, 1, 2].map(|skill| {
-        sections
-            .iter()
-            .map(|s| match skill {
-                0 => s.density,
-                1 => s.chord,
-                _ => s.jack,
-            })
-            .fold(0.0_f64, f64::max)
-    });
-    let values: [f64; 3] =
-        std::array::from_fn(|i| peaks[i] * config.skill_weights[i] / config.normalization);
-    let skills = SkillComponents {
-        density: values[0],
-        chord: values[1],
-        jack: values[2],
-    };
-    let star_rating = values.iter().map(|v| v * v).sum::<f64>().sqrt();
-    Ok(Analysis {
-        schema_version: 1,
-        algorithm: "maniaforge-lane-strain-v1",
-        objects: ordered.len(),
-        star_rating,
-        skills,
-        column_strain: lane_state,
-        contributions,
-        sections,
-    })
+    Ok(())
 }
 
 pub fn estimate(chart: &Chart, config: &DifficultyConfig) -> Result<DifficultyResult, String> {
     let analysis = analyze(chart, config)?;
+    Ok(result_from_analysis(analysis))
+}
+
+pub fn estimate_with_timing(
+    chart: &Chart,
+    timing: &TimingMap,
+    config: &DifficultyConfig,
+) -> Result<DifficultyResult, String> {
+    Ok(result_from_analysis(analyze_with_timing(
+        chart, timing, config,
+    )?))
+}
+
+fn result_from_analysis(analysis: Analysis) -> DifficultyResult {
     // Transparent local heuristic; no proprietary calibration or compatibility claim.
     let performance_points =
         analysis.star_rating.powf(2.0) * (1.0 + analysis.objects as f64 / 1500.0).ln_1p();
@@ -298,7 +369,12 @@ pub fn estimate(chart: &Chart, config: &DifficultyConfig) -> Result<DifficultyRe
     if analysis.objects < 16 {
         diagnostics.push("sparse_chart_estimate".into());
     }
-    Ok(DifficultyResult {
+    let transition_peak = analysis
+        .sections
+        .iter()
+        .map(|section| section.transition)
+        .fold(0.0_f64, f64::max);
+    DifficultyResult {
         schema_version: 1,
         algorithm: analysis.algorithm,
         pp_model: "maniaforge-local-pp-v1",
@@ -308,8 +384,9 @@ pub fn estimate(chart: &Chart, config: &DifficultyConfig) -> Result<DifficultyRe
         skills: analysis.skills,
         lane_strain: analysis.column_strain,
         sections: analysis.sections,
+        transition_peak,
         diagnostics,
-    })
+    }
 }
 
 // Compatibility API retained for existing consumers.
@@ -400,5 +477,37 @@ mod tests {
             is_hold: false,
         });
         assert!(estimate(&bad, &DifficultyConfig::default()).is_err());
+    }
+
+    #[test]
+    fn timing_and_patterns_are_explainable_and_ordered() {
+        let cfg = DifficultyConfig::default();
+        let alternating = chart(160);
+        let mut jacks = alternating.clone();
+        for (index, object) in jacks.hit_objects.iter_mut().enumerate() {
+            object.column = if index % 4 < 2 { 0 } else { 1 };
+        }
+        let timing = TimingMap::build(&[
+            mania_timing::TimingPoint::Tempo {
+                time_ms: 0.0,
+                beat_length_ms: 500.0,
+            },
+            mania_timing::TimingPoint::Tempo {
+                time_ms: 1200.0,
+                beat_length_ms: 250.0,
+            },
+        ])
+        .unwrap();
+        let timed = analyze_with_timing(&alternating, &timing, &cfg).unwrap();
+        assert_eq!(timed.timing_segments, 2);
+        assert!(timed.contributions.iter().any(|item| item.transition > 0.0));
+        assert!(timed
+            .sections
+            .iter()
+            .any(|section| section.transition > 0.0));
+        let alternating_jack = analyze(&alternating, &cfg).unwrap().skills.jack;
+        let jack_skill = analyze(&jacks, &cfg).unwrap().skills.jack;
+        assert!(jack_skill > alternating_jack);
+        assert!(timed.star_rating.is_finite());
     }
 }

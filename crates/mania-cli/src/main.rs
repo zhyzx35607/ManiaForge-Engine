@@ -1,6 +1,7 @@
-use mania_difficulty::{calculate, estimate, DifficultyConfig};
+use mania_difficulty::{calculate, estimate, estimate_with_timing, DifficultyConfig};
 use mania_generator::{convert_osu, generate, BeatGrid, Constraints, UnsupportedPolicy};
 use mania_parser::{parse, Chart};
+use mania_timing::{TimingMap, TimingPoint};
 use serde::Serialize;
 use std::{env, fs};
 
@@ -33,8 +34,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             read_chart(&args[2])?
         };
-        let mut result = estimate(&chart, &DifficultyConfig::default())
-            .map_err(|error| format!("difficulty: {error}"))?;
+        let config = DifficultyConfig::default();
+        let mut result = if args.iter().any(|value| value == "--timing-aware") {
+            let points = chart
+                .timing_points
+                .iter()
+                .filter_map(|point| {
+                    point.bpm().map(|bpm| TimingPoint::Tempo {
+                        time_ms: point.time,
+                        beat_length_ms: 60000.0 / bpm,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let timing =
+                TimingMap::build(&points).map_err(|error| format!("timing map: {error}"))?;
+            estimate_with_timing(&chart, &timing, &config)
+                .map_err(|error| format!("difficulty: {error}"))?
+        } else {
+            estimate(&chart, &config).map_err(|error| format!("difficulty: {error}"))?
+        };
         result.diagnostics.extend(
             chart
                 .warnings
@@ -140,7 +158,9 @@ fn synthetic_chart(name: &str) -> Result<Chart, Box<dyn std::error::Error>> {
         "chords" => (4, &[0, 1, 0, 1]),
         _ => return Err("synthetic chart must be alternating, jacks, or chords".into()),
     };
-    let mut source = format!("[General]\nMode:3\n[Difficulty]\nCircleSize:{keys}\n[HitObjects]\n");
+    let mut source = format!(
+        "osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:{keys}\n[HitObjects]\n"
+    );
     for index in 0..64usize {
         let time = (index / pattern.len()) * 160;
         let lane = pattern[index % pattern.len()];

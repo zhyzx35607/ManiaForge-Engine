@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 [dependencies]
 mania-parser.workspace = true
+mania-timing = { path = "../mania-timing" }
 serde.workspace = true
 
 [dev-dependencies]

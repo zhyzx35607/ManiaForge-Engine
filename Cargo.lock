@@ -43,6 +43,7 @@ dependencies = [
  "mania-difficulty",
  "mania-generator",
  "mania-parser",
+ "mania-timing",
  "serde",
  "serde_json",
 ]
@@ -61,6 +62,7 @@ name = "mania-difficulty"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
+ "mania-timing",
  "serde",
  "serde_json",
 ]
