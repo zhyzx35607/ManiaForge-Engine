@@ -3,6 +3,11 @@
 use mania_parser::{Chart, HitObject};
 use serde::Serialize;
 
+mod calibrated;
+pub use calibrated::{
+    estimate, CalibratedAnalysis, CalibratedConfig, FeatureContributions, SectionEvidence,
+};
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Difficulty {
     pub star_rating: f64,

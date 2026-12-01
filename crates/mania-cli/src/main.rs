@@ -1,4 +1,4 @@
-use mania_difficulty::{analyze, calculate, DifficultyConfig};
+use mania_difficulty::{analyze, calculate, estimate, CalibratedConfig, DifficultyConfig};
 use mania_generator::{convert_osu, generate, BeatGrid, Constraints, UnsupportedPolicy};
 use mania_parser::{parse, Chart};
 use serde::Serialize;
@@ -33,7 +33,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             read_chart(&args[2])?
         };
-        let result = analyze(&chart, &DifficultyConfig::default())
+        let result = estimate(&chart, &CalibratedConfig::default())
             .map_err(|error| format!("difficulty: {error}"))?;
         println!("{}", serde_json::to_string_pretty(&result)?);
         return Ok(());
