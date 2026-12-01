@@ -266,7 +266,8 @@ pub fn analyze(chart: &Chart, config: &DifficultyConfig) -> Result<Analysis, Str
             })
             .fold(0.0_f64, f64::max)
     });
-    let values = std::array::from_fn(|i| peaks[i] * config.skill_weights[i] / config.normalization);
+    let values: [f64; 3] =
+        std::array::from_fn(|i| peaks[i] * config.skill_weights[i] / config.normalization);
     let skills = SkillComponents {
         density: values[0],
         chord: values[1],
