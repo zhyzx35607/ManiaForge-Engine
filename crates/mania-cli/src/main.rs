@@ -1,6 +1,7 @@
 use mania_difficulty::{calculate, estimate, estimate_with_timing, DifficultyConfig};
 use mania_generator::{convert_osu, generate, BeatGrid, Constraints, UnsupportedPolicy};
 use mania_parser::{parse, Chart};
+use mania_rating::{rate, ChartFeatures, RatingConfig, ReplayInput};
 use mania_timing::{TimingMap, TimingPoint};
 use serde::Serialize;
 use std::{env, fs};
@@ -59,6 +60,33 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .iter()
                 .map(|warning| format!("parse_warning: {warning}")),
         );
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        return Ok(());
+    }
+    if args[1] == "rating" {
+        let chart = if args.get(2).map(String::as_str) == Some("--synthetic") {
+            synthetic_chart(args.get(3).map(String::as_str).unwrap_or("alternating"))?
+        } else {
+            read_chart(&args[2])?
+        };
+        let accuracy = args
+            .iter()
+            .position(|arg| arg == "--accuracy")
+            .and_then(|i| args.get(i + 1))
+            .map(|s| s.parse())
+            .transpose()?
+            .unwrap_or(1.0);
+        let replay = ReplayInput {
+            accuracy,
+            max_combo: chart.hit_objects.len() as u64,
+            misses: 0,
+        };
+        let result = rate(
+            &ChartFeatures::from(&chart),
+            &replay,
+            &RatingConfig::default(),
+        )
+        .map_err(|e| format!("rating: {e}"))?;
         println!("{}", serde_json::to_string_pretty(&result)?);
         return Ok(());
     }

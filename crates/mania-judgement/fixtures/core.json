@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "lanes": 2,
+  "ruleset": {
+    "id": "standard-v1",
+    "windows": { "marvelous_ms": 10, "perfect_ms": 22, "great_ms": 45, "good_ms": 90, "ok_ms": 135 },
+    "hold_breaks_on_release": true
+  },
+  "notes": [
+    { "id": 1, "lane": 0, "start_ms": 100, "end_ms": null },
+    { "id": 2, "lane": 1, "start_ms": 100, "end_ms": 200 },
+    { "id": 3, "lane": 0, "start_ms": 300, "end_ms": null }
+  ],
+  "timing_points": [
+    { "time_ms": 250, "windows": { "marvelous_ms": 5, "perfect_ms": 15, "great_ms": 30, "good_ms": 60, "ok_ms": 100 } }
+  ],
+  "events": [
+    { "time_ms": 210, "lane": 1, "kind": "release" },
+    { "time_ms": 112, "lane": 0, "kind": "press" },
+    { "time_ms": 100, "lane": 1, "kind": "press" },
+    { "time_ms": 200, "lane": 1, "kind": "release" },
+    { "time_ms": 300, "lane": 0, "kind": "press" },
+    { "time_ms": 301, "lane": 0, "kind": "press" }
+  ]
+}

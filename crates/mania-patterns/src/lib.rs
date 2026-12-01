@@ -1,8 +1,8 @@
 use mania_parser::{Chart, HitObject};
 use serde::{Deserialize, Serialize};
 
-pub const FEATURE_SCHEMA_VERSION: u8 = 1;
-pub const CLASSIFICATION_SCHEMA_VERSION: u8 = 1;
+pub const FEATURE_SCHEMA_VERSION: u8 = 2;
+pub const CLASSIFICATION_SCHEMA_VERSION: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -12,6 +12,9 @@ pub enum PatternKind {
     Staircase,
     Roll,
     ChordTransition,
+    Chord,
+    HandTransition,
+    Mixed,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -122,9 +125,20 @@ pub struct HoldInteraction {
     pub overlapping_notes: usize,
     pub overlapping_holds: usize,
 }
+/// Lane- and timing-aware representation of one source chart event.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChartEventFeature {
+    pub event_index: usize,
+    pub time: i64,
+    pub end_time: i64,
+    pub lane: u8,
+    pub hand: Hand,
+    pub is_hold: bool,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChartFeatures {
     pub schema_version: u8,
+    pub events: Vec<ChartEventFeature>,
     pub lane_transitions: Vec<LaneTransition>,
     pub hand_assignments: Vec<HandAssignment>,
     pub density_windows: Vec<DensityWindow>,
@@ -193,14 +207,10 @@ impl ClassifierConfig {
         if self.window_ms <= 0 {
             return Err("window_ms must be positive");
         }
-        for (name, value) in [
-            ("jack_repeat_ratio", self.jack_repeat_ratio),
-            ("technical_repeat_ratio", self.technical_repeat_ratio),
-        ] {
+        for value in [self.jack_repeat_ratio, self.technical_repeat_ratio] {
             if !value.is_finite() || !(0.0..=1.0).contains(&value) {
                 return Err("repeat ratios must be finite and in [0, 1]");
             }
-            let _ = name;
         }
         if self.minimum_jack_notes < 2 {
             return Err("minimum_jack_notes must be at least 2");
@@ -222,6 +232,17 @@ impl ClassifierConfig {
         }
         Ok(())
     }
+
+    pub fn validate_for_lanes(&self, lane_count: usize) -> Result<(), &'static str> {
+        self.validate()?;
+        if lane_count == 0 || lane_count > usize::from(u8::MAX) + 1 {
+            return Err("lane count must be between 1 and 256");
+        }
+        if self.lane_hands.len() > lane_count {
+            return Err("lane_hands cannot contain more entries than the chart lane count");
+        }
+        Ok(())
+    }
 }
 
 /// Extracts deterministic chart-wide features from a chart whose objects are time-sorted.
@@ -236,6 +257,19 @@ pub fn extract_features(chart: &Chart, window_ms: i64) -> ChartFeatures {
             } else {
                 Hand::Right
             },
+        })
+        .collect();
+    let events = chart
+        .hit_objects
+        .iter()
+        .enumerate()
+        .map(|(event_index, event)| ChartEventFeature {
+            event_index,
+            time: event.time,
+            end_time: event.end_time,
+            lane: event.column,
+            hand: lane_hand(usize::from(event.column).min(keys - 1), keys, &[]),
+            is_hold: event.is_hold,
         })
         .collect();
     let mut finger_load = vec![0.0; keys];
@@ -369,6 +403,7 @@ pub fn extract_features(chart: &Chart, window_ms: i64) -> ChartFeatures {
     }
     ChartFeatures {
         schema_version: FEATURE_SCHEMA_VERSION,
+        events,
         lane_transitions,
         hand_assignments,
         density_windows,
@@ -382,12 +417,33 @@ pub fn extract_features(chart: &Chart, window_ms: i64) -> ChartFeatures {
 }
 
 pub fn classify_with_config(chart: &Chart, config: &ClassifierConfig) -> Analysis {
-    let config = if config.validate().is_ok() {
-        config.clone()
-    } else {
-        ClassifierConfig::default()
-    };
-    let features = extract_features(chart, config.window_ms);
+    classify_with_config_checked(chart, config).unwrap_or_else(|_| {
+        classify_with_config_checked(chart, &ClassifierConfig::default())
+            .expect("default classifier config is valid")
+    })
+}
+
+/// Classifies a chart after validating all thresholds and lane-hand assignments.
+pub fn classify_with_config_checked(
+    chart: &Chart,
+    config: &ClassifierConfig,
+) -> Result<Analysis, &'static str> {
+    config.validate_for_lanes(usize::from(chart.keys.max(1)))?;
+    let mut features = extract_features(chart, config.window_ms);
+    for assignment in &mut features.hand_assignments {
+        assignment.hand = lane_hand(
+            usize::from(assignment.column),
+            usize::from(chart.keys.max(1)),
+            &config.lane_hands,
+        );
+    }
+    for event in &mut features.events {
+        event.hand = lane_hand(
+            usize::from(event.lane).min(usize::from(chart.keys.max(1)) - 1),
+            usize::from(chart.keys.max(1)),
+            &config.lane_hands,
+        );
+    }
     let keys = usize::from(chart.keys.max(1));
     let (left_load, right_load) = chart.hit_objects.iter().fold((0.0, 0.0), |(l, r), o| {
         let c = usize::from(o.column).min(keys - 1);
@@ -601,8 +657,8 @@ pub fn classify_with_config(chart: &Chart, config: &ClassifierConfig) -> Analysi
             },
         });
     }
-    let patterns = detect_patterns(chart, &config);
-    Analysis {
+    let patterns = detect_patterns(chart, config);
+    Ok(Analysis {
         schema_version: CLASSIFICATION_SCHEMA_VERSION,
         left_hand_load: features.left_hand_load,
         right_hand_load: features.right_hand_load,
@@ -612,7 +668,7 @@ pub fn classify_with_config(chart: &Chart, config: &ClassifierConfig) -> Analysi
         features,
         segments,
         patterns,
-    }
+    })
 }
 
 fn detect_patterns(chart: &Chart, config: &ClassifierConfig) -> Vec<Pattern> {
@@ -626,6 +682,9 @@ fn detect_patterns(chart: &Chart, config: &ClassifierConfig) -> Vec<Pattern> {
         let mut staircase = true;
         let mut chord_transition = false;
         let mut all_gaps_short = true;
+        let mut hand_transitions = 0usize;
+        let mut repeated_lane = false;
+        let mut contains_chord = false;
         let mut jack_end = i + 1;
         while jack_end < objects.len()
             && objects[jack_end].column == objects[i].column
@@ -706,12 +765,28 @@ fn detect_patterns(chart: &Chart, config: &ClassifierConfig) -> Vec<Pattern> {
         {
             let gap = objects[j].time.saturating_sub(objects[j - 1].time);
             let delta = objects[j].column.abs_diff(objects[j - 1].column);
+            contains_chord |= objects[j].time == objects[j - 1].time
+                && objects[j].column != objects[j - 1].column;
             if delta > config.staircase_max_lane_step || delta == 0 {
                 staircase = false;
             }
             all_gaps_short &= gap <= config.chord_transition_max_spacing_ms;
             if delta > 0 {
                 transitions += 1;
+            } else {
+                repeated_lane = true;
+            }
+            let keys = usize::from(chart.keys.max(1));
+            if lane_hand(
+                usize::from(objects[j - 1].column).min(keys - 1),
+                keys,
+                &config.lane_hands,
+            ) != lane_hand(
+                usize::from(objects[j].column).min(keys - 1),
+                keys,
+                &config.lane_hands,
+            ) {
+                hand_transitions += 1;
             }
             if delta != 0 {
                 same_lane = false;
@@ -784,6 +859,19 @@ fn detect_patterns(chart: &Chart, config: &ClassifierConfig) -> Vec<Pattern> {
             if chord_transition && all_gaps_short {
                 push(PatternKind::ChordTransition, 0.75, &mut patterns);
             }
+            if contains_chord {
+                push(PatternKind::Chord, 0.95, &mut patterns);
+            }
+            if hand_transitions >= 2 {
+                push(
+                    PatternKind::HandTransition,
+                    hand_transitions as f64 / (count - 1) as f64,
+                    &mut patterns,
+                );
+            }
+            if count >= 4 && repeated_lane && transitions > 0 {
+                push(PatternKind::Mixed, 0.65, &mut patterns);
+            }
         }
         // Advance by one event for overlapping attribution; cap each candidate at window size.
         i += 1;
@@ -798,6 +886,9 @@ fn pattern_order(kind: PatternKind) -> u8 {
         PatternKind::Staircase => 2,
         PatternKind::Roll => 3,
         PatternKind::ChordTransition => 4,
+        PatternKind::Chord => 5,
+        PatternKind::HandTransition => 6,
+        PatternKind::Mixed => 7,
     }
 }
 fn skill_order(s: Skill) -> u8 {
@@ -862,6 +953,26 @@ mod tests {
             ..Chart::default()
         };
         assert!(classify(&empty, 500).segments.is_empty());
+        assert!(classify_with_config_checked(&empty, &c).is_err());
+    }
+
+    #[test]
+    fn explicit_hands_are_reflected_in_event_features_and_transitions() {
+        let chart = mania_parser::parse(
+            "osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[HitObjects]\n64,192,0,1,0\n192,192,100,1,0\n64,192,200,1,0\n192,192,300,1,0\n64,192,400,1,0\n",
+        )
+        .unwrap();
+        let config = ClassifierConfig {
+            lane_hands: vec![Hand::Right, Hand::Left, Hand::Right, Hand::Right],
+            ..ClassifierConfig::default()
+        };
+        let analysis = classify_with_config_checked(&chart, &config).unwrap();
+        assert_eq!(analysis.features.events[2].hand, Hand::Right);
+        assert_eq!(analysis.features.hand_assignments[2].hand, Hand::Right);
+        assert!(analysis
+            .patterns
+            .iter()
+            .any(|pattern| pattern.kind == PatternKind::HandTransition));
     }
 
     #[test]
@@ -957,6 +1068,7 @@ mod tests {
             PatternKind::Roll,
             PatternKind::Stream,
             PatternKind::ChordTransition,
+            PatternKind::Chord,
         ] {
             assert!(
                 first.patterns.iter().any(|p| p.kind == kind),

@@ -1,5 +1,5 @@
 use mania_parser::parse;
-use mania_patterns::{classify_with_config, extract_features, ClassifierConfig};
+use mania_patterns::{classify_with_config_checked, extract_features, ClassifierConfig};
 use serde::Serialize;
 use std::{
     env, fs,
@@ -49,14 +49,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         parse(&input)?
     };
     let features = extract_features(&chart, window_ms);
-    let analysis = classify_with_config(
+    let analysis = classify_with_config_checked(
         &chart,
         &ClassifierConfig {
             window_ms,
             overlap: rest.iter().any(|arg| arg == "--overlap"),
             ..ClassifierConfig::default()
         },
-    );
+    )?;
     let output = Output {
         feature_schema_version: mania_patterns::FEATURE_SCHEMA_VERSION,
         classification_schema_version: mania_patterns::CLASSIFICATION_SCHEMA_VERSION,
