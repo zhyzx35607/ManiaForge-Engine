@@ -13,3 +13,7 @@ mania-linter.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 wasm-bindgen = "0.2"
+
+[[bin]]
+name = "abi-harness"
+path = "src/bin/abi_harness.rs"
