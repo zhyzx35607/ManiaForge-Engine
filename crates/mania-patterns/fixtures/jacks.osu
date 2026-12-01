@@ -1,0 +1,17 @@
+osu file format v14
+
+[General]
+Mode:3
+
+[Difficulty]
+CircleSize:4
+
+[TimingPoints]
+0,500,4,2,0,100,1,0
+
+[HitObjects]
+64,192,0,1,0
+64,192,100,1,0
+64,192,200,1,0
+64,192,300,1,0
+448,192,400,1,0

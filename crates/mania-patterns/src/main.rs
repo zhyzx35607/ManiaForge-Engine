@@ -1,0 +1,64 @@
+use mania_parser::parse;
+use mania_patterns::{classify_with_config, extract_features, ClassifierConfig};
+use serde::Serialize;
+use std::{
+    env, fs,
+    io::{self, Read},
+};
+
+#[derive(Serialize)]
+struct Output<'a> {
+    feature_schema_version: u8,
+    classification_schema_version: u8,
+    features: &'a mania_patterns::ChartFeatures,
+    analysis: &'a mania_patterns::Analysis,
+    diagnostics: &'a [String],
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("mania-patterns: {e}");
+        std::process::exit(2);
+    }
+}
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = env::args().skip(1);
+    let path = args
+        .next()
+        .ok_or("usage: mania-patterns FILE.osu|CHART.json [--window-ms N]")?;
+    let rest: Vec<_> = args.collect();
+    let window_ms = rest
+        .iter()
+        .position(|a| a == "--window-ms")
+        .and_then(|i| rest.get(i + 1))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(500);
+    let mut input = String::new();
+    if path == "-" {
+        io::stdin().read_to_string(&mut input)?;
+    } else {
+        input = fs::read_to_string(&path)?;
+    }
+    let chart = if path.ends_with(".json") {
+        serde_json::from_str(&input)?
+    } else {
+        parse(&input)?
+    };
+    let features = extract_features(&chart, window_ms);
+    let analysis = classify_with_config(
+        &chart,
+        &ClassifierConfig {
+            window_ms,
+            ..ClassifierConfig::default()
+        },
+    );
+    let output = Output {
+        feature_schema_version: 1,
+        classification_schema_version: 1,
+        features: &features,
+        analysis: &analysis,
+        diagnostics: &chart.warnings,
+    };
+    println!("{}", serde_json::to_string(&output)?);
+    Ok(())
+}
