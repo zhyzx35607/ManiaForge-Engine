@@ -38,7 +38,7 @@ impl Default for Constraints {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct GenerationReport {
     pub seed: u64,
     pub notes: usize,
@@ -101,6 +101,40 @@ pub struct GenerationConfig {
     pub patterns: Vec<PatternPrimitive>,
 }
 
+/// Stable, versioned input accepted by the JSON command line interface.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GenerationRequest {
+    pub schema_version: u8,
+    pub config: GenerationConfig,
+}
+
+/// Stable output containing the generated chart, diagnostics, and scored targets.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GenerationResult {
+    pub schema_version: u8,
+    pub chart: Chart,
+    pub report: GenerationReport,
+    pub diagnostics: Vec<PlacementDiagnostic>,
+}
+
+impl GenerationRequest {
+    pub fn generate(&self) -> Result<GenerationResult, String> {
+        if self.schema_version != 1 {
+            return Err(format!(
+                "unsupported generation request schema version {}",
+                self.schema_version
+            ));
+        }
+        let generated = generate_detailed(&self.config)?;
+        Ok(GenerationResult {
+            schema_version: 1,
+            chart: generated.chart,
+            report: generated.report,
+            diagnostics: generated.diagnostics,
+        })
+    }
+}
+
 impl GenerationConfig {
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=18).contains(&self.keys) {
@@ -123,6 +157,30 @@ impl GenerationConfig {
             || self.target_notes_per_beat > self.max_notes_per_beat as f64
         {
             return Err("constraint ratios must be at most one and target density cannot exceed maximum density".into());
+        }
+        if !self.grid.beat_length_ms.is_finite()
+            || self.grid.beat_length_ms <= 0.0
+            || self.grid.beats == 0
+            || self.grid.subdivision == 0
+        {
+            return Err("beat grid needs positive finite timing, beats, and subdivision".into());
+        }
+        if !self.grid.onset_strength.is_empty()
+            && self
+                .grid
+                .onset_strength
+                .iter()
+                .any(|value| !value.is_finite() || *value < 0.0)
+        {
+            return Err("onset strengths must be finite and nonnegative".into());
+        }
+        let ticks = self
+            .grid
+            .beats
+            .checked_mul(usize::from(self.grid.subdivision))
+            .ok_or_else(|| "beat grid tick count overflows".to_owned())?;
+        if !self.grid.onset_strength.is_empty() && self.grid.onset_strength.len() != ticks {
+            return Err("onset strength count must match beat grid ticks".into());
         }
         Ok(())
     }
@@ -172,6 +230,7 @@ pub struct DetailedGeneration {
 }
 
 pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration, String> {
+    config.validate()?;
     if config.patterns.is_empty() {
         return Err("at least one pattern primitive is required".into());
     }
@@ -207,7 +266,13 @@ pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration
                 1 + usize::from(tick % usize::from(config.grid.subdivision) != 0)
             }
         };
-        let desired = desired.min(config.max_notes_per_beat);
+        let desired = desired
+            .min(config.max_notes_per_beat)
+            .min(usize::from(config.keys));
+        let target_remaining =
+            (config.grid.beats as f64 * config.target_notes_per_beat).round() as usize;
+        let already_placed = placed.len();
+        let desired = desired.min(target_remaining.saturating_sub(already_placed));
         if placed
             .iter()
             .filter(|p| {
@@ -217,6 +282,7 @@ pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration
             .count()
             >= config.max_notes_per_beat
             || onset == 0.0
+            || desired == 0
         {
             diagnostics.push(PlacementDiagnostic {
                 tick,
@@ -284,6 +350,21 @@ pub fn generate_detailed(config: &GenerationConfig) -> Result<DetailedGeneration
         return Err("serialized chart did not round-trip".into());
     }
     report.notes = chart.hit_objects.len();
+    report.repaired = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.placed == 0)
+        .count();
+    report.violations = analyze_constraints(&chart, &constraints, config.grid.beat_length_ms);
+    if chart.hit_objects.len()
+        < (config.grid.beats as f64 * config.target_notes_per_beat).round() as usize
+    {
+        report.violations.push(ConstraintViolation {
+            code: "target_density_unmet".into(),
+            message: "placement constraints prevented reaching target note density".into(),
+            count: ((config.grid.beats as f64 * config.target_notes_per_beat).round() as usize)
+                .saturating_sub(chart.hit_objects.len()),
+        });
+    }
     Ok(DetailedGeneration {
         chart,
         report,
@@ -859,5 +940,84 @@ mod tests {
             .into_iter()
             .collect();
         assert!(times.windows(2).all(|w| w[1] - w[0] >= 60));
+    }
+
+    #[test]
+    fn versioned_json_request_is_reproducible_and_structurally_valid() {
+        let request = GenerationRequest {
+            schema_version: 1,
+            config: GenerationConfig {
+                grid: BeatGrid {
+                    start_ms: -250,
+                    beat_length_ms: 500.0,
+                    beats: 8,
+                    subdivision: 4,
+                    onset_strength: vec![],
+                },
+                keys: 4,
+                seed: 77,
+                target_notes_per_beat: 1.0,
+                max_notes_per_beat: 3,
+                max_jack_ratio: 0.5,
+                max_hand_imbalance: 0.5,
+                hold_probability: 0.0,
+                hold_beats: 1.0,
+                minimum_spacing_ms: 0,
+                patterns: vec![PatternPrimitive::Single],
+            },
+        };
+        let first = request.generate().unwrap();
+        let second = request.generate().unwrap();
+        assert_eq!(
+            serde_json::to_vec(&first).unwrap(),
+            serde_json::to_vec(&second).unwrap()
+        );
+        assert!(mania_validation::validate(
+            &first.chart,
+            &mania_validation::ValidationConfig::default()
+        )
+        .findings
+        .is_empty());
+        assert_eq!(
+            serde_json::from_str::<GenerationRequest>(&serde_json::to_string(&request).unwrap())
+                .unwrap(),
+            request
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_grid_and_reports_relaxed_pattern_target() {
+        let mut config = GenerationConfig {
+            grid: BeatGrid {
+                start_ms: 0,
+                beat_length_ms: 500.0,
+                beats: 4,
+                subdivision: 2,
+                onset_strength: vec![],
+            },
+            keys: 1,
+            seed: 1,
+            target_notes_per_beat: 2.0,
+            max_notes_per_beat: 2,
+            max_jack_ratio: 1.0,
+            max_hand_imbalance: 1.0,
+            hold_probability: 0.0,
+            hold_beats: 1.0,
+            minimum_spacing_ms: 0,
+            patterns: vec![PatternPrimitive::Chord],
+        };
+        let result = generate_detailed(&config).unwrap();
+        assert!(result
+            .report
+            .violations
+            .iter()
+            .any(|v| v.code == "target_density_unmet"));
+        config.grid.subdivision = 0;
+        assert!(config.validate().is_err());
+        let request = GenerationRequest {
+            schema_version: 2,
+            config,
+        };
+        assert!(request.generate().is_err());
     }
 }

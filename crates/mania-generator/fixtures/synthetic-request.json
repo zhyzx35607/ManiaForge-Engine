@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "config": {
+    "grid": {
+      "start_ms": 0,
+      "beat_length_ms": 500.0,
+      "beats": 16,
+      "subdivision": 4,
+      "onset_strength": []
+    },
+    "keys": 4,
+    "seed": 17,
+    "target_notes_per_beat": 1.25,
+    "max_notes_per_beat": 3,
+    "max_jack_ratio": 0.45,
+    "max_hand_imbalance": 0.2,
+    "hold_probability": 0.0,
+    "hold_beats": 2.0,
+    "minimum_spacing_ms": 0,
+    "patterns": ["single", "chord", "stream"]
+  }
+}
