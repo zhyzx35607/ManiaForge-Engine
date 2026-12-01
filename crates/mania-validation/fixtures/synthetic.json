@@ -1,0 +1,12 @@
+{
+  "version": 14,
+  "keys": 2,
+  "metadata": { "title": "Synthetic validation", "artist": "", "creator": "", "version": "", "source": "" },
+  "timing_points": [{ "time": 0.0, "beat_length": 0.0, "uninherited": true }],
+  "hit_objects": [
+    { "time": 0, "end_time": 300, "column": 0, "is_hold": true },
+    { "time": 100, "end_time": 100, "column": 0, "is_hold": false },
+    { "time": 200, "end_time": 220, "column": 3, "is_hold": false }
+  ],
+  "warnings": []
+}

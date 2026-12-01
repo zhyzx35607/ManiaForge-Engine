@@ -127,6 +127,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-validation"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-wasm"
 version = "0.1.0"
 dependencies = [
