@@ -53,6 +53,73 @@ pub struct CanonicalChart {
     pub hit_objects: Vec<HitObject>,
     pub provenance: Vec<Provenance>,
 }
+
+/// Stable interchange schema, deliberately independent of the parser's serde model.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ChartJson {
+    pub version: u8,
+    pub keys: u8,
+    pub metadata: Metadata,
+    pub timing_points: Vec<TimingPoint>,
+    pub hit_objects: Vec<HitObject>,
+}
+
+impl ChartJson {
+    fn from_chart(chart: &CanonicalChart) -> Self {
+        Self {
+            version: chart.version,
+            keys: chart.keys,
+            metadata: chart.metadata.clone(),
+            timing_points: chart.timing_points.clone(),
+            hit_objects: chart.hit_objects.clone(),
+        }
+    }
+
+    fn into_chart(self, format: Format) -> Result<CanonicalChart, ConvertError> {
+        validate_chart_parts(self.keys, &self.timing_points, &self.hit_objects)?;
+        let mut chart = CanonicalChart::from_chart(
+            Chart {
+                version: self.version,
+                keys: self.keys,
+                metadata: self.metadata,
+                timing_points: self.timing_points,
+                hit_objects: self.hit_objects,
+                warnings: Vec::new(),
+            },
+            format,
+            Vec::new(),
+        );
+        chart.provenance.clear();
+        Ok(chart)
+    }
+}
+
+fn validate_chart_parts(
+    keys: u8,
+    timing_points: &[TimingPoint],
+    hit_objects: &[HitObject],
+) -> Result<(), ConvertError> {
+    if !(1..=18).contains(&keys) {
+        return Err(ConvertError("keys must be between 1 and 18".into()));
+    }
+    if timing_points
+        .iter()
+        .any(|point| !point.time.is_finite() || !point.beat_length.is_finite())
+    {
+        return Err(ConvertError("timing point values must be finite".into()));
+    }
+    if hit_objects.iter().any(|object| {
+        object.column >= keys
+            || object.end_time < object.time
+            || (!object.is_hold && object.end_time != object.time)
+    }) {
+        return Err(ConvertError(
+            "hit object has an invalid lane or time range".into(),
+        ));
+    }
+    Ok(())
+}
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct LossPolicy {
     pub max_severity: Severity,
@@ -285,10 +352,9 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
             CanonicalChart::from_chart(parsed, format, lines)
         }
         Format::Json => {
-            let parsed: Chart = serde_json::from_str(input)
+            let parsed: ChartJson = serde_json::from_str(input)
                 .map_err(|e| ConvertError(format!("invalid chart JSON: {e}")))?;
-            let count = parsed.timing_points.len() + parsed.hit_objects.len();
-            CanonicalChart::from_chart(parsed, format, vec![None; count])
+            parsed.into_chart(format)?
         }
     };
     Ok(ConversionReport { chart, diagnostics })
@@ -363,7 +429,9 @@ pub fn export(chart: &CanonicalChart, format: Format) -> Result<String, ConvertE
     match format {
         Format::Osu => Ok(serialize(&chart.to_chart())),
         Format::Json => {
-            serde_json::to_string_pretty(&chart.to_chart()).map_err(|e| ConvertError(e.to_string()))
+            validate_chart_parts(chart.keys, &chart.timing_points, &chart.hit_objects)?;
+            serde_json::to_string_pretty(&ChartJson::from_chart(chart))
+                .map_err(|e| ConvertError(e.to_string()))
         }
     }
 }
@@ -449,5 +517,33 @@ mod tests {
             .diagnostics
             .iter()
             .any(|d| d.field == "section.Events"));
+    }
+
+    #[test]
+    fn independent_json_schema_round_trips_and_rejects_unknown_fields() {
+        let chart = import(include_str!("../fixtures/synthetic.osu"), Format::Osu)
+            .unwrap()
+            .chart;
+        let encoded = export(&chart, Format::Json).unwrap();
+        let decoded = import(&encoded, Format::Json).unwrap().chart;
+        assert_eq!(chart.to_chart(), decoded.to_chart());
+        assert!(!encoded.contains("warnings"));
+        let unknown = encoded.replace("\"version\"", "\"warnings\":[],\"version\"");
+        assert!(import(&unknown, Format::Json).is_err());
+    }
+
+    #[test]
+    fn json_adapter_rejects_invalid_lanes_and_non_finite_timing() {
+        let valid = export(
+            &import(include_str!("../fixtures/synthetic.osu"), Format::Osu)
+                .unwrap()
+                .chart,
+            Format::Json,
+        )
+        .unwrap();
+        let invalid_lane = valid.replace("\"column\": 0", "\"column\": 4");
+        assert!(import(&invalid_lane, Format::Json).is_err());
+        let non_finite = valid.replace("\"beat_length\": 500.0", "\"beat_length\": 1e999");
+        assert!(import(&non_finite, Format::Json).is_err());
     }
 }

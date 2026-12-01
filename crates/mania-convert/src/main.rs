@@ -51,7 +51,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut canonical = report.chart.clone();
             canonical.normalize();
             let output = match to {
-                Format::Json => serde_json::to_string_pretty(&canonical)?,
+                Format::Json => export(&canonical, to)?,
                 Format::Osu => export(&canonical, to)?,
             };
             emit(output, &args[3..])?;
