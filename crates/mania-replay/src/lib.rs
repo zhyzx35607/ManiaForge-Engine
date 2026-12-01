@@ -211,9 +211,30 @@ pub struct Analysis {
     pub mean_signed_error_ms: Option<f64>,
     pub mean_absolute_error_ms: Option<f64>,
     pub standard_deviation_ms: Option<f64>,
+    pub max_combo: usize,
+    pub ending_combo: usize,
+    pub diagnostics: Vec<EventDiagnostic>,
+    pub windowed_instability: Vec<WindowedInstability>,
     pub hit_error_histogram: Vec<HistogramBin>,
     pub lanes: Vec<LaneSummary>,
     pub objects: Vec<ObjectResult>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EventDiagnostic {
+    pub event_index: usize,
+    pub time_ms: i64,
+    pub column: u8,
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct WindowedInstability {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub sample_count: usize,
+    pub standard_deviation_ms: f64,
 }
 
 /// Game rules are deliberately separate from the analyzer's timing metrics.
@@ -428,10 +449,12 @@ pub fn score(analysis: &Analysis, profile: &ScoringProfile) -> Result<ScoringSum
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct AnalysisConfig {
     pub windows: HitWindows,
     pub histogram_bin_width_ms: u32,
     pub unstable_rate_min_samples: usize,
+    pub instability_window_ms: u32,
 }
 impl Default for AnalysisConfig {
     fn default() -> Self {
@@ -439,6 +462,7 @@ impl Default for AnalysisConfig {
             windows: HitWindows::default(),
             histogram_bin_width_ms: 10,
             unstable_rate_min_samples: 2,
+            instability_window_ms: 1000,
         }
     }
 }
@@ -461,10 +485,10 @@ pub fn analyze_with_config(
 ) -> Result<Analysis, String> {
     validate(chart, replay, config)?;
     let keys = usize::from(replay.keys);
-    let mut downs: Vec<Vec<i64>> = vec![Vec::new(); keys];
+    let mut downs: Vec<Vec<(i64, usize)>> = vec![Vec::new(); keys];
     let mut releases: Vec<Vec<i64>> = vec![Vec::new(); keys];
     let mut held_since = vec![None; keys];
-    for event in &replay.events {
+    for (event_index, event) in replay.events.iter().enumerate() {
         let lane = usize::from(event.column);
         match event.action {
             Action::Down => {
@@ -474,7 +498,7 @@ pub fn analyze_with_config(
                         event.column
                     ));
                 }
-                downs[lane].push(event.time_ms);
+                downs[lane].push((event.time_ms, event_index));
             }
             Action::Up => {
                 if held_since[lane].take().is_none() {
@@ -485,6 +509,7 @@ pub fn analyze_with_config(
         }
     }
     let mut cursors = vec![0usize; keys];
+    let mut consumed_downs = vec![false; replay.events.len()];
     let mut per_lane: Vec<Vec<ObjectResult>> = vec![Vec::new(); keys];
     let mut objects = Vec::with_capacity(chart.hit_objects.len());
     let mut errors = Vec::new();
@@ -494,11 +519,12 @@ pub fn analyze_with_config(
             .iter()
             .enumerate()
             .skip(cursors[lane])
-            .filter(|(_, time)| time.abs_diff(object.time) <= config.windows.ok_ms as u64)
-            .min_by_key(|(_, time)| (time.abs_diff(object.time), **time));
+            .filter(|(_, (time, _))| time.abs_diff(object.time) <= config.windows.ok_ms as u64)
+            .min_by_key(|(_, (time, _))| (time.abs_diff(object.time), *time));
         let (judgment, error_ms, hold_error_ms, hold_completed) =
-            if let Some((event_index, &time)) = candidate {
-                cursors[lane] = event_index + 1;
+            if let Some((lane_event_index, &(time, replay_index))) = candidate {
+                cursors[lane] = lane_event_index + 1;
+                consumed_downs[replay_index] = true;
                 let error = time.saturating_sub(object.time);
                 errors.push(error as f64);
                 let magnitude = error.unsigned_abs();
@@ -542,6 +568,16 @@ pub fn analyze_with_config(
         objects.push(result);
     }
     let counts = count(&objects);
+    let mut combo = 0usize;
+    let mut max_combo = 0usize;
+    for object in &objects {
+        if object.judgment == Judgment::Miss {
+            combo = 0;
+        } else {
+            combo += 1;
+            max_combo = max_combo.max(combo);
+        }
+    }
     let stats = timing_stats(&errors);
     let lanes = per_lane
         .into_iter()
@@ -549,6 +585,20 @@ pub fn analyze_with_config(
         .map(|(column, results)| lane_summary(column as u8, results))
         .collect();
     let histogram = histogram(&errors, config.histogram_bin_width_ms);
+    let diagnostics = replay
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(index, event)| event.action == Action::Down && !consumed_downs[*index])
+        .map(|(event_index, event)| EventDiagnostic {
+            event_index,
+            time_ms: event.time_ms,
+            column: event.column,
+            code: "unmatched_press".into(),
+            message: "press did not align with a chart object".into(),
+        })
+        .collect();
+    let windowed_instability = windowed_instability(&objects, config.instability_window_ms);
     let sample_count = errors.len();
     let ur =
         (sample_count >= config.unstable_rate_min_samples).then_some(stats.2.unwrap_or_default());
@@ -563,6 +613,10 @@ pub fn analyze_with_config(
         mean_signed_error_ms: stats.0,
         mean_absolute_error_ms: stats.1,
         standard_deviation_ms: stats.2,
+        max_combo,
+        ending_combo: combo,
+        diagnostics,
+        windowed_instability,
         hit_error_histogram: histogram,
         lanes,
         objects,
@@ -585,6 +639,9 @@ fn validate(chart: &Chart, replay: &Replay, config: AnalysisConfig) -> Result<()
     }
     if config.unstable_rate_min_samples == 0 {
         return Err("unstable-rate minimum samples must be positive".into());
+    }
+    if config.instability_window_ms == 0 {
+        return Err("instability window must be positive".into());
     }
     if chart
         .hit_objects
@@ -635,6 +692,28 @@ fn timing_stats(errors: &[f64]) -> (Option<f64>, Option<f64>, Option<f64>) {
         / errors.len() as f64)
         .sqrt();
     (Some(mean), Some(mean_abs), Some(deviation))
+}
+fn windowed_instability(objects: &[ObjectResult], window_ms: u32) -> Vec<WindowedInstability> {
+    let width = i64::from(window_ms);
+    let mut windows = std::collections::BTreeMap::<i64, Vec<f64>>::new();
+    for object in objects {
+        if let Some(error) = object.error_ms {
+            let start = object.time_ms.div_euclid(width) * width;
+            windows.entry(start).or_default().push(error as f64);
+        }
+    }
+    windows
+        .into_iter()
+        .map(|(start, errors)| {
+            let deviation = timing_stats(&errors).2.unwrap_or_default();
+            WindowedInstability {
+                start_ms: start,
+                end_ms: start.saturating_add(width),
+                sample_count: errors.len(),
+                standard_deviation_ms: deviation,
+            }
+        })
+        .collect()
 }
 fn histogram(errors: &[f64], width: u32) -> Vec<HistogramBin> {
     let mut bins = std::collections::BTreeMap::<i64, usize>::new();
@@ -764,6 +843,10 @@ mod tests {
             mean_signed_error_ms: Some(0.0),
             mean_absolute_error_ms: Some(0.0),
             standard_deviation_ms: Some(0.0),
+            max_combo: 0,
+            ending_combo: 0,
+            diagnostics: vec![],
+            windowed_instability: vec![],
             hit_error_histogram: vec![],
             lanes: vec![],
             objects,
@@ -864,5 +947,51 @@ mod tests {
             ],
         };
         assert!(analyze(&chart(), &invalid, HitWindows::default()).is_err());
+    }
+
+    #[test]
+    fn reports_unmatched_presses_combo_and_windowed_instability() {
+        let chart = Chart {
+            keys: 1,
+            hit_objects: vec![HitObject {
+                time: 100,
+                end_time: 100,
+                column: 0,
+                is_hold: false,
+            }],
+            ..Chart::default()
+        };
+        let replay = Replay {
+            keys: 1,
+            events: vec![
+                ReplayEvent {
+                    time_ms: 100,
+                    column: 0,
+                    action: Action::Down,
+                },
+                ReplayEvent {
+                    time_ms: 100,
+                    column: 0,
+                    action: Action::Up,
+                },
+                ReplayEvent {
+                    time_ms: 200,
+                    column: 0,
+                    action: Action::Down,
+                },
+                ReplayEvent {
+                    time_ms: 200,
+                    column: 0,
+                    action: Action::Up,
+                },
+            ],
+        };
+        let result = analyze(&chart, &replay, HitWindows::default()).unwrap();
+        assert_eq!(result.max_combo, 1);
+        assert_eq!(result.ending_combo, 1);
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].code, "unmatched_press");
+        assert_eq!(result.windowed_instability.len(), 1);
+        assert_eq!(result.windowed_instability[0].sample_count, 1);
     }
 }

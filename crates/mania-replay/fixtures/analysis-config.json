@@ -1,0 +1,10 @@
+{
+  "windows": {
+    "great_ms": 22,
+    "good_ms": 50,
+    "ok_ms": 100
+  },
+  "histogram_bin_width_ms": 10,
+  "unstable_rate_min_samples": 2,
+  "instability_window_ms": 1000
+}

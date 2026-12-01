@@ -17,10 +17,11 @@ fn main() -> ExitCode {
 fn run() -> Result<String, Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     match args.get(1).map(String::as_str) {
-        Some("analyze") if args.len() == 4 => {
+        Some("analyze") if args.len() == 4 || args.len() == 5 => {
             let chart: JsonChart = serde_json::from_slice(&fs::read(&args[2])?)?;
             let replay: Replay = serde_json::from_slice(&fs::read(&args[3])?)?;
-            let result = analyze_with_config(&chart.into(), &replay, AnalysisConfig::default())?;
+            let config = if args.len() == 5 { serde_json::from_slice(&fs::read(&args[4])?)? } else { AnalysisConfig::default() };
+            let result = analyze_with_config(&chart.into(), &replay, config)?;
             Ok(serde_json::to_string_pretty(&result)?)
         }
         Some("score") if args.len() == 5 => {
@@ -41,7 +42,7 @@ fn run() -> Result<String, Box<dyn std::error::Error>> {
             Ok(serde_json::to_string_pretty(&serde_json::json!({"chart": chart, "replay": replay}))?)
         }
         _ => Err(
-            "usage: mania-replay analyze CHART.json REPLAY.json | mania-replay score CHART.json REPLAY.json PROFILE.json | mania-replay fixture SEED OBJECTS | mania-replay bench SEED".into(),
+            "usage: mania-replay analyze CHART.json REPLAY.json [CONFIG.json] | mania-replay score CHART.json REPLAY.json PROFILE.json | mania-replay fixture SEED OBJECTS | mania-replay bench SEED".into(),
         ),
     }
 }
