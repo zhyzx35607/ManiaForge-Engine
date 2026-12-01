@@ -35,14 +35,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mania-audio-analysis"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mania-audio-fingerprint"
 version = "0.1.0"
 dependencies = [
@@ -52,15 +44,6 @@ dependencies = [
 
 [[package]]
 name = "mania-chart-convert"
-version = "0.1.0"
-dependencies = [
- "mania-parser",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mania-chart-diff"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
@@ -128,15 +111,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mania-pattern-classifier"
-version = "0.1.0"
-dependencies = [
- "mania-parser",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mania-patterns"
 version = "0.1.0"
 dependencies = [
@@ -169,6 +143,16 @@ name = "mania-replay"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-replay-analysis"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "mania-replay",
  "serde",
  "serde_json",
 ]
