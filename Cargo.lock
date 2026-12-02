@@ -61,7 +61,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mania-chart-convert"
+name = "mania-chart-converter"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
