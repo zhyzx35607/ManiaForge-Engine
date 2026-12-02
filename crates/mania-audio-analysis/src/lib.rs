@@ -133,7 +133,11 @@ pub struct Analysis {
     pub bpm: f64,
     pub confidence: f64,
     pub beat_positions: Vec<f64>,
+    /// Beat positions converted to chart milliseconds.
+    pub beat_positions_chart_ms: Vec<f64>,
     pub onsets: Vec<f64>,
+    /// Onset positions converted to chart milliseconds.
+    pub onsets_chart_ms: Vec<f64>,
     pub onset_evidence: Vec<OnsetEvidence>,
     pub tempo_alternatives: Vec<TempoAlternative>,
     pub ambiguity: TempoAmbiguity,
@@ -397,6 +401,9 @@ pub fn analyze(
     sample_rate: u32,
     config: &AnalysisConfig,
 ) -> Result<Analysis, AudioError> {
+    if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate) {
+        return Err(AudioError::InvalidSampleRate);
+    }
     if pcm.len() > MAX_INPUT_FRAMES {
         return Err(AudioError::InvalidConfig("PCM input exceeds frame limit"));
     }
@@ -602,7 +609,11 @@ fn estimate(
     } else {
         (normalized * (0.65 + alternatives_gap * 0.25) * evidence_quality).clamp(0.0, 1.0)
     };
-    let likely_ambiguity = (half_score - best).abs() < 0.08 || (double_score - best).abs() < 0.08;
+    let ambiguity_floor = best * 0.6;
+    let likely_ambiguity = best > 0.0
+        && onsets.len() >= 2
+        && ((half.is_some() && half_score >= ambiguity_floor)
+            || (double.is_some() && double_score >= ambiguity_floor));
     let phase_period = if bpm > 0.0 { 60.0 / bpm } else { 0.0 };
     let beat_positions = if phase_period == 0.0 || onsets.is_empty() {
         Vec::new()
@@ -619,9 +630,14 @@ fn estimate(
         beats
     };
     Analysis {
-        schema_version: 2,
+        schema_version: 3,
         bpm,
         confidence,
+        beat_positions_chart_ms: beat_positions
+            .iter()
+            .map(|seconds| seconds * 1000.0)
+            .collect(),
+        onsets_chart_ms: onsets.iter().map(|seconds| seconds * 1000.0).collect(),
         beat_positions,
         onsets,
         onset_evidence,
@@ -790,10 +806,14 @@ mod tests {
         )
         .unwrap();
         let json = serde_json::to_value(result).unwrap();
-        assert_eq!(json["schema_version"], 2);
+        assert_eq!(json["schema_version"], 3);
         assert!(json["detector"]["window_size"].as_u64().is_some());
         assert!(json["onset_evidence"].as_array().unwrap().len() > 2);
         assert!(json["tempo_alternatives"].as_array().unwrap().len() > 1);
+        assert_eq!(
+            json["onsets_chart_ms"][0].as_f64().unwrap(),
+            json["onsets"][0].as_f64().unwrap() * 1000.0
+        );
         assert!(StreamingAnalyzer::new(
             16_000,
             AnalysisConfig {

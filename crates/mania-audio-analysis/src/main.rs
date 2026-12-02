@@ -102,7 +102,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             if samples.len() / spec.channels as usize > MAX_INPUT_FRAMES { return Err("WAV exceeds frame limit".into()); }
             print_input(&samples, spec.sample_rate, spec.channels as u8, downmix)
         }
-        _ => Err("usage: mania-audio-analysis synthetic [--kind click|change|silence|noise] [--bpm N] [--sample-rate HZ] [--seconds N] [--seed N] | pcm-json FILE | wav FILE.wav [--downmix average|left|right] | raw-f32le FILE --sample-rate HZ [--channels 1|2]".into()),
+        _ => Err("usage: mania-audio-analysis synthetic [--kind click|change|silence|noise|ambiguous] [--bpm N] [--sample-rate HZ] [--seconds N] [--seed N] | pcm-json FILE | wav FILE.wav [--downmix average|left|right] | raw-f32le FILE --sample-rate HZ [--channels 1|2]".into()),
     }
 }
 
@@ -208,11 +208,11 @@ fn synthetic(
     if count > MAX_INPUT_FRAMES {
         return Err("fixture exceeds PCM frame limit".into());
     }
-    if !matches!(kind, "click" | "change" | "silence" | "noise") {
-        return Err("kind must be click, change, silence, or noise".into());
+    if !matches!(kind, "click" | "change" | "silence" | "noise" | "ambiguous") {
+        return Err("kind must be click, change, silence, noise, or ambiguous".into());
     }
     let mut samples = vec![0.0; count];
-    if kind == "click" || kind == "change" {
+    if kind == "click" || kind == "change" || kind == "ambiguous" {
         let mut beat = 0.0f64;
         while beat < count as f64 {
             let time = beat / rate as f64;
@@ -231,9 +231,22 @@ fn synthetic(
                 *sample += (-((index - start) as f32) / 18.0).exp() * 0.8;
             }
             beat += 60.0 / tempo * rate as f64;
+            if kind == "ambiguous" {
+                let subdivision = start.saturating_add((30.0 / bpm * rate as f64).round() as usize);
+                if subdivision < count {
+                    for (index, sample) in samples
+                        .iter_mut()
+                        .enumerate()
+                        .skip(subdivision)
+                        .take(60.min(count - subdivision))
+                    {
+                        *sample += (-((index - subdivision) as f32) / 12.0).exp() * 0.32;
+                    }
+                }
+            }
         }
     }
-    if kind == "noise" || kind == "change" {
+    if kind == "noise" || kind == "change" || kind == "ambiguous" {
         let level = if kind == "noise" { 0.04 } else { 0.002 };
         for sample in &mut samples {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
