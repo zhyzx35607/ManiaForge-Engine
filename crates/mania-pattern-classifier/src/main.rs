@@ -50,10 +50,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 i += 2;
             }
-            let report = mania_pattern_classifier::windowed::classify(
-                &chart,
-                &config,
-            )?;
+            if let Some((index, _)) = chart.hit_objects.iter().enumerate().find(|(_, object)| {
+                object.column >= chart.keys || object.end_time < object.time
+                    || (!object.is_hold && object.end_time != object.time)
+            }) {
+                let report = serde_json::json!({
+                    "report_schema": "mania-pattern-classification",
+                    "schema_version": mania_pattern_classifier::windowed::SCHEMA_VERSION,
+                    "feature_version": 1,
+                    "windows": [], "segments": [], "summary": {},
+                    "diagnostics": [{
+                        "code": "malformed_chart",
+                        "message": "hit object has an invalid lane or time range",
+                        "event_range": [index, index + 1]
+                    }]
+                });
+                println!("{}", serde_json::to_string(&report)?);
+                return Err("chart contains malformed hit objects".into());
+            }
+            let report = mania_pattern_classifier::windowed::classify(&chart, &config)?;
             println!("{}", serde_json::to_string(&report)?);
         }
         Some("compare") if args.len()==3 => {

@@ -88,17 +88,27 @@ pub struct Segment {
     pub end_time: i64,
     pub event_range: [usize; 2],
     pub labels: Vec<Label>,
+    pub confidence: f64,
     pub ambiguous: bool,
     pub low_confidence: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Diagnostic {
+    pub code: String,
+    pub message: String,
+    pub event_range: Option<[usize; 2]>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Classification {
+    pub report_schema: String,
     pub schema_version: u8,
     pub feature_version: u8,
     pub windows: Vec<WindowFeatures>,
     pub segments: Vec<Segment>,
     pub summary: BTreeMap<String, usize>,
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, String> {
@@ -226,6 +236,31 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, String
         raw.push((i, labels));
     }
     let segments = merge_segments(&windows, &raw, config.minimum_confidence);
+    let mut diagnostics: Vec<Diagnostic> = chart
+        .warnings
+        .iter()
+        .map(|warning| Diagnostic {
+            code: "chart_warning".into(),
+            message: warning.clone(),
+            event_range: None,
+        })
+        .collect();
+    for segment in &segments {
+        if segment.ambiguous {
+            diagnostics.push(Diagnostic {
+                code: "ambiguous_segment".into(),
+                message: "multiple pattern labels apply to this segment".into(),
+                event_range: Some(segment.event_range),
+            });
+        }
+        if segment.low_confidence {
+            diagnostics.push(Diagnostic {
+                code: "low_confidence_segment".into(),
+                message: "segment confidence is below the configured minimum".into(),
+                event_range: Some(segment.event_range),
+            });
+        }
+    }
     let mut summary = BTreeMap::new();
     for segment in &segments {
         for label in &segment.labels {
@@ -233,11 +268,13 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, String
         }
     }
     Ok(Classification {
+        report_schema: "mania-pattern-classification".into(),
         schema_version: SCHEMA_VERSION,
         feature_version: 1,
         windows,
         segments,
         summary,
+        diagnostics,
     })
 }
 
@@ -366,6 +403,14 @@ fn merge_segments(
                 current.confidence = current.confidence.min(next.confidence);
                 current.evidence.extend(next.evidence.clone());
             }
+            segment.confidence = segment.confidence.min(
+                segment
+                    .labels
+                    .iter()
+                    .map(|item| item.confidence)
+                    .fold(1.0, f64::min),
+            );
+            segment.low_confidence |= segment.labels.iter().any(|item| item.confidence < cutoff);
         } else {
             segments.push(Segment {
                 start_time: feature.start_time,
@@ -377,6 +422,10 @@ fn merge_segments(
                 ambiguous: labels.len() > 1,
                 low_confidence: labels.iter().any(|item| item.confidence < cutoff),
                 labels: labels.clone(),
+                confidence: labels
+                    .iter()
+                    .map(|item| item.confidence)
+                    .fold(1.0, f64::min),
             });
         }
     }
@@ -427,6 +476,28 @@ mod tests {
             .iter()
             .any(|label| label.name == "stream"));
         assert!(output.segments[0].ambiguous);
+        assert_eq!(output.report_schema, "mania-pattern-classification");
+        assert_eq!(
+            output.segments[0].confidence,
+            output.segments[0]
+                .labels
+                .iter()
+                .map(|label| label.confidence)
+                .fold(1.0, f64::min)
+        );
+        assert!(output
+            .diagnostics
+            .iter()
+            .any(|item| item.code == "ambiguous_segment"));
+    }
+
+    #[test]
+    fn carries_chart_warnings_into_versioned_report_diagnostics() {
+        let mut input = chart(vec![tap(0, 0)]);
+        input.warnings.push("recovered malformed source row".into());
+        let output = classify(&input, &Config::default()).unwrap();
+        assert_eq!(output.schema_version, SCHEMA_VERSION);
+        assert_eq!(output.diagnostics[0].code, "chart_warning");
     }
     #[test]
     fn empty_and_malformed_charts_are_handled() {
