@@ -323,7 +323,12 @@ mod tests {
         let base = sample().calculate().unwrap();
         assert!((base.accuracy.fraction - 0.9375).abs() < 1e-12);
         assert!((base.difficulty.value - 4.0 * 1.04_f64.ln()).abs() < 1e-12);
-        assert!((base.aggregation.total - 0.9375_f64.powi(2) * 4.0 * 1.04_f64.ln()).abs() < 1e-12);
+        let accuracy_curve_position =
+            0.9375_f64 / (1.0 - ScoreProfile::default().accuracy_curve.floor);
+        let expected_accuracy = accuracy_curve_position
+            .powf(ScoreProfile::default().accuracy_curve.exponent)
+            * 0.9375_f64.powi(2);
+        assert!((base.aggregation.total - expected_accuracy * 4.0 * 1.04_f64.ln()).abs() < 1e-12);
         let mut modified = sample();
         modified.modifiers.push(Modifier::ScoreMultiplier(0.5));
         let report = modified.calculate().unwrap();
