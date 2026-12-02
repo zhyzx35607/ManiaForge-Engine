@@ -1,5 +1,6 @@
 use mania_audio_analysis::{
-    analyze, AnalysisConfig, ChannelLayout, Downmix, PcmInput, StreamingAnalyzer, MAX_INPUT_FRAMES,
+    analyze, AnalysisConfig, ChannelLayout, Downmix, PcmInput, StreamingAnalyzer, WindowFunction,
+    MAX_INPUT_FRAMES,
 };
 use serde::Deserialize;
 use std::{
@@ -21,7 +22,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("synthetic") => {
-            let kind = option(&args[2..], "--kind").unwrap_or("impulse-train");
+            let kind = option(&args[2..], "--kind").unwrap_or("click");
             let bpm = parse_option(&args[2..], "--bpm", 120.0f64)?;
             let rate = parse_option(&args[2..], "--sample-rate", 16_000u32)?;
             let seconds = parse_option(&args[2..], "--seconds", 12u32)?;
@@ -34,7 +35,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             let bpm = parse_option(&args[2..], "--bpm", 123.0f64)?;
             let rate = parse_option(&args[2..], "--sample-rate", 16_000u32)?;
             let seconds = parse_option(&args[2..], "--seconds", 8u32)?;
-            let signal = synthetic("impulse-train", bpm, rate, seconds, 7)?;
+            let signal = synthetic("click", bpm, rate, seconds, 7)?;
             let started = Instant::now();
             let config = config_from_args(&args[2..])?;
             let result = analyze(&signal, rate, &config)?;
@@ -43,7 +44,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             let throughput = sample_count as f64 / elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
             println!("{}", serde_json::to_string(&serde_json::json!({
                 "schema_version": 1,
-                "fixture": { "kind": "impulse-train", "sample_rate": rate, "samples": sample_count, "seconds": seconds, "target_bpm": bpm },
+                "fixture": { "kind": "click", "sample_rate": rate, "samples": sample_count, "seconds": seconds, "target_bpm": bpm },
                 "analysis": result,
                 "benchmark": { "elapsed_seconds": elapsed.as_secs_f64(), "samples_per_second": throughput, "working_memory_bytes": StreamingAnalyzer::new(rate, config)?.working_memory_bytes() }
             }))?);
@@ -125,7 +126,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             if samples.len() / spec.channels as usize > MAX_INPUT_FRAMES { return Err("WAV exceeds frame limit".into()); }
             print_input(&samples, spec.sample_rate, spec.channels as u8, downmix, &config)
         }
-        _ => Err("usage: mania-audio-analysis synthetic [--kind impulse-train|click|change|silence|noise|ambiguous] [--bpm N] [--sample-rate HZ] [--seconds N] [--seed N] | pcm-json FILE | wav FILE.wav [--downmix average|left|right] | raw-f32le FILE --sample-rate HZ [--channels 1|2]".into()),
+        _ => Err("usage: mania-audio-analysis synthetic [--kind impulse-train|click|change|silence|noise|ambiguous] [--bpm N] [--sample-rate HZ] [--seconds N] [--seed N] [--window-function hann|hamming|rectangular] | pcm-json FILE | wav FILE.wav [--downmix average|left|right] | raw-f32le FILE --sample-rate HZ [--channels 1|2]".into()),
     }
 }
 
@@ -167,6 +168,12 @@ fn print_input(
 
 fn config_from_args(args: &[String]) -> Result<AnalysisConfig, Box<dyn Error>> {
     let defaults = AnalysisConfig::default();
+    let window_function = match option(args, "--window-function").unwrap_or("hann") {
+        "hann" => WindowFunction::Hann,
+        "hamming" => WindowFunction::Hamming,
+        "rectangular" => WindowFunction::Rectangular,
+        _ => return Err("window function must be hann, hamming, or rectangular".into()),
+    };
     let config = AnalysisConfig {
         window_size: parse_option(args, "--window-size", defaults.window_size)?,
         short_window_size: parse_option(args, "--short-window-size", defaults.short_window_size)?,
@@ -182,6 +189,7 @@ fn config_from_args(args: &[String]) -> Result<AnalysisConfig, Box<dyn Error>> {
             defaults.minimum_separation_seconds,
         )?,
         multi_resolution: !args.iter().any(|arg| arg == "--single-resolution"),
+        window_function,
     };
     // Reuse analyzer validation before any potentially expensive input processing.
     StreamingAnalyzer::new(16_000, config.clone())?;
