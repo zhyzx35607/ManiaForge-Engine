@@ -5,6 +5,8 @@
   "subdivisions_per_beat": 4,
   "minimum_spacing_ms": 90,
   "max_notes_per_beat": 3,
+  "density_envelope": [3, 2, 3, 2],
+  "chord_probability": 0.25,
   "hold_probability": 0.2,
   "hold_beats": 1.0,
   "onsets": [

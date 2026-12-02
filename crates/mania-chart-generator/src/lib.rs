@@ -11,6 +11,12 @@ pub struct EvidenceRequest {
     pub subdivisions_per_beat: u16,
     pub minimum_spacing_ms: u32,
     pub max_notes_per_beat: usize,
+    /// Optional density cap for each consecutive beat. When absent, `max_notes_per_beat` applies.
+    #[serde(default)]
+    pub density_envelope: Vec<usize>,
+    /// Probability that an accepted event shares a timestamp with the preceding event.
+    #[serde(default)]
+    pub chord_probability: f64,
     pub hold_probability: f64,
     pub hold_beats: f64,
     pub onsets: Vec<OnsetEvidence>,
@@ -54,6 +60,17 @@ pub struct RejectionDiagnostics {
     pub density: usize,
     pub minimum_spacing: usize,
     pub occupied_lane: usize,
+    pub chord_limit: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GenerationMetrics {
+    pub candidate_count: usize,
+    pub accepted_count: usize,
+    pub rejected_count: usize,
+    pub hold_count: usize,
+    pub chord_count: usize,
+    pub output_bytes: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -64,6 +81,7 @@ pub struct CandidateOutput {
     pub chart: Chart,
     pub provenance: Vec<EventProvenance>,
     pub rejections: RejectionDiagnostics,
+    pub metrics: GenerationMetrics,
 }
 
 /// Generate deterministic candidates by snapping onset evidence to the supplied beat grid.
@@ -72,6 +90,7 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         || !(1..=18).contains(&request.key_count)
         || request.subdivisions_per_beat == 0
         || request.max_notes_per_beat == 0
+        || request.density_envelope.contains(&0)
         || !request.hold_probability.is_finite()
         || !(0.0..=1.0).contains(&request.hold_probability)
         || !request.hold_beats.is_finite()
@@ -80,6 +99,8 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         || !(1.0..=1000.0).contains(&request.tempo.bpm)
         || !request.tempo.confidence.is_finite()
         || !(0.0..=1.0).contains(&request.tempo.confidence)
+        || !request.chord_probability.is_finite()
+        || !(0.0..=1.0).contains(&request.chord_probability)
     {
         return Err(GenerationError::InvalidSpec(
             "invalid evidence generation settings".into(),
@@ -135,7 +156,7 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
     let mut provenance = Vec::new();
     let mut diagnostics = RejectionDiagnostics::default();
     let mut beat_loads = std::collections::HashMap::<i64, usize>::new();
-    let mut lane_last = vec![i64::MIN; usize::from(request.key_count)];
+    let mut lane_available = vec![i64::MIN; usize::from(request.key_count)];
     let mut lane_counts = vec![0usize; usize::from(request.key_count)];
     let mut rng = Rng(request.seed);
     for (index, onset) in ordered {
@@ -161,15 +182,20 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         let time = snapped_f.round() as i64;
         let beat = ((snapped_f - start) / beat_ms).floor() as i64;
         let load = beat_loads.entry(beat).or_default();
-        if *load >= request.max_notes_per_beat {
+        let beat_limit = request
+            .density_envelope
+            .get(beat.max(0) as usize)
+            .copied()
+            .unwrap_or(request.max_notes_per_beat);
+        if *load >= beat_limit {
             diagnostics.density += 1;
             continue;
         }
         let mut lanes = (0..request.key_count).collect::<Vec<_>>();
         lanes.sort_by_key(|&lane| (lane_counts[usize::from(lane)], rng.next()));
         let lane = match lanes.into_iter().find(|&lane| {
-            time > lane_last[usize::from(lane)]
-                && time.saturating_sub(lane_last[usize::from(lane)])
+            time >= lane_available[usize::from(lane)]
+                && time.saturating_sub(lane_available[usize::from(lane)])
                     >= i64::from(request.minimum_spacing_ms)
         }) {
             Some(lane) => lane,
@@ -207,7 +233,33 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         });
         *load += 1;
         lane_counts[usize::from(lane)] += 1;
-        lane_last[usize::from(lane)] = end_time;
+        lane_available[usize::from(lane)] =
+            end_time.saturating_add(i64::from(request.minimum_spacing_ms));
+        if request.chord_probability > 0.0
+            && (rng.next() as f64 / u64::MAX as f64) < request.chord_probability
+        {
+            let chord_lane = (0..request.key_count).find(|&candidate| {
+                candidate != lane && time >= lane_available[usize::from(candidate)]
+            });
+            if let Some(chord_lane) = chord_lane {
+                if *load < beat_limit {
+                    output_events.push(HitObject {
+                        time,
+                        end_time: time,
+                        column: chord_lane,
+                        is_hold: false,
+                    });
+                    lane_counts[usize::from(chord_lane)] += 1;
+                    lane_available[usize::from(chord_lane)] =
+                        time.saturating_add(i64::from(request.minimum_spacing_ms));
+                    *load += 1;
+                } else {
+                    diagnostics.chord_limit += 1;
+                }
+            } else {
+                diagnostics.occupied_lane += 1;
+            }
+        }
     }
     output_events.sort_by_key(|e| (e.time, e.column));
     provenance.sort_by_key(|p| (p.snapped_time_ms, p.lane));
@@ -230,6 +282,28 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         warnings: Vec::new(),
     };
     validate_candidates(&chart, start, end, request.key_count)?;
+    let rejected_count = diagnostics.outside_timing
+        + diagnostics.off_grid
+        + diagnostics.density
+        + diagnostics.minimum_spacing
+        + diagnostics.occupied_lane
+        + diagnostics.chord_limit;
+    let hold_count = chart
+        .hit_objects
+        .iter()
+        .filter(|event| event.is_hold)
+        .count();
+    let chord_count = chart
+        .hit_objects
+        .windows(2)
+        .filter(|pair| pair[0].time == pair[1].time)
+        .count();
+    let accepted_count = provenance.len();
+    let output_bytes = serde_json::to_vec(&chart)
+        .map_err(|error| {
+            GenerationError::InvalidChart(format!("chart serialization failed: {error}"))
+        })?
+        .len();
     Ok(CandidateOutput {
         schema_version: 1,
         algorithm: "onset-grid-v1".into(),
@@ -237,6 +311,14 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         chart,
         provenance,
         rejections: diagnostics,
+        metrics: GenerationMetrics {
+            candidate_count: request.onsets.len(),
+            accepted_count,
+            rejected_count,
+            hold_count,
+            chord_count,
+            output_bytes,
+        },
     })
 }
 
@@ -274,6 +356,15 @@ pub fn validate_candidates(
         if !occupied.insert((event.time, event.column)) {
             return Err(GenerationError::InvalidChart("duplicate lane event".into()));
         }
+    }
+    let mut lane_end = vec![i64::MIN; usize::from(key_count)];
+    for event in &chart.hit_objects {
+        if event.time < lane_end[usize::from(event.column)] {
+            return Err(GenerationError::InvalidChart(
+                "overlapping events occupy the same lane".into(),
+            ));
+        }
+        lane_end[usize::from(event.column)] = event.end_time;
     }
     Ok(())
 }
@@ -668,6 +759,8 @@ mod tests {
             subdivisions_per_beat: 4,
             minimum_spacing_ms: 80,
             max_notes_per_beat: 2,
+            density_envelope: vec![],
+            chord_probability: 0.0,
             hold_probability: 0.5,
             hold_beats: 1.0,
             onsets: vec![
@@ -725,6 +818,8 @@ mod tests {
             subdivisions_per_beat: 4,
             minimum_spacing_ms: 0,
             max_notes_per_beat: 4,
+            density_envelope: vec![],
+            chord_probability: 0.0,
             hold_probability: 0.0,
             hold_beats: 0.0,
             onsets: vec![OnsetEvidence {

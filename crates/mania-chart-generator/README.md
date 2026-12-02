@@ -7,4 +7,12 @@ cargo run -p mania-chart-generator -- crates/mania-chart-generator/fixtures/spec
 cargo run -p mania-chart-generator -- crates/mania-chart-generator/fixtures/onsets.json > /tmp/candidates.json
 ```
 
-The evidence-driven CLI writes versioned candidate JSON to stdout and reports elapsed generation time and aggregate constraint rejections to stderr. Re-running with the same request and seed produces byte-identical JSON output.
+The evidence-driven API accepts an optional per-beat density envelope and chord probability in addition to its hold probability and duration. Accepted holds reserve their lane until the hold ends. Output includes event provenance, per-category rejections, and candidate, accepted, hold, chord, and serialized-chart byte counts. The CLI reports elapsed time and event throughput on stderr. With the same request and seed, stdout is byte-identical. Timing on stderr is expected to vary between runs.
+
+Run the seeded fixture twice and compare the generated artifacts with:
+
+```sh
+cargo run -p mania-chart-generator -- crates/mania-chart-generator/fixtures/onsets.json > /tmp/first.json
+cargo run -p mania-chart-generator -- crates/mania-chart-generator/fixtures/onsets.json > /tmp/second.json
+cmp /tmp/first.json /tmp/second.json
+```
