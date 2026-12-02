@@ -126,6 +126,10 @@ impl Default for AnalysisConfig {
 pub struct Analysis {
     pub schema_version: u32,
     pub bpm: f64,
+    /// Estimated beat-grid phase in seconds, measured from the start of PCM.
+    pub phase_seconds: f64,
+    /// RMS circular distance of detected onsets from the estimated beat grid.
+    pub phase_uncertainty_seconds: f64,
     pub confidence: f64,
     pub beat_positions: Vec<f64>,
     /// Beat positions converted to chart milliseconds.
@@ -626,10 +630,24 @@ fn estimate(
         && ((half.is_some() && half_score >= ambiguity_floor)
             || (double.is_some() && double_score >= ambiguity_floor));
     let phase_period = if bpm > 0.0 { 60.0 / bpm } else { 0.0 };
+    let (phase_seconds, phase_uncertainty_seconds) = if phase_period == 0.0 || onsets.is_empty() {
+        (0.0, 0.0)
+    } else {
+        let phase = best_phase(&onsets, phase_period);
+        let residual_square_sum = onsets
+            .iter()
+            .map(|onset| {
+                let residual = (*onset - phase + phase_period / 2.0).rem_euclid(phase_period)
+                    - phase_period / 2.0;
+                residual * residual
+            })
+            .sum::<f64>();
+        (phase, (residual_square_sum / onsets.len() as f64).sqrt())
+    };
     let beat_positions = if phase_period == 0.0 || onsets.is_empty() {
         Vec::new()
     } else {
-        let phase = best_phase(&onsets, phase_period);
+        let phase = phase_seconds;
         let mut beats = Vec::new();
         let mut time = phase;
         while time < duration {
@@ -643,6 +661,8 @@ fn estimate(
     Analysis {
         schema_version: 3,
         bpm,
+        phase_seconds,
+        phase_uncertainty_seconds,
         confidence,
         beat_positions_chart_ms: beat_positions
             .iter()
@@ -726,24 +746,11 @@ fn best_phase_score(onsets: &[f64], period: f64) -> f64 {
 }
 
 fn best_phase(onsets: &[f64], period: f64) -> f64 {
-    let mut best_phase = 0.0;
-    let mut best_score = -1.0;
-    for bin in 0..64 {
-        let phase = period * bin as f64 / 64.0;
-        let score = onsets
-            .iter()
-            .map(|onset| {
-                let distance = ((onset - phase) / period).round();
-                let error = (onset - (phase + distance * period)).abs() / period;
-                (1.0 - error * 4.0).max(0.0)
-            })
-            .sum::<f64>();
-        if score > best_score {
-            best_score = score;
-            best_phase = phase;
-        }
-    }
-    best_phase
+    let (sin_sum, cos_sum) = onsets.iter().fold((0.0, 0.0), |(sin_sum, cos_sum), onset| {
+        let angle = std::f64::consts::TAU * onset.rem_euclid(period) / period;
+        (sin_sum + angle.sin(), cos_sum + angle.cos())
+    });
+    sin_sum.atan2(cos_sum).rem_euclid(std::f64::consts::TAU) * period / std::f64::consts::TAU
 }
 
 #[cfg(test)]
@@ -779,6 +786,15 @@ mod tests {
             assert!((result.bpm - tempo).abs() <= 1.0, "{tempo}: {}", result.bpm);
             assert!(result.confidence > 0.35);
             assert!(!result.beat_positions.is_empty());
+            let period = 60.0 / tempo;
+            let phase_error =
+                (result.phase_seconds - phase + period / 2.0).rem_euclid(period) - period / 2.0;
+            assert!(
+                phase_error.abs() <= 0.08,
+                "{tempo} BPM phase error: {phase_error}"
+            );
+            assert!(result.phase_uncertainty_seconds <= 0.08);
+            assert!((result.beat_positions[0] - result.phase_seconds).abs() < 1e-9);
             let expected_beats = (12.0 - phase) / (60.0 / tempo);
             assert!(
                 (result.onsets.len() as f64 - expected_beats).abs() <= 1.0,
@@ -818,6 +834,7 @@ mod tests {
         .unwrap();
         let json = serde_json::to_value(result).unwrap();
         assert_eq!(json["schema_version"], 3);
+        assert!(json["phase_uncertainty_seconds"].as_f64().is_some());
         assert!(json["detector"]["window_size"].as_u64().is_some());
         assert!(json["onset_evidence"].as_array().unwrap().len() > 2);
         assert!(json["tempo_alternatives"].as_array().unwrap().len() > 1);
