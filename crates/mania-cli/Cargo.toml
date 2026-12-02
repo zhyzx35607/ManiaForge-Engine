@@ -13,7 +13,7 @@ mania-generator.workspace = true
 mania-audio.workspace = true
 mania-timing.workspace = true
 mania-rating = { path = "../mania-rating" }
-mania-performance-score = { path = "../mania-performance-score" }
+mania-performance-rating = { path = "../mania-performance-rating" }
 hound = "3.5"
 serde.workspace = true
 serde_json.workspace = true

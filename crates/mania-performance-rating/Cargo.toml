@@ -1,5 +1,5 @@
 [package]
-name = "mania-performance-score"
+name = "mania-performance-rating"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,5 +9,5 @@ serde.workspace = true
 serde_json.workspace = true
 
 [[bin]]
-name = "mania-performance-score"
+name = "mania-performance-rating"
 path = "src/main.rs"

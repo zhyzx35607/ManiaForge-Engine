@@ -105,7 +105,7 @@ dependencies = [
  "mania-difficulty",
  "mania-generator",
  "mania-parser",
- "mania-performance-score",
+ "mania-performance-rating",
  "mania-rating",
  "mania-timing",
  "serde",
@@ -192,15 +192,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mania-pattern-features"
-version = "0.1.0"
-dependencies = [
- "mania-parser",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mania-patterns"
 version = "0.1.0"
 dependencies = [
@@ -221,7 +212,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mania-performance-score"
+name = "mania-performance-rating"
 version = "0.1.0"
 dependencies = [
  "serde",

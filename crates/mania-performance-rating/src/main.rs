@@ -1,4 +1,4 @@
-use mania_performance_score::{ChartDifficulty, ReplayJudgements, ScoreInput};
+use mania_performance_rating::{ChartDifficulty, ReplayJudgements, ScoreInput};
 use std::{env, fs, process::ExitCode};
 
 fn main() -> ExitCode {
@@ -34,7 +34,7 @@ fn main() -> ExitCode {
             }
         },
         _ => {
-            eprintln!("usage: mania-performance-score <INPUT.json|--synthetic>");
+            eprintln!("usage: mania-performance-rating <INPUT.json|--synthetic>");
             return ExitCode::FAILURE;
         }
     };
