@@ -1,0 +1,13 @@
+[package]
+name = "mania-replay-codec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mania-replay-codec"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
