@@ -95,10 +95,19 @@ pub struct DifficultyReport {
     pub algorithm: &'static str,
     pub event_count: usize,
     pub star_rating: f64,
+    pub aggregate_difficulty: AggregateDifficulty,
     pub skills: SkillRating,
     pub lane_strain: Vec<f64>,
     pub event_strain: Vec<EventStrain>,
     pub sections: Vec<SectionReport>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AggregateDifficulty {
+    pub density: f64,
+    pub chord: f64,
+    pub jack: f64,
+    pub coordination: f64,
 }
 
 pub fn analyze_events(
@@ -150,11 +159,10 @@ pub fn analyze_events(
                     0.0
                 };
                 let chord = chord_size.saturating_sub(1) as f64 / f64::from(chart.lanes);
-                let coordination = if last_lane.is_some_and(|previous| previous != event.lane()) {
-                    1.0
-                } else {
-                    0.0
-                };
+                let coordination = last_lane.map_or(0.0, |previous: f64| {
+                    (previous - f64::from(event.lane())).abs()
+                        / f64::from(chart.lanes.saturating_sub(1).max(1))
+                });
                 section.speed += lane_strain[lane];
                 section.jack += jack;
                 section.chord += chord;
@@ -171,7 +179,7 @@ pub fn analyze_events(
                     lane_strain: lane_strain[lane],
                 });
                 lane_last[lane] = Some(time);
-                last_lane = Some(event.lane());
+                last_lane = Some(f64::from(event.lane()));
                 if let ChartEvent::Hold { end_ms, .. } = event {
                     let remaining = end_ms.saturating_sub(time) as f64;
                     lane_strain[lane] += (remaining / config.decay_ms).min(2.0) * 0.25;
@@ -222,6 +230,12 @@ pub fn analyze_events(
         chord: peaks[2] * raw[2] / config.normalization,
         coordination: peaks[3] * raw[3] / config.normalization,
     };
+    let aggregate_difficulty = AggregateDifficulty {
+        density: skills.speed,
+        chord: skills.chord,
+        jack: skills.jack,
+        coordination: skills.coordination,
+    };
     let star_rating = (skills.speed.powi(2)
         + skills.jack.powi(2)
         + skills.chord.powi(2)
@@ -232,6 +246,7 @@ pub fn analyze_events(
         algorithm: "maniaforge-event-strain-v1",
         event_count: ordered.len(),
         star_rating,
+        aggregate_difficulty,
         skills,
         lane_strain,
         event_strain,

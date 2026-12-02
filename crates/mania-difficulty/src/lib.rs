@@ -7,10 +7,15 @@ use serde::Serialize;
 mod engine;
 mod events;
 pub use engine::{
-    analyze_events, DifficultyReport, EngineConfig, EventStrain, SectionReport, SkillRating,
-    SkillWeights,
+    analyze_events, AggregateDifficulty, DifficultyReport, EngineConfig, EventStrain,
+    SectionReport, SkillRating, SkillWeights,
 };
 pub use events::{ChartEvent, EventChart, MAX_CHART_EVENTS};
+
+/// Explicit parser adapter; the engine itself only accepts validated note events.
+pub fn events_from_chart(chart: &Chart) -> Result<EventChart, String> {
+    EventChart::from_chart(chart)
+}
 
 #[derive(Clone, Debug)]
 pub struct DifficultyConfig {
@@ -591,6 +596,38 @@ mod tests {
             is_hold: false,
         });
         assert!(estimate(&bad, &DifficultyConfig::default()).is_err());
+    }
+
+    #[test]
+    fn parser_adapter_preserves_holds_and_rejects_malformed_taps() {
+        let chart = Chart {
+            keys: 4,
+            hit_objects: vec![HitObject {
+                time: 10,
+                end_time: 30,
+                column: 2,
+                is_hold: true,
+            }],
+            ..Chart::default()
+        };
+        assert_eq!(
+            events_from_chart(&chart).unwrap().events,
+            vec![ChartEvent::Hold {
+                start_ms: 10,
+                end_ms: 30,
+                lane: 2
+            }]
+        );
+        let malformed = Chart {
+            hit_objects: vec![HitObject {
+                time: 10,
+                end_time: 20,
+                column: 0,
+                is_hold: false,
+            }],
+            ..chart
+        };
+        assert!(events_from_chart(&malformed).is_err());
     }
 
     #[test]

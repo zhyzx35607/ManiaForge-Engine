@@ -1,3 +1,4 @@
+use mania_parser::Chart;
 use serde::{Deserialize, Serialize};
 
 /// Upper bound for charts accepted by the analysis APIs.
@@ -74,5 +75,40 @@ impl EventChart {
             lane_last_start[lane] = Some(start);
         }
         Ok(())
+    }
+
+    /// Adapt parser objects into the versioned event engine input, rejecting malformed
+    /// note representations before analysis.
+    pub fn from_chart(chart: &Chart) -> Result<Self, String> {
+        if !(1..=18).contains(&chart.keys) {
+            return Err("lane count must be between 1 and 18".into());
+        }
+        let events = chart
+            .hit_objects
+            .iter()
+            .map(|object| -> Result<ChartEvent, String> {
+                if object.is_hold {
+                    Ok(ChartEvent::Hold {
+                        start_ms: object.time,
+                        end_ms: object.end_time,
+                        lane: object.column,
+                    })
+                } else {
+                    if object.end_time != object.time {
+                        return Err("tap note has unsupported duration".into());
+                    }
+                    Ok(ChartEvent::Note {
+                        time_ms: object.time,
+                        lane: object.column,
+                    })
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let adapted = Self {
+            lanes: chart.keys,
+            events,
+        };
+        adapted.validate()?;
+        Ok(adapted)
     }
 }
