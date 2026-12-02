@@ -67,21 +67,16 @@ impl<'a> PcmInput<'a> {
             return Err(AudioError::InvalidConfig("PCM samples must be finite"));
         }
         let mut analyzer = StreamingAnalyzer::new(self.sample_rate, config.clone())?;
+        // Downmix a fixed-size block so memory does not scale with PCM duration.
         let mut mono = Vec::with_capacity(4096);
         for frame in self.samples.chunks_exact(channels) {
-            let clean = |v: &f32| {
-                if v.is_finite() {
-                    v.clamp(-1.0, 1.0)
-                } else {
-                    0.0
-                }
-            };
+            let clean = |v: &f32| v.clamp(-1.0, 1.0);
             mono.push(match self.downmix {
                 Downmix::Average => frame.iter().map(clean).sum::<f32>() / channels as f32,
                 Downmix::Left => clean(&frame[0]),
                 Downmix::Right => clean(&frame[1]),
             });
-            if mono.len() == mono.capacity() {
+            if mono.len() == 4096 {
                 analyzer.push(&mono);
                 mono.clear();
             }
@@ -233,6 +228,22 @@ pub struct StreamingAnalyzer {
 }
 
 impl StreamingAnalyzer {
+    /// Upper bound for analyzer-owned working memory, excluding returned results.
+    pub fn working_memory_bytes(&self) -> usize {
+        (self.frame.capacity()
+            + self.previous_magnitude.capacity()
+            + self.short_frame.capacity()
+            + self.short_previous_magnitude.capacity()
+            + self.short_fft_real.capacity()
+            + self.short_fft_imag.capacity()
+            + self.fft_real.capacity()
+            + self.fft_imag.capacity()
+            + self.flux_history.capacity())
+            * std::mem::size_of::<f32>()
+    }
+}
+
+impl StreamingAnalyzer {
     pub fn new(sample_rate: u32, config: AnalysisConfig) -> Result<Self, AudioError> {
         validate_config(&config)?;
         if !(8_000..=192_000).contains(&sample_rate) {
@@ -348,7 +359,7 @@ impl StreamingAnalyzer {
                     self.onsets.push(time);
                     self.onset_evidence.push(OnsetEvidence {
                         time_seconds: time,
-                        spectral_flux: candidate as f64 + short_flux as f64,
+                        spectral_flux: candidate as f64,
                         long_window_flux: long_flux as f64,
                         short_window_flux: short_flux as f64,
                         local_threshold: threshold as f64,
@@ -889,5 +900,25 @@ mod tests {
         let noise = clicks(120.0, 0.0, 8.0, 0.04);
         let result = analyze(&noise, 16_000, &AnalysisConfig::default()).unwrap();
         assert!(result.confidence < 0.35, "{}", result.confidence);
+    }
+
+    #[test]
+    fn stream_working_memory_is_independent_of_duration_and_impulses_are_timed() {
+        let mut short = StreamingAnalyzer::new(16_000, AnalysisConfig::default()).unwrap();
+        let mut long = StreamingAnalyzer::new(16_000, AnalysisConfig::default()).unwrap();
+        let scratch = short.working_memory_bytes();
+        short.push(&vec![0.0; 16_000]);
+        long.push(&vec![0.0; 16_000 * 8]);
+        assert_eq!(short.working_memory_bytes(), scratch);
+        assert_eq!(long.working_memory_bytes(), scratch);
+        let pcm = clicks(120.0, 0.0, 8.0, 0.0);
+        let output = analyze(&pcm, 16_000, &AnalysisConfig::default()).unwrap();
+        assert!(output.onsets.len() >= 14);
+        assert!(output.onsets.iter().all(|time| time.is_finite()));
+        assert!(
+            (output.onsets[0] - 0.5).abs() < 0.08,
+            "{}",
+            output.onsets[0]
+        );
     }
 }
