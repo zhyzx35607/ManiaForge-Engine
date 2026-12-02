@@ -1,5 +1,4 @@
-use mania_chart_generator::{generate, DifficultyRange, GenerationConfig, HoldPolicy};
-use mania_timing::TimingPoint;
+use mania_chart_generator::{generate, GenerationRequest};
 use std::{
     env, fs,
     io::{self, Read},
@@ -13,39 +12,7 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.first().is_some_and(|arg| arg == "--synthetic") {
-        let beats = args.get(1).map_or(Ok(32), |v| v.parse::<u32>())?;
-        let seed = args.get(2).map_or(Ok(1), |v| v.parse::<u64>())?;
-        let target = args.get(3).map(|v| v.parse::<f64>()).transpose()?;
-        let config = GenerationConfig {
-            lanes: 4,
-            seed,
-            beats,
-            subdivision: 4,
-            start_beat: 0.0,
-            timing: vec![TimingPoint::Tempo {
-                time_ms: 0.0,
-                beat_length_ms: 500.0,
-            }],
-            target_notes_per_beat: 1.0,
-            max_notes_per_beat: 2,
-            max_chord_size: 2,
-            hold_policy: HoldPolicy::Optional,
-            minimum_spacing_ms: 60,
-            max_repeated_lane: 2,
-            transition_bias: 0.35,
-            sections: vec![],
-            target_difficulty: target.map(|value| DifficultyRange {
-                min: value * 0.95,
-                max: value * 1.05,
-            }),
-            max_iterations: 24,
-        };
-        println!("{}", serde_json::to_string_pretty(&generate(&config)?)?);
-        return Ok(());
-    }
-    let input = match args.first().map(String::as_str) {
+    let input = match env::args().nth(1).as_deref() {
         Some("-") | None => {
             let mut value = String::new();
             io::stdin().read_to_string(&mut value)?;
@@ -53,7 +20,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some(path) => fs::read_to_string(path)?,
     };
-    let config: GenerationConfig = serde_json::from_str(&input)?;
-    println!("{}", serde_json::to_string_pretty(&generate(&config)?)?);
+    let request: GenerationRequest = serde_json::from_str(&input)?;
+    if request.schema_version != 1 {
+        return Err("request schema_version must be 1".into());
+    }
+    let output = generate(&request)?;
+    println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())
 }

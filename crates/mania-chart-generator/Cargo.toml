@@ -6,8 +6,6 @@ license.workspace = true
 
 [dependencies]
 mania-parser.workspace = true
-mania-difficulty.workspace = true
-mania-timing.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
