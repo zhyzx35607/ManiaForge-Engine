@@ -167,6 +167,7 @@ pub fn extract_features(chart: &CanonicalChart) -> Result<FeatureVector, RatingE
         });
     }
     let lanes = usize::from(chart.keys);
+    let concentration = timing_concentration(&ev);
     let mut gaps = Vec::new();
     let mut per_lane = vec![None::<i64>; lanes];
     let transitions = ev
@@ -206,12 +207,6 @@ pub fn extract_features(chart: &CanonicalChart) -> Result<FeatureVector, RatingE
         gaps.iter().sum::<f64>() / gaps.len() as f64
     };
     let short = gaps.iter().filter(|g| **g <= 125.0).count() as f64 / gaps.len().max(1) as f64;
-    let mut window_counts = std::collections::BTreeMap::<i64, usize>::new();
-    for (time, _, _) in &ev {
-        *window_counts.entry(time.div_euclid(1000)).or_default() += 1;
-    }
-    let peak_window = window_counts.values().copied().max().unwrap_or(0) as f64;
-    let concentration = peak_window / n as f64;
     Ok(FeatureVector {
         lane_density: density,
         chord_demand: chord_sum / n as f64,
@@ -219,6 +214,17 @@ pub fn extract_features(chart: &CanonicalChart) -> Result<FeatureVector, RatingE
         burst_strain: (1000.0 / mean_gap) * short,
         timing_concentration: concentration,
     })
+}
+
+fn timing_concentration(events: &[(i64, u8, i64)]) -> f64 {
+    if events.is_empty() {
+        return 0.0;
+    }
+    let mut window_counts = std::collections::BTreeMap::<i64, usize>::new();
+    for (time, _, _) in events {
+        *window_counts.entry(time.div_euclid(1000)).or_default() += 1;
+    }
+    window_counts.values().copied().max().unwrap_or(0) as f64 / events.len() as f64
 }
 pub fn rate_chart(
     chart: &CanonicalChart,
@@ -380,5 +386,80 @@ mod tests {
             extract_features(&malformed),
             Err(RatingError::InvalidChart(_))
         ));
+    }
+
+    #[test]
+    fn timing_concentration_is_independent_of_density_and_chord_demand() {
+        let sparse = chart(vec![
+            LaneEvent::Tap {
+                time_ms: 0,
+                lane: 0,
+            },
+            LaneEvent::Tap {
+                time_ms: 100,
+                lane: 1,
+            },
+            LaneEvent::Tap {
+                time_ms: 1_000,
+                lane: 0,
+            },
+            LaneEvent::Tap {
+                time_ms: 1_100,
+                lane: 1,
+            },
+        ]);
+        let mut dense = sparse.clone();
+        dense.events.extend([
+            LaneEvent::Tap {
+                time_ms: 200,
+                lane: 2,
+            },
+            LaneEvent::Tap {
+                time_ms: 300,
+                lane: 3,
+            },
+            LaneEvent::Tap {
+                time_ms: 1_200,
+                lane: 2,
+            },
+            LaneEvent::Tap {
+                time_ms: 1_300,
+                lane: 3,
+            },
+        ]);
+        let mut chorded = sparse.clone();
+        chorded.events.extend([
+            LaneEvent::Tap {
+                time_ms: 0,
+                lane: 2,
+            },
+            LaneEvent::Tap {
+                time_ms: 100,
+                lane: 3,
+            },
+            LaneEvent::Tap {
+                time_ms: 1_000,
+                lane: 2,
+            },
+            LaneEvent::Tap {
+                time_ms: 1_100,
+                lane: 3,
+            },
+        ]);
+
+        let sparse_features = extract_features(&sparse).unwrap();
+        let dense_features = extract_features(&dense).unwrap();
+        let chorded_features = extract_features(&chorded).unwrap();
+        assert_ne!(sparse_features.lane_density, dense_features.lane_density);
+        assert_ne!(sparse_features.chord_demand, chorded_features.chord_demand);
+        assert_eq!(sparse_features.timing_concentration, 0.5);
+        assert_eq!(
+            dense_features.timing_concentration,
+            sparse_features.timing_concentration
+        );
+        assert_eq!(
+            chorded_features.timing_concentration,
+            sparse_features.timing_concentration
+        );
     }
 }
