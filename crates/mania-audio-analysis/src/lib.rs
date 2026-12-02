@@ -8,6 +8,8 @@ use std::fmt;
 
 pub const MAX_INPUT_FRAMES: usize = 100_000_000;
 pub const MAX_ONSETS: usize = 1_000_000;
+/// Maximum number of retained hop-by-hop onset-strength values.
+pub const MAX_ENVELOPE_FRAMES: usize = 1_000_000;
 /// Maximum accepted signal duration: ten minutes.
 pub const MAX_DURATION_SECONDS: u32 = 600;
 /// Supported PCM rates are 8 kHz through 192 kHz.
@@ -26,6 +28,15 @@ pub enum Downmix {
 pub enum ChannelLayout {
     Mono,
     Stereo,
+}
+
+/// Analysis window applied before each FFT.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowFunction {
+    Hann,
+    Hamming,
+    Rectangular,
 }
 
 pub struct PcmInput<'a> {
@@ -82,7 +93,7 @@ impl<'a> PcmInput<'a> {
             }
         }
         analyzer.push(&mono);
-        Ok(analyzer.finish())
+        analyzer.finish()
     }
 }
 
@@ -94,6 +105,7 @@ pub struct AnalysisConfig {
     pub short_window_size: usize,
     /// Enable the short-window spectral-flux stream.
     pub multi_resolution: bool,
+    pub window_function: WindowFunction,
     /// Number of PCM samples between analysis frames.
     pub hop_size: usize,
     pub min_bpm: f64,
@@ -114,6 +126,7 @@ impl Default for AnalysisConfig {
             window_size: 1024,
             short_window_size: 256,
             multi_resolution: true,
+            window_function: WindowFunction::Hann,
             hop_size: 256,
             min_bpm: 60.0,
             max_bpm: 200.0,
@@ -141,6 +154,8 @@ pub struct Analysis {
     /// Onset positions converted to chart milliseconds.
     pub onsets_chart_ms: Vec<f64>,
     pub onset_evidence: Vec<OnsetEvidence>,
+    /// Spectral positive-flux envelope sampled once per configured hop.
+    pub onset_strength_envelope: Vec<OnsetStrength>,
     pub tempo_alternatives: Vec<TempoAlternative>,
     pub ambiguity: TempoAmbiguity,
     pub duration_seconds: f64,
@@ -153,6 +168,7 @@ pub struct DetectorSettings {
     pub window_size: usize,
     pub short_window_size: usize,
     pub multi_resolution: bool,
+    pub window_function: WindowFunction,
     pub hop_size: usize,
     pub peak_sensitivity: f64,
     pub threshold_history: usize,
@@ -169,6 +185,12 @@ pub struct OnsetEvidence {
     pub local_threshold: f64,
     pub prominence: f64,
     pub resolution: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct OnsetStrength {
+    pub time_seconds: f64,
+    pub strength: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -231,6 +253,7 @@ pub struct StreamingAnalyzer {
     frame_count: u64,
     onsets: Vec<f64>,
     onset_evidence: Vec<OnsetEvidence>,
+    onset_strength_envelope: Vec<OnsetStrength>,
     exceeded_limit: bool,
     invalid_sample: bool,
 }
@@ -272,6 +295,7 @@ impl StreamingAnalyzer {
             frame_count: 0,
             onsets: Vec::new(),
             onset_evidence: Vec::new(),
+            onset_strength_envelope: Vec::new(),
             exceeded_limit: false,
             invalid_sample: false,
             config,
@@ -282,9 +306,11 @@ impl StreamingAnalyzer {
 
     /// Consume any PCM chunk. Non-finite samples are reported by `try_finish`.
     pub fn push(&mut self, pcm: &[f32]) {
+        let duration_limit = self.sample_rate as u64 * MAX_DURATION_SECONDS as u64;
         for &sample in pcm {
             self.invalid_sample |= !sample.is_finite();
-            if self.total_samples >= MAX_INPUT_FRAMES as u64 {
+            if self.total_samples >= MAX_INPUT_FRAMES as u64 || self.total_samples >= duration_limit
+            {
                 self.exceeded_limit = true;
                 return;
             }
@@ -311,6 +337,7 @@ impl StreamingAnalyzer {
                     &mut self.previous_magnitude,
                     &mut self.fft_real,
                     &mut self.fft_imag,
+                    self.config.window_function,
                 );
                 let short_flux = if self.config.multi_resolution
                     && self.total_samples >= self.config.short_window_size as u64
@@ -321,6 +348,7 @@ impl StreamingAnalyzer {
                         &mut self.short_previous_magnitude,
                         &mut self.short_fft_real,
                         &mut self.short_fft_imag,
+                        self.config.window_function,
                     )
                 } else {
                     0.0
@@ -333,6 +361,17 @@ impl StreamingAnalyzer {
 
     fn record_flux_with_resolutions(&mut self, long_flux: f32, short_flux: f32) {
         let flux = long_flux.max(short_flux);
+        if self.onset_strength_envelope.len() >= MAX_ENVELOPE_FRAMES {
+            self.exceeded_limit = true;
+            return;
+        }
+        self.onset_strength_envelope.push(OnsetStrength {
+            time_seconds: ((self.frame_count.saturating_sub(1)) as f64
+                * self.config.hop_size as f64
+                + self.config.window_size as f64 / 2.0)
+                / self.sample_rate as f64,
+            strength: flux as f64,
+        });
         self.flux_history.push(flux);
         if self.flux_history.len() >= 3 {
             let length = self.flux_history.len();
@@ -386,27 +425,28 @@ impl StreamingAnalyzer {
         }
     }
 
-    pub fn finish(self) -> Analysis {
-        estimate(
-            self.onsets,
-            self.onset_evidence,
-            self.total_samples,
-            self.sample_rate,
-            &self.config,
-        )
-    }
-
-    /// Finish analysis and report if input or onset evidence exceeded its cap.
-    pub fn try_finish(self) -> Result<Analysis, AudioError> {
+    pub fn finish(self) -> Result<Analysis, AudioError> {
         if self.exceeded_limit {
             return Err(AudioError::InvalidConfig(
-                "PCM input or onset evidence exceeds limit",
+                "PCM input exceeds frame, duration, or onset evidence limit",
             ));
         }
         if self.invalid_sample {
             return Err(AudioError::InvalidConfig("PCM samples must be finite"));
         }
-        Ok(self.finish())
+        Ok(estimate(
+            self.onsets,
+            self.onset_evidence,
+            self.onset_strength_envelope,
+            self.total_samples,
+            self.sample_rate,
+            &self.config,
+        ))
+    }
+
+    /// Finish analysis and report if input or onset evidence exceeded its cap.
+    pub fn try_finish(self) -> Result<Analysis, AudioError> {
+        self.finish()
     }
 
     pub fn exceeded_limit(&self) -> bool {
@@ -425,6 +465,9 @@ pub fn analyze(
     }
     if pcm.len() > MAX_INPUT_FRAMES {
         return Err(AudioError::InvalidConfig("PCM input exceeds frame limit"));
+    }
+    if pcm.iter().any(|sample| !sample.is_finite()) {
+        return Err(AudioError::InvalidConfig("PCM samples must be finite"));
     }
     if pcm.len() as u64 > sample_rate as u64 * MAX_DURATION_SECONDS as u64 {
         return Err(AudioError::InvalidConfig(
@@ -497,12 +540,18 @@ fn spectral_flux(
     previous: &mut [f32],
     real: &mut [f32],
     imag: &mut [f32],
+    window_function: WindowFunction,
 ) -> f32 {
     let n = frame.len();
     for index in 0..n {
         let sample = frame[(start + index) % n];
-        let hann = 0.5 - 0.5 * (std::f32::consts::TAU * index as f32 / (n - 1) as f32).cos();
-        real[index] = sample * hann;
+        let phase = std::f32::consts::TAU * index as f32 / (n - 1) as f32;
+        let window = match window_function {
+            WindowFunction::Hann => 0.5 - 0.5 * phase.cos(),
+            WindowFunction::Hamming => 0.54 - 0.46 * phase.cos(),
+            WindowFunction::Rectangular => 1.0,
+        };
+        real[index] = sample * window;
         imag[index] = 0.0;
     }
     fft(real, imag);
@@ -559,6 +608,7 @@ fn fft(real: &mut [f32], imag: &mut [f32]) {
 fn estimate(
     onsets: Vec<f64>,
     onset_evidence: Vec<OnsetEvidence>,
+    onset_strength_envelope: Vec<OnsetStrength>,
     total_samples: u64,
     sample_rate: u32,
     config: &AnalysisConfig,
@@ -636,7 +686,7 @@ fn estimate(
     } else {
         (normalized * (0.65 + alternatives_gap * 0.25) * evidence_quality).clamp(0.0, 1.0)
     };
-    let ambiguity_floor = best * 0.6;
+    let ambiguity_floor = best * 0.55;
     let likely_ambiguity = best > 0.0
         && onsets.len() >= 2
         && ((half.is_some() && half_score >= ambiguity_floor)
@@ -684,6 +734,7 @@ fn estimate(
         beat_positions,
         onsets,
         onset_evidence,
+        onset_strength_envelope,
         tempo_alternatives: candidates,
         ambiguity: TempoAmbiguity {
             half_tempo_score: half_score,
@@ -697,6 +748,7 @@ fn estimate(
             window_size: config.window_size,
             short_window_size: config.short_window_size,
             multi_resolution: config.multi_resolution,
+            window_function: config.window_function,
             hop_size: config.hop_size,
             peak_sensitivity: config.peak_sensitivity,
             threshold_history: config.threshold_history,
@@ -706,6 +758,8 @@ fn estimate(
     }
 }
 
+/// Scores a candidate beat period by normalized onset-interval autocorrelation
+/// over integer beat multiples, blended with circular phase concentration.
 fn tempo_score(onsets: &[f64], period: f64) -> f64 {
     if onsets.len() < 2 {
         return 0.0;
@@ -823,7 +877,7 @@ mod tests {
             for chunk in pcm.chunks(997) {
                 stream.push(chunk);
             }
-            let streamed = stream.finish();
+            let streamed = stream.finish().unwrap();
             assert_eq!(result.onsets, streamed.onsets);
             assert_eq!(result.bpm, streamed.bpm);
         }
@@ -835,6 +889,33 @@ mod tests {
         assert_eq!(result.bpm, 0.0);
         assert_eq!(result.confidence, 0.0);
         assert!(result.beat_positions.is_empty());
+    }
+
+    #[test]
+    fn subdivisions_expose_half_double_time_ambiguity() {
+        let mut pcm = clicks(120.0, 0.0, 12.0, 0.0);
+        let subdivision_period = 0.25;
+        let mut time = subdivision_period;
+        while time < 12.0 {
+            let start = (time * 16_000.0) as usize;
+            for index in 0..80 {
+                pcm[start + index] += (-(index as f32) / 14.0).exp() * 0.65;
+            }
+            time += subdivision_period;
+        }
+        let result = analyze(&pcm, 16_000, &AnalysisConfig::default()).unwrap();
+        assert!(
+            result.ambiguity.likely_half_or_double,
+            "selected {}, score {}, half {}, double {}",
+            result.bpm,
+            result.ambiguity.selected_tempo_score,
+            result.ambiguity.half_tempo_score,
+            result.ambiguity.double_tempo_score
+        );
+        assert!(result.tempo_alternatives.iter().any(|candidate| {
+            matches!(candidate.kind, TempoKind::HalfTime | TempoKind::DoubleTime)
+        }));
+        assert!(!result.onset_strength_envelope.is_empty());
     }
 
     #[test]
@@ -871,6 +952,7 @@ mod tests {
         let config = AnalysisConfig {
             window_size: 512,
             hop_size: 128,
+            window_function: WindowFunction::Hamming,
             minimum_flux: 1.0e-4,
             threshold_history: 8,
             ..AnalysisConfig::default()
@@ -878,6 +960,8 @@ mod tests {
         let result = analyze(&pcm, 16_000, &config).unwrap();
         assert_eq!(result.detector.window_size, 512);
         assert_eq!(result.detector.hop_size, 128);
+        assert_eq!(result.detector.window_function, WindowFunction::Hamming);
+        assert!(!result.onset_strength_envelope.is_empty());
         assert!(!result.onset_evidence.is_empty());
         assert!(result.onset_evidence.iter().all(|evidence| {
             evidence.spectral_flux >= evidence.local_threshold && evidence.prominence >= 1.0

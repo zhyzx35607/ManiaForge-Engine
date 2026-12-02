@@ -24,9 +24,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         StrainConfig::default()
     };
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&rate_canonical(&chart, &config)?)?
-    );
+    let report = rate_canonical(&chart, &config)?;
+    if let Some(path) = args
+        .windows(2)
+        .find(|w| w[0] == "--compare")
+        .map(|w| w[1].as_str())
+    {
+        let profiles: Vec<StrainConfig> = serde_json::from_slice(&fs::read(path)?)?;
+        let comparisons = profiles
+            .iter()
+            .map(|profile| rate_canonical(&chart, profile))
+            .collect::<Result<Vec<_>, _>>()?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "schema_version": 1,
+                "baseline": report,
+                "profiles": comparisons,
+            }))?
+        );
+    } else {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    }
     Ok(())
 }

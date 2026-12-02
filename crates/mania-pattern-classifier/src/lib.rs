@@ -238,7 +238,7 @@ fn label(events: &[HitObject], f: &Evidence, c: &Config) -> PatternKind {
     } else if f.distinct_lanes == 1 && events.len() >= c.jack_min_notes {
         PatternKind::Jack
     } else if f.chord_events > 0 {
-        if has_bracket(events) || (events.len() == 2 && events[0].time == events[1].time) {
+        if has_bracket(events) {
             PatternKind::Bracket
         } else {
             PatternKind::ChordStream
@@ -249,7 +249,7 @@ fn label(events: &[HitObject], f: &Evidence, c: &Config) -> PatternKind {
         PatternKind::Roll
     } else if f.hand_transitions > 0 {
         PatternKind::HandTransition
-        } else if events.len() >= 2 && events.iter().any(|event| event.is_hold) {
+    } else if events.len() >= 2 && events.iter().any(|event| event.is_hold) {
         PatternKind::Bracket
     } else {
         PatternKind::Mixed
@@ -380,6 +380,15 @@ mod tests {
     }
 
     #[test]
+    fn multi_event_chord_remains_a_bracket() {
+        let c = chart(vec![note(0, 0), note(0, 2), note(100, 1)]);
+        assert_eq!(
+            classify(&c, &Config::default()).unwrap().sections[0].kind,
+            PatternKind::Bracket
+        );
+    }
+
+    #[test]
     fn rejects_out_of_bounds_charts_and_classifies_lane_motifs() {
         let mut invalid = chart(vec![note(0, 0)]);
         invalid.keys = 0;
@@ -392,7 +401,7 @@ mod tests {
         let bracket = chart(vec![note(0, 0), note(0, 2)]);
         assert_eq!(
             classify(&bracket, &Config::default()).unwrap().sections[0].kind,
-            PatternKind::Bracket
+            PatternKind::ChordStream
         );
     }
 }

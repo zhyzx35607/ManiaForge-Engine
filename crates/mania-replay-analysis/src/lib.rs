@@ -205,9 +205,6 @@ pub fn analyze_with_config(
             };
             let ambiguous = event_index.is_some()
                 && candidate_count(object, &presses, config.windows.ok_ms) > 1;
-            if ambiguous {
-                ambiguity_count += 1;
-            }
             let hold_release = event_index.and_then(|ei| release_by_press[ei]);
             let hold_completed = object.is_hold.then(|| {
                 hold_release
@@ -356,6 +353,7 @@ fn align_lane(
 ) -> Result<(Vec<(usize, usize)>, usize), String> {
     let m = presses.len();
     let mut pairs = Vec::new();
+    let mut ambiguity_count = 0;
     let mut used_press = vec![false; m];
     let mut last_press = 0usize;
     for (object_index, (_, object)) in objects.iter().enumerate() {
@@ -365,6 +363,9 @@ fn align_lane(
             .partition_point(|(_, event)| event.time_ms < earliest)
             .max(last_press);
         let end = presses.partition_point(|(_, event)| event.time_ms <= latest);
+        if end.saturating_sub(start) > 1 {
+            ambiguity_count += 1;
+        }
         let candidate = (start..end)
             .filter(|&press_index| !used_press[press_index])
             .min_by_key(|&press_index| {
@@ -386,7 +387,7 @@ fn align_lane(
             pairs.push((object_index, press_index));
         }
     }
-    Ok((pairs, 0))
+    Ok((pairs, ambiguity_count))
 }
 fn average(values: &[f64]) -> Option<f64> {
     (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)

@@ -11,6 +11,15 @@ pub struct EvidenceRequest {
     pub subdivisions_per_beat: u16,
     pub minimum_spacing_ms: u32,
     pub max_notes_per_beat: usize,
+    /// Minimum desired notes per beat. Zero leaves the generator as a cap-only filter.
+    #[serde(default)]
+    pub target_notes_per_beat: usize,
+    /// Per-beat minimum target overrides the global target when present.
+    #[serde(default)]
+    pub density_target_envelope: Vec<usize>,
+    /// Maximum notes sharing one timestamp. Zero defaults to the key count.
+    #[serde(default)]
+    pub max_simultaneous_notes: usize,
     /// Optional density cap for each consecutive beat. When absent, `max_notes_per_beat` applies.
     #[serde(default)]
     pub density_envelope: Vec<usize>,
@@ -23,6 +32,9 @@ pub struct EvidenceRequest {
     pub max_lane_repetitions: usize,
     #[serde(default)]
     pub max_hand_transition: Option<u8>,
+    /// Maximum absolute left/right note-count difference. None disables this heuristic.
+    #[serde(default)]
+    pub hand_balance_tolerance: Option<usize>,
     pub onsets: Vec<OnsetEvidence>,
     pub tempo: TempoEvidence,
     pub timing: Vec<TimingEvidence>,
@@ -66,6 +78,9 @@ pub struct RejectionDiagnostics {
     pub occupied_lane: usize,
     pub chord_limit: usize,
     pub hand_transition: usize,
+    pub lane_repetition: usize,
+    pub hand_balance: usize,
+    pub simultaneous_notes: usize,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -76,6 +91,9 @@ pub struct GenerationMetrics {
     pub hold_count: usize,
     pub chord_count: usize,
     pub output_bytes: usize,
+    pub lane_utilization: Vec<usize>,
+    pub peak_notes_per_beat: usize,
+    pub hand_balance: [usize; 2],
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -93,6 +111,7 @@ pub struct CandidateOutput {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ConstraintReport {
     pub violations: Vec<ConstraintViolation>,
+    pub hand_balance: [usize; 2],
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -110,7 +129,18 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         || !(1..=18).contains(&request.key_count)
         || request.subdivisions_per_beat == 0
         || request.max_notes_per_beat == 0
+        || request.target_notes_per_beat > request.max_notes_per_beat
+        || request.max_simultaneous_notes > usize::from(request.key_count)
         || request.density_envelope.contains(&0)
+        || request
+            .density_target_envelope
+            .iter()
+            .any(|target| *target > request.max_notes_per_beat)
+        || request
+            .density_target_envelope
+            .iter()
+            .zip(&request.density_envelope)
+            .any(|(target, cap)| target > cap)
         || !request.hold_probability.is_finite()
         || !(0.0..=1.0).contains(&request.hold_probability)
         || !request.hold_beats.is_finite()
@@ -180,6 +210,15 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
     let mut lane_counts = vec![0usize; usize::from(request.key_count)];
     let mut lane_repeats = vec![0usize; usize::from(request.key_count)];
     let mut prior_lane: Option<u8> = None;
+    let mut hand_load = [0usize; 2];
+    let mut last_assigned_lane: Option<u8> = None;
+    let mut last_run = 0usize;
+    let mut timestamp_loads = std::collections::HashMap::<i64, usize>::new();
+    let simultaneous_limit = if request.max_simultaneous_notes == 0 {
+        usize::from(request.key_count)
+    } else {
+        request.max_simultaneous_notes
+    };
     let mut rng = Rng(request.seed);
     for (index, onset) in ordered {
         if onset.time_ms < start || onset.time_ms >= end {
@@ -213,14 +252,29 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
             diagnostics.density += 1;
             continue;
         }
+        if timestamp_loads.get(&time).copied().unwrap_or_default() >= simultaneous_limit {
+            diagnostics.chord_limit += 1;
+            continue;
+        }
         let mut lanes = (0..request.key_count).collect::<Vec<_>>();
-        lanes.sort_by_key(|&lane| (lane_counts[usize::from(lane)], rng.next()));
+        // Randomize first, then stable-sort by lane use and projected hand imbalance.
+        for i in (1..lanes.len()).rev() {
+            let j = rng.index(i + 1);
+            lanes.swap(i, j);
+        }
+        lanes.sort_by_key(|&lane| {
+            let hand = usize::from(lane >= request.key_count.div_ceil(2));
+            let balance_cost =
+                (hand_load[hand] as isize + 1 - hand_load[1 - hand] as isize).unsigned_abs();
+            (lane_counts[usize::from(lane)], balance_cost)
+        });
         let lane = match lanes.iter().copied().find(|&lane| {
             time >= lane_available[usize::from(lane)]
                 && time.saturating_sub(lane_available[usize::from(lane)])
                     >= i64::from(request.minimum_spacing_ms)
                 && (request.max_lane_repetitions == 0
-                    || lane_repeats[usize::from(lane)] < request.max_lane_repetitions)
+                    || last_assigned_lane != Some(lane)
+                    || last_run < request.max_lane_repetitions)
                 && request.max_hand_transition.is_none_or(|limit| {
                     prior_lane.is_none_or(|previous| previous.abs_diff(lane) <= limit)
                 })
@@ -230,11 +284,16 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
                 if lanes.iter().copied().any(|lane| {
                     time >= lane_available[usize::from(lane)]
                         && (request.max_lane_repetitions == 0
-                            || lane_repeats[usize::from(lane)] < request.max_lane_repetitions)
+                            || last_assigned_lane != Some(lane)
+                            || last_run < request.max_lane_repetitions)
                 }) {
-                    diagnostics.hand_transition += 1;
+                    if request.max_hand_transition.is_some() {
+                        diagnostics.hand_transition += 1;
+                    } else {
+                        diagnostics.minimum_spacing += 1;
+                    }
                 } else {
-                    diagnostics.minimum_spacing += 1;
+                    diagnostics.lane_repetition += 1;
                 }
                 continue;
             }
@@ -267,21 +326,47 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
             hold,
         });
         *load += 1;
+        *timestamp_loads.entry(time).or_default() += 1;
         lane_counts[usize::from(lane)] += 1;
+        hand_load[usize::from(lane >= request.key_count.div_ceil(2))] += 1;
         lane_repeats[usize::from(lane)] = if prior_lane == Some(lane) {
             lane_repeats[usize::from(lane)] + 1
         } else {
             1
         };
         prior_lane = Some(lane);
+        last_run = if last_assigned_lane == Some(lane) {
+            last_run + 1
+        } else {
+            1
+        };
+        last_assigned_lane = Some(lane);
         lane_available[usize::from(lane)] =
             end_time.saturating_add(i64::from(request.minimum_spacing_ms));
         if request.chord_probability > 0.0
             && (rng.next() as f64 / u64::MAX as f64) < request.chord_probability
         {
-            let chord_lane = (0..request.key_count).find(|&candidate| {
-                candidate != lane && time >= lane_available[usize::from(candidate)]
+            if timestamp_loads.get(&time).copied().unwrap_or_default() >= simultaneous_limit {
+                diagnostics.chord_limit += 1;
+                continue;
+            }
+            let mut chord_lanes = (0..request.key_count)
+                .filter(|&candidate| {
+                    candidate != lane && time >= lane_available[usize::from(candidate)]
+                })
+                .collect::<Vec<_>>();
+            for i in (1..chord_lanes.len()).rev() {
+                let j = rng.index(i + 1);
+                chord_lanes.swap(i, j);
+            }
+            chord_lanes.sort_by_key(|&candidate| {
+                let hand = usize::from(candidate >= request.key_count.div_ceil(2));
+                (
+                    (hand_load[hand] as isize + 1 - hand_load[1 - hand] as isize).unsigned_abs(),
+                    lane_counts[usize::from(candidate)],
+                )
             });
+            let chord_lane = chord_lanes.first().copied();
             if let Some(chord_lane) = chord_lane {
                 if *load < beat_limit {
                     output_events.push(HitObject {
@@ -291,11 +376,22 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
                         is_hold: false,
                     });
                     lane_counts[usize::from(chord_lane)] += 1;
+                    hand_load[usize::from(chord_lane >= request.key_count.div_ceil(2))] += 1;
+                    lane_repeats[usize::from(chord_lane)] = 1;
+                    provenance.push(EventProvenance {
+                        onset_index: index,
+                        input_time_ms: onset.time_ms,
+                        snapped_time_ms: time,
+                        strength: onset.strength,
+                        lane: chord_lane,
+                        hold: false,
+                    });
                     lane_available[usize::from(chord_lane)] =
                         time.saturating_add(i64::from(request.minimum_spacing_ms));
                     *load += 1;
+                    *timestamp_loads.entry(time).or_default() += 1;
                 } else {
-                    diagnostics.chord_limit += 1;
+                    diagnostics.density += 1;
                 }
             } else {
                 diagnostics.occupied_lane += 1;
@@ -323,7 +419,7 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         warnings: Vec::new(),
     };
     validate_candidates(&chart, start, end, request.key_count)?;
-    let validation = inspect_constraints_with_transition(
+    let mut validation = inspect_constraints_with_transition(
         &chart,
         start,
         end,
@@ -332,13 +428,126 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         request.max_hand_transition,
         request.max_notes_per_beat,
     );
+    let sim_limit = simultaneous_limit;
+    let mut at_time = std::collections::HashMap::<i64, usize>::new();
+    let mut previous_lane = None;
+    let mut run = 0usize;
+    for (event_index, event) in chart.hit_objects.iter().enumerate() {
+        let count = at_time.entry(event.time).or_default();
+        *count += 1;
+        if *count > sim_limit {
+            validation.violations.push(ConstraintViolation {
+                kind: "simultaneous_notes".into(),
+                event_index,
+                span_start_ms: event.time,
+                span_end_ms: event.time,
+                message: "simultaneous-note limit exceeded".into(),
+            });
+        }
+        run = if previous_lane == Some(event.column) {
+            run + 1
+        } else {
+            1
+        };
+        previous_lane = Some(event.column);
+        if request.max_lane_repetitions > 0 && run > request.max_lane_repetitions {
+            validation.violations.push(ConstraintViolation {
+                kind: "lane_repetition".into(),
+                event_index,
+                span_start_ms: event.time,
+                span_end_ms: event.time,
+                message: "consecutive same-lane repetition limit exceeded".into(),
+            });
+        }
+    }
+    let mut counts_by_beat = std::collections::HashMap::<i64, usize>::new();
+    for event in &chart.hit_objects {
+        *counts_by_beat
+            .entry(((event.time as f64 - start) / beat_ms).floor() as i64)
+            .or_default() += 1;
+    }
+    for (beat, target) in request.density_target_envelope.iter().copied().enumerate() {
+        let actual = counts_by_beat
+            .get(&(beat as i64))
+            .copied()
+            .unwrap_or_default();
+        if actual < target {
+            validation.violations.push(ConstraintViolation {
+                kind: "density_target".into(),
+                event_index: chart.hit_objects.len(),
+                span_start_ms: (start + beat as f64 * beat_ms).round() as i64,
+                span_end_ms: (start + (beat + 1) as f64 * beat_ms).round() as i64,
+                message: format!("beat density {actual} is below target {target}"),
+            });
+        }
+    }
+    if request.target_notes_per_beat > 0 {
+        let beat_count = ((end - start) / beat_ms).ceil() as usize;
+        for beat in 0..beat_count {
+            let actual = counts_by_beat
+                .get(&(beat as i64))
+                .copied()
+                .unwrap_or_default();
+            if actual < request.target_notes_per_beat {
+                validation.violations.push(ConstraintViolation {
+                    kind: "density_target".into(),
+                    event_index: chart.hit_objects.len(),
+                    span_start_ms: (start + beat as f64 * beat_ms).round() as i64,
+                    span_end_ms: (start + (beat + 1) as f64 * beat_ms).round() as i64,
+                    message: format!(
+                        "beat density {actual} is below target {}",
+                        request.target_notes_per_beat
+                    ),
+                });
+            }
+        }
+    }
+    if request
+        .hand_balance_tolerance
+        .is_some_and(|tolerance| hand_load[0].abs_diff(hand_load[1]) > tolerance)
+    {
+        validation.violations.push(ConstraintViolation {
+            kind: "hand_balance".into(),
+            event_index: chart.hit_objects.len(),
+            span_start_ms: start.round() as i64,
+            span_end_ms: end.round() as i64,
+            message: "left/right hand balance exceeds configured tolerance".into(),
+        });
+    }
+    validation.hand_balance = hand_load;
+    for (beat, target) in request.density_target_envelope.iter().copied().enumerate() {
+        if counts_by_beat
+            .get(&(beat as i64))
+            .copied()
+            .unwrap_or_default()
+            < target
+        {
+            diagnostics.density += 1;
+        }
+    }
+    if request.target_notes_per_beat > 0 {
+        let beat_count = ((end - start) / beat_ms).ceil() as usize;
+        diagnostics.density += (0..beat_count)
+            .filter(|beat| {
+                counts_by_beat
+                    .get(&(*beat as i64))
+                    .copied()
+                    .unwrap_or_default()
+                    < request.target_notes_per_beat
+            })
+            .count();
+    }
     let rejected_count = diagnostics.outside_timing
         + diagnostics.off_grid
         + diagnostics.density
         + diagnostics.minimum_spacing
         + diagnostics.occupied_lane
         + diagnostics.chord_limit;
-    let rejected_count = rejected_count + diagnostics.hand_transition;
+    let rejected_count = rejected_count
+        + diagnostics.hand_transition
+        + diagnostics.lane_repetition
+        + diagnostics.hand_balance
+        + diagnostics.simultaneous_notes;
     let hold_count = chart
         .hit_objects
         .iter()
@@ -349,12 +558,13 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         .windows(2)
         .filter(|pair| pair[0].time == pair[1].time)
         .count();
-    let accepted_count = provenance.len();
+    let accepted_count = chart.hit_objects.len();
     let output_bytes = serde_json::to_vec(&chart)
         .map_err(|error| {
             GenerationError::InvalidChart(format!("chart serialization failed: {error}"))
         })?
         .len();
+    let hand_balance = hand_load;
     Ok(CandidateOutput {
         schema_version: 1,
         algorithm: "onset-grid-v1".into(),
@@ -369,6 +579,9 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
             hold_count,
             chord_count,
             output_bytes,
+            lane_utilization: lane_counts,
+            peak_notes_per_beat: beat_loads.values().copied().max().unwrap_or_default(),
+            hand_balance,
         },
         validation,
     })
@@ -434,7 +647,12 @@ pub fn inspect_constraints_with_transition(
     let mut last_lane_time = vec![None; usize::from(key_count)];
     let mut lane_end = vec![i64::MIN; usize::from(key_count)];
     let mut previous_lane: Option<u8> = None;
+    let mut previous_time: Option<i64> = None;
     let mut beat_loads = std::collections::HashMap::<i64, usize>::new();
+    let mut timestamp_loads = std::collections::HashMap::<i64, usize>::new();
+    let mut lane_run_lengths = vec![0usize; usize::from(key_count)];
+    let mut previous_event_lane: Option<u8> = None;
+    let mut hand_balance = [0usize; 2];
     let beat_ms = chart
         .timing_points
         .first()
@@ -476,16 +694,44 @@ pub fn inspect_constraints_with_transition(
                 });
             }
         }
-        if let (Some(previous), Some(limit)) = (previous_lane, max_hand_transition) {
-            if previous.abs_diff(event.column) > limit {
-                report.violations.push(ConstraintViolation {
-                    kind: "hand_transition".into(),
-                    event_index,
-                    span_start_ms: event.time,
-                    span_end_ms: event.time,
-                    message: "lane transition exceeds configured hand reach".into(),
-                });
+        if previous_time != Some(event.time) {
+            if let (Some(previous), Some(limit)) = (previous_lane, max_hand_transition) {
+                if previous.abs_diff(event.column) > limit {
+                    report.violations.push(ConstraintViolation {
+                        kind: "hand_transition".into(),
+                        event_index,
+                        span_start_ms: event.time,
+                        span_end_ms: event.time,
+                        message: "lane transition exceeds configured hand reach".into(),
+                    });
+                }
             }
+        }
+        lane_run_lengths[lane] = if previous_event_lane == Some(event.column) {
+            lane_run_lengths[lane] + 1
+        } else {
+            1
+        };
+        if lane_run_lengths[lane] > 1 {
+            report.violations.push(ConstraintViolation {
+                kind: "lane_repetition".into(),
+                event_index,
+                span_start_ms: last_lane_time[lane].unwrap_or(event.time),
+                span_end_ms: event.time,
+                message: "consecutive same-lane repetition detected".into(),
+            });
+        }
+        previous_event_lane = Some(event.column);
+        hand_balance[usize::from(event.column >= key_count.div_ceil(2))] += 1;
+        *timestamp_loads.entry(event.time).or_default() += 1;
+        if timestamp_loads[&event.time] > usize::from(key_count) {
+            report.violations.push(ConstraintViolation {
+                kind: "simultaneous_notes".into(),
+                event_index,
+                span_start_ms: event.time,
+                span_end_ms: event.time,
+                message: "simultaneous note count exceeds lane capacity".into(),
+            });
         }
         if beat_ms > 0.0 {
             let load = beat_loads
@@ -503,9 +749,11 @@ pub fn inspect_constraints_with_transition(
             }
         }
         previous_lane = Some(event.column);
+        previous_time = Some(event.time);
         last_lane_time[lane] = Some(event.time);
         lane_end[lane] = event.end_time;
     }
+    report.hand_balance = hand_balance;
     report
 }
 
@@ -1152,12 +1400,16 @@ mod tests {
             subdivisions_per_beat: 4,
             minimum_spacing_ms: 80,
             max_notes_per_beat: 2,
+            target_notes_per_beat: 0,
+            max_simultaneous_notes: 2,
             density_envelope: vec![],
+            density_target_envelope: vec![],
             chord_probability: 0.0,
             hold_probability: 0.5,
             hold_beats: 1.0,
             max_lane_repetitions: 2,
             max_hand_transition: Some(2),
+            hand_balance_tolerance: None,
             onsets: vec![
                 OnsetEvidence {
                     time_ms: 0.0,
@@ -1198,10 +1450,32 @@ mod tests {
         validate_candidates(&first.chart, 0.0, 1000.0, 4).unwrap();
         assert_eq!(first.chart.hit_objects.len(), first.provenance.len());
         assert_eq!(first.rejections.density, 2);
+        assert_eq!(first.metrics.lane_utilization.iter().sum::<usize>(), 3);
+        assert_eq!(first.metrics.peak_notes_per_beat, 2);
+        assert_eq!(first.metrics.hand_balance.iter().sum::<usize>(), 3);
+        let canonical = mania_chart_convert::CanonicalChart::from_chart(
+            first.chart.clone(),
+            mania_chart_convert::Format::Json,
+            Vec::new(),
+        );
+        let osu =
+            mania_chart_convert::export(&canonical, mania_chart_convert::Format::Osu).unwrap();
+        let parsed = mania_chart_convert::import(&osu, mania_chart_convert::Format::Osu).unwrap();
+        assert_eq!(parsed.chart.hit_objects, first.chart.hit_objects);
+        assert_eq!(parsed.chart.timing_points, first.chart.timing_points);
+        let mut chord_limited = request.clone();
+        chord_limited.chord_probability = 1.0;
+        chord_limited.max_simultaneous_notes = 1;
+        let limited = generate_candidates(&chord_limited).unwrap();
+        assert_eq!(limited.metrics.chord_count, 0);
+        assert!(limited.rejections.chord_limit > 0);
         assert!(first
             .provenance
             .iter()
             .all(|p| p.onset_index < request.onsets.len()));
+        assert_eq!(first.seed, request.seed);
+        assert!(first.validation.violations.is_empty());
+        assert_eq!(first.validation.hand_balance, first.metrics.hand_balance);
     }
 
     #[test]
@@ -1213,12 +1487,16 @@ mod tests {
             subdivisions_per_beat: 4,
             minimum_spacing_ms: 0,
             max_notes_per_beat: 4,
+            target_notes_per_beat: 0,
+            max_simultaneous_notes: 4,
             density_envelope: vec![],
+            density_target_envelope: vec![],
             chord_probability: 0.0,
             hold_probability: 0.0,
             hold_beats: 0.0,
             max_lane_repetitions: 0,
             max_hand_transition: None,
+            hand_balance_tolerance: None,
             onsets: vec![OnsetEvidence {
                 time_ms: f64::NAN,
                 strength: 1.0,
