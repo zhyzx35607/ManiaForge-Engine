@@ -187,6 +187,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-replay-analyzer"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "mania-replay",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-timing"
 version = "0.1.0"
 dependencies = [
