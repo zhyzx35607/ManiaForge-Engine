@@ -282,9 +282,11 @@ impl StreamingAnalyzer {
 
     /// Consume any PCM chunk. Non-finite samples are reported by `try_finish`.
     pub fn push(&mut self, pcm: &[f32]) {
+        let duration_limit = self.sample_rate as u64 * MAX_DURATION_SECONDS as u64;
         for &sample in pcm {
             self.invalid_sample |= !sample.is_finite();
-            if self.total_samples >= MAX_INPUT_FRAMES as u64 {
+            if self.total_samples >= MAX_INPUT_FRAMES as u64 || self.total_samples >= duration_limit
+            {
                 self.exceeded_limit = true;
                 return;
             }
@@ -400,7 +402,7 @@ impl StreamingAnalyzer {
     pub fn try_finish(self) -> Result<Analysis, AudioError> {
         if self.exceeded_limit {
             return Err(AudioError::InvalidConfig(
-                "PCM input or onset evidence exceeds limit",
+                "PCM input exceeds frame, duration, or onset evidence limit",
             ));
         }
         if self.invalid_sample {
