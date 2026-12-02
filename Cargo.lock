@@ -70,7 +70,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-chart-diff"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-chart-generator"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-chart-synth"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
@@ -101,6 +119,13 @@ dependencies = [
  "mania-timing",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mania-event-index"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
