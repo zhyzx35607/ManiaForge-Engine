@@ -24,6 +24,13 @@ fn chart_from_lanes(lanes: &[u8], spacing_ms: i64) -> Chart {
 
 fn report_case(name: &str, chart: Chart) {
     let event_count = chart.hit_objects.len();
+    let baseline = windowed::classify(&chart, &Config::default()).expect("valid generated chart");
+    let repeated = windowed::classify(&chart, &Config::default()).expect("valid generated chart");
+    assert_eq!(
+        serde_json::to_vec(&baseline).expect("serializable report"),
+        serde_json::to_vec(&repeated).expect("serializable report"),
+        "classification labels and feature scores must be stable across runs"
+    );
     let started = Instant::now();
     let report = windowed::classify(&chart, &Config::default()).expect("valid generated chart");
     let elapsed = started.elapsed();

@@ -347,7 +347,8 @@ fn extract_windows(events: &[HitObject], keys: u8, width: i64) -> Vec<WindowFeat
         while end < events.len() && events[end].time == time {
             end += 1;
         }
-        for (index, event) in events.iter().enumerate().take(end).skip(cursor) {
+        for (offset, event) in events[cursor..end].iter().enumerate() {
+            let index = cursor + offset;
             let same_lane_active = active_hold_lanes[usize::from(event.column)] > 0;
             interaction_indices[index] = active_lane_count > usize::from(same_lane_active);
         }
