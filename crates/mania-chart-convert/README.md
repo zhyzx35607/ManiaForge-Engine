@@ -1,6 +1,6 @@
-# mania-chart-converter
+# mania-chart-convert
 
-`mania-chart-converter` provides a typed interchange boundary between osu!mania `.osu`
+`mania-chart-convert` provides a typed interchange boundary between osu!mania `.osu`
 text and the ManiaForge chart model (`version`, key count, supported metadata,
 timing points, and tap/hold objects). osu!mania `Mode: 3` and `CircleSize`
 from 1 through 18 are required. Hit-object `x` is mapped to a zero-based lane
@@ -25,11 +25,11 @@ written to stderr. `--strict` rejects conversions with warning or error
 diagnostics.
 
 ```text
-cargo run -p mania-chart-converter -- parse chart.osu
-cargo run -p mania-chart-converter -- normalize chart.osu --output normalized.json
-cargo run -p mania-chart-converter -- summary chart.osu
-cargo run -p mania-chart-converter -- round-trip-diff chart.osu
-cargo run -p mania-chart-converter -- convert chart.osu --to json --report losses.json
+cargo run -p mania-chart-convert -- parse chart.osu
+cargo run -p mania-chart-convert -- normalize chart.osu --output normalized.json
+cargo run -p mania-chart-convert -- summary chart.osu
+cargo run -p mania-chart-convert -- round-trip-diff chart.osu
+cargo run -p mania-chart-convert -- convert chart.osu --to json --report losses.json
 ```
 
 The supported osu!mania input subset is `Mode: 3` with 1–18 keys, metadata,

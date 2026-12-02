@@ -64,6 +64,8 @@ pub struct LaneGeometry {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct CanonicalChart {
+    /// Version of the canonical interchange schema.
+    pub schema_version: u16,
     pub version: u8,
     pub keys: u8,
     pub lane_geometry: LaneGeometry,
@@ -71,29 +73,36 @@ pub struct CanonicalChart {
     pub timing_points: Vec<TimingPoint>,
     pub hit_objects: Vec<HitObject>,
     pub provenance: Vec<Provenance>,
+    /// Opaque format-specific data retained by the JSON interchange format.
+    pub extensions: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// Stable interchange schema, deliberately independent of the parser's serde model.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ChartJson {
+    pub schema_version: u16,
     pub version: u8,
     pub keys: u8,
     pub lane_geometry: LaneGeometry,
     pub metadata: Metadata,
     pub timing_points: Vec<TimingPoint>,
     pub hit_objects: Vec<HitObject>,
+    #[serde(default)]
+    pub extensions: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 impl ChartJson {
     fn from_chart(chart: &CanonicalChart) -> Self {
         Self {
+            schema_version: chart.schema_version,
             version: chart.version,
             keys: chart.keys,
             lane_geometry: chart.lane_geometry,
             metadata: chart.metadata.clone(),
             timing_points: chart.timing_points.clone(),
             hit_objects: chart.hit_objects.clone(),
+            extensions: chart.extensions.clone(),
         }
     }
 
@@ -117,6 +126,14 @@ impl ChartJson {
             Vec::new(),
         );
         chart.provenance.clear();
+        chart.schema_version = self.schema_version;
+        chart.extensions = self.extensions;
+        if chart.schema_version != 1 {
+            return Err(ConvertError(format!(
+                "unsupported canonical schema version {}",
+                chart.schema_version
+            )));
+        }
         Ok(chart)
     }
 }
@@ -222,6 +239,7 @@ impl CanonicalChart {
                 }),
         );
         Self {
+            schema_version: 1,
             version: chart.version,
             keys: chart.keys,
             lane_geometry: LaneGeometry {
@@ -233,6 +251,7 @@ impl CanonicalChart {
             timing_points: chart.timing_points,
             hit_objects: chart.hit_objects,
             provenance,
+            extensions: std::collections::BTreeMap::new(),
         }
     }
     pub fn to_chart(&self) -> Chart {
@@ -401,7 +420,26 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
             parsed.into_chart(format)?
         }
     };
+    if chart.schema_version != 1 {
+        return Err(ConvertError(format!(
+            "unsupported canonical schema version {}",
+            chart.schema_version
+        )));
+    }
     let mut starts = std::collections::HashMap::<u64, f64>::new();
+    if format == Format::Osu {
+        for point in &chart.timing_points {
+            if point.time.fract() != 0.0 || point.beat_length.fract() != 0.0 {
+                diagnostics.push(Diagnostic {
+                    field: "timing_point.precision".into(),
+                    message: "fractional osu timing values are quantized to integer milliseconds by the supported parser/exporter".into(),
+                    severity: Severity::Warning,
+                    line: None,
+                    disposition: FieldDisposition::Lossy,
+                });
+            }
+        }
+    }
     for point in chart.timing_points.iter().filter(|point| point.uninherited) {
         let time_key = if point.time == 0.0 {
             0
