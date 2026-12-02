@@ -102,7 +102,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             if samples.len() / spec.channels as usize > MAX_INPUT_FRAMES { return Err("WAV exceeds frame limit".into()); }
             print_input(&samples, spec.sample_rate, spec.channels as u8, downmix)
         }
-        _ => Err("usage: mania-audio-analysis synthetic [--kind click|change|silence|noise] [--bpm N] [--sample-rate HZ] [--seconds N] [--seed N] | pcm-json FILE | wav FILE.wav [--downmix average|left|right] | raw-f32le FILE --sample-rate HZ [--channels 1|2]".into()),
+        _ => Err("usage: mania-audio-analysis synthetic [--kind impulse|click|change|silence|noise] [--bpm N] [--sample-rate HZ] [--seconds N] [--seed N] | pcm-json FILE | wav FILE.wav [--downmix average|left|right] | raw-f32le FILE --sample-rate HZ [--channels 1|2]".into()),
     }
 }
 
@@ -208,10 +208,16 @@ fn synthetic(
     if count > MAX_INPUT_FRAMES {
         return Err("fixture exceeds PCM frame limit".into());
     }
-    if !matches!(kind, "click" | "change" | "silence" | "noise") {
-        return Err("kind must be click, change, silence, or noise".into());
+    if !matches!(kind, "impulse" | "click" | "change" | "silence" | "noise") {
+        return Err("kind must be impulse, click, change, silence, or noise".into());
     }
     let mut samples = vec![0.0; count];
+    if kind == "impulse" {
+        let position = (rate as usize).min(count);
+        if position < count {
+            samples[position] = 1.0;
+        }
+    }
     if kind == "click" || kind == "change" {
         let mut beat = 0.0f64;
         while beat < count as f64 {

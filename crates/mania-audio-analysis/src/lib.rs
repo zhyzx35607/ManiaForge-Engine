@@ -109,6 +109,8 @@ pub struct AnalysisConfig {
     pub threshold_history: usize,
     /// Minimum spectral flux for an onset candidate.
     pub minimum_flux: f64,
+    /// Minimum spacing between accepted onset peaks, in seconds.
+    pub minimum_separation_seconds: f64,
 }
 
 impl Default for AnalysisConfig {
@@ -123,6 +125,7 @@ impl Default for AnalysisConfig {
             peak_sensitivity: 1.35,
             threshold_history: 16,
             minimum_flux: 1.0e-7,
+            minimum_separation_seconds: 0.105,
         }
     }
 }
@@ -151,6 +154,7 @@ pub struct DetectorSettings {
     pub peak_sensitivity: f64,
     pub threshold_history: usize,
     pub minimum_flux: f64,
+    pub minimum_separation_seconds: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -335,7 +339,7 @@ impl StreamingAnalyzer {
                     && self
                         .onsets
                         .last()
-                        .is_none_or(|last| time - last >= (60.0 / self.config.max_bpm) * 0.35)
+                        .is_none_or(|last| time - last >= self.config.minimum_separation_seconds)
                 {
                     if self.onsets.len() >= MAX_ONSETS {
                         self.exceeded_limit = true;
@@ -452,6 +456,14 @@ fn validate_config(config: &AnalysisConfig) -> Result<(), AudioError> {
     if !config.minimum_flux.is_finite() || config.minimum_flux <= 0.0 {
         return Err(AudioError::InvalidConfig(
             "minimum_flux must be finite and positive",
+        ));
+    }
+    if !config.minimum_separation_seconds.is_finite()
+        || config.minimum_separation_seconds < 0.0
+        || config.minimum_separation_seconds > 10.0
+    {
+        return Err(AudioError::InvalidConfig(
+            "minimum_separation_seconds must be finite and in 0..=10",
         ));
     }
     Ok(())
@@ -642,6 +654,7 @@ fn estimate(
             peak_sensitivity: config.peak_sensitivity,
             threshold_history: config.threshold_history,
             minimum_flux: config.minimum_flux,
+            minimum_separation_seconds: config.minimum_separation_seconds,
         },
     }
 }
