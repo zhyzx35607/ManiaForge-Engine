@@ -11,6 +11,9 @@ pub struct EvidenceRequest {
     pub subdivisions_per_beat: u16,
     pub minimum_spacing_ms: u32,
     pub max_notes_per_beat: usize,
+    /// Maximum notes sharing one timestamp. Zero defaults to the key count.
+    #[serde(default)]
+    pub max_simultaneous_notes: usize,
     /// Optional density cap for each consecutive beat. When absent, `max_notes_per_beat` applies.
     #[serde(default)]
     pub density_envelope: Vec<usize>,
@@ -76,6 +79,9 @@ pub struct GenerationMetrics {
     pub hold_count: usize,
     pub chord_count: usize,
     pub output_bytes: usize,
+    pub lane_utilization: Vec<usize>,
+    pub peak_notes_per_beat: usize,
+    pub hand_balance: [usize; 2],
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -110,6 +116,7 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         || !(1..=18).contains(&request.key_count)
         || request.subdivisions_per_beat == 0
         || request.max_notes_per_beat == 0
+        || request.max_simultaneous_notes > usize::from(request.key_count)
         || request.density_envelope.contains(&0)
         || !request.hold_probability.is_finite()
         || !(0.0..=1.0).contains(&request.hold_probability)
@@ -180,6 +187,12 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
     let mut lane_counts = vec![0usize; usize::from(request.key_count)];
     let mut lane_repeats = vec![0usize; usize::from(request.key_count)];
     let mut prior_lane: Option<u8> = None;
+    let mut timestamp_loads = std::collections::HashMap::<i64, usize>::new();
+    let simultaneous_limit = if request.max_simultaneous_notes == 0 {
+        usize::from(request.key_count)
+    } else {
+        request.max_simultaneous_notes
+    };
     let mut rng = Rng(request.seed);
     for (index, onset) in ordered {
         if onset.time_ms < start || onset.time_ms >= end {
@@ -211,6 +224,10 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
             .unwrap_or(request.max_notes_per_beat);
         if *load >= beat_limit {
             diagnostics.density += 1;
+            continue;
+        }
+        if timestamp_loads.get(&time).copied().unwrap_or_default() >= simultaneous_limit {
+            diagnostics.chord_limit += 1;
             continue;
         }
         let mut lanes = (0..request.key_count).collect::<Vec<_>>();
@@ -267,6 +284,7 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
             hold,
         });
         *load += 1;
+        *timestamp_loads.entry(time).or_default() += 1;
         lane_counts[usize::from(lane)] += 1;
         lane_repeats[usize::from(lane)] = if prior_lane == Some(lane) {
             lane_repeats[usize::from(lane)] + 1
@@ -279,6 +297,10 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         if request.chord_probability > 0.0
             && (rng.next() as f64 / u64::MAX as f64) < request.chord_probability
         {
+            if timestamp_loads.get(&time).copied().unwrap_or_default() >= simultaneous_limit {
+                diagnostics.chord_limit += 1;
+                continue;
+            }
             let chord_lane = (0..request.key_count).find(|&candidate| {
                 candidate != lane && time >= lane_available[usize::from(candidate)]
             });
@@ -294,6 +316,7 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
                     lane_available[usize::from(chord_lane)] =
                         time.saturating_add(i64::from(request.minimum_spacing_ms));
                     *load += 1;
+                    *timestamp_loads.entry(time).or_default() += 1;
                 } else {
                     diagnostics.chord_limit += 1;
                 }
@@ -355,6 +378,10 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
             GenerationError::InvalidChart(format!("chart serialization failed: {error}"))
         })?
         .len();
+    let hand_balance = chart.hit_objects.iter().fold([0, 0], |mut balance, event| {
+        balance[usize::from(event.column >= request.key_count.div_ceil(2))] += 1;
+        balance
+    });
     Ok(CandidateOutput {
         schema_version: 1,
         algorithm: "onset-grid-v1".into(),
@@ -369,6 +396,9 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
             hold_count,
             chord_count,
             output_bytes,
+            lane_utilization: lane_counts,
+            peak_notes_per_beat: beat_loads.values().copied().max().unwrap_or_default(),
+            hand_balance,
         },
         validation,
     })
@@ -1152,6 +1182,7 @@ mod tests {
             subdivisions_per_beat: 4,
             minimum_spacing_ms: 80,
             max_notes_per_beat: 2,
+            max_simultaneous_notes: 2,
             density_envelope: vec![],
             chord_probability: 0.0,
             hold_probability: 0.5,
@@ -1198,6 +1229,25 @@ mod tests {
         validate_candidates(&first.chart, 0.0, 1000.0, 4).unwrap();
         assert_eq!(first.chart.hit_objects.len(), first.provenance.len());
         assert_eq!(first.rejections.density, 2);
+        assert_eq!(first.metrics.lane_utilization.iter().sum::<usize>(), 3);
+        assert_eq!(first.metrics.peak_notes_per_beat, 2);
+        assert_eq!(first.metrics.hand_balance.iter().sum::<usize>(), 3);
+        let canonical = mania_chart_convert::CanonicalChart::from_chart(
+            first.chart.clone(),
+            mania_chart_convert::Format::Json,
+            Vec::new(),
+        );
+        let osu =
+            mania_chart_convert::export(&canonical, mania_chart_convert::Format::Osu).unwrap();
+        let parsed = mania_chart_convert::import(&osu, mania_chart_convert::Format::Osu).unwrap();
+        assert_eq!(parsed.chart.hit_objects, first.chart.hit_objects);
+        assert_eq!(parsed.chart.timing_points, first.chart.timing_points);
+        let mut chord_limited = request.clone();
+        chord_limited.chord_probability = 1.0;
+        chord_limited.max_simultaneous_notes = 1;
+        let limited = generate_candidates(&chord_limited).unwrap();
+        assert_eq!(limited.metrics.chord_count, 0);
+        assert!(limited.rejections.chord_limit > 0);
         assert!(first
             .provenance
             .iter()
@@ -1213,6 +1263,7 @@ mod tests {
             subdivisions_per_beat: 4,
             minimum_spacing_ms: 0,
             max_notes_per_beat: 4,
+            max_simultaneous_notes: 4,
             density_envelope: vec![],
             chord_probability: 0.0,
             hold_probability: 0.0,
