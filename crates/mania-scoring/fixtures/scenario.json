@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "chart": {
+    "schema_version": 1,
+    "lanes": 2,
+    "objects": [
+      { "id": 1, "lane": 0, "start_ms": 100, "end_ms": 200 },
+      { "id": 2, "lane": 1, "start_ms": 100, "end_ms": null },
+      { "id": 3, "lane": 0, "start_ms": 300, "end_ms": null }
+    ]
+  },
+  "rules": {
+    "schema_version": 1,
+    "id": "fixture-v1",
+    "windows": { "marvelous_ms": 10, "perfect_ms": 22, "great_ms": 45, "good_ms": 90, "ok_ms": 135 },
+    "weights": { "marvelous": 1000, "perfect": 900, "great": 600, "good": 300, "ok": 100 },
+    "miss_weight": 0,
+    "hold_breaks_on_release": true
+  },
+  "events": [
+    { "time_ms": 100, "lane": 0, "kind": "press" },
+    { "time_ms": 100, "lane": 1, "kind": "press" },
+    { "time_ms": 200, "lane": 0, "kind": "release" },
+    { "time_ms": 122, "lane": 1, "kind": "release" },
+    { "time_ms": 322, "lane": 0, "kind": "press" },
+    { "time_ms": 322, "lane": 0, "kind": "press" },
+    { "time_ms": 323, "lane": 0, "kind": "release" },
+    { "time_ms": 350, "lane": 1, "kind": "press" }
+  ]
+}
