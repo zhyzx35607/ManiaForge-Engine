@@ -1,0 +1,15 @@
+[package]
+name = "mania-strain-rating"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mania-parser.workspace = true
+mania-chart-canonicalizer = { path = "../mania-chart-canonicalizer" }
+serde.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "mania-strain-rating"
+path = "src/main.rs"

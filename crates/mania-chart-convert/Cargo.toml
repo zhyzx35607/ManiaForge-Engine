@@ -1,11 +1,11 @@
 [package]
-name = "mania-chart-converter"
+name = "mania-chart-convert"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "mania-chart-converter"
+name = "mania-chart-convert"
 path = "src/main.rs"
 
 [dependencies]

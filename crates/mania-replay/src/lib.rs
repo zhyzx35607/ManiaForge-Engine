@@ -529,19 +529,48 @@ pub fn analyze_with_config(
     }
     let mut cursors = vec![0usize; keys];
     let mut consumed_downs = vec![false; replay.events.len()];
+    // A press may fall within the configured window of multiple same-lane
+    // objects. The analyzer resolves it deterministically by nearest error;
+    // ties go to the earlier chart object and then the earlier replay event.
+    let mut ambiguous_downs = vec![false; replay.events.len()];
+    let mut object_times_by_lane = vec![Vec::new(); keys];
+    for object in &chart.hit_objects {
+        object_times_by_lane[usize::from(object.column)].push(object.time);
+    }
+    for (event_index, event) in replay.events.iter().enumerate() {
+        if event.action != Action::Down {
+            continue;
+        }
+        let lane_times = &object_times_by_lane[usize::from(event.column)];
+        let lower_bound = event.time_ms.saturating_sub(config.windows.ok_ms);
+        let eligible = lane_times
+            .iter()
+            .skip(lane_times.partition_point(|time| *time < lower_bound))
+            .take_while(|time| **time <= event.time_ms.saturating_add(config.windows.ok_ms))
+            .filter(|time| event.time_ms.abs_diff(**time) <= config.windows.ok_ms as u64)
+            .take(2)
+            .count();
+        ambiguous_downs[event_index] = eligible > 1;
+    }
     let mut per_lane: Vec<Vec<ObjectResult>> = vec![Vec::new(); keys];
     let mut objects = Vec::with_capacity(chart.hit_objects.len());
     let mut errors = Vec::new();
     for (index, object) in chart.hit_objects.iter().enumerate() {
         let lane = usize::from(object.column);
-        let candidate = downs[lane]
-            .iter()
-            .enumerate()
-            .skip(cursors[lane])
-            .filter(|(_, (time, _))| time.abs_diff(object.time) <= config.windows.ok_ms as u64)
-            .min_by_key(|(_, (time, _))| (time.abs_diff(object.time), *time));
+        let lane_downs = &downs[lane];
+        let remaining = &lane_downs[cursors[lane]..];
+        let insertion = remaining.partition_point(|(time, _)| *time < object.time);
+        let candidate = [
+            insertion.checked_sub(1),
+            (insertion < remaining.len()).then_some(insertion),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|offset| (cursors[lane] + offset, lane_downs[cursors[lane] + offset]))
+        .filter(|(_, (time, _))| time.abs_diff(object.time) <= config.windows.ok_ms as u64)
+        .min_by_key(|(event_index, (time, _))| (time.abs_diff(object.time), *time, *event_index));
         let (judgment, error_ms, hold_error_ms, hold_completed) =
-            if let Some((lane_event_index, &(time, replay_index))) = candidate {
+            if let Some((lane_event_index, (time, replay_index))) = candidate {
                 cursors[lane] = lane_event_index + 1;
                 consumed_downs[replay_index] = true;
                 let error = time.saturating_sub(object.time);
@@ -614,6 +643,22 @@ pub fn analyze_with_config(
             message: "press did not align with a chart object".into(),
         })
         .collect();
+    diagnostics.extend(
+        replay
+            .events
+            .iter()
+            .enumerate()
+            .filter(|(index, event)| {
+                event.action == Action::Down && ambiguous_downs[*index]
+            })
+            .map(|(event_index, event)| EventDiagnostic {
+                event_index,
+                time_ms: event.time_ms,
+                column: event.column,
+                code: "ambiguous_match".into(),
+                message: "press is within the hit window of multiple objects; nearest error wins, with earlier chart order breaking ties".into(),
+            }),
+    );
     let mut active_press = vec![None; keys];
     for (event_index, event) in replay.events.iter().enumerate() {
         let lane = usize::from(event.column);

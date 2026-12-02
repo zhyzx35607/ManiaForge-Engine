@@ -67,21 +67,16 @@ impl<'a> PcmInput<'a> {
             return Err(AudioError::InvalidConfig("PCM samples must be finite"));
         }
         let mut analyzer = StreamingAnalyzer::new(self.sample_rate, config.clone())?;
+        // Downmix a fixed-size block so memory does not scale with PCM duration.
         let mut mono = Vec::with_capacity(4096);
         for frame in self.samples.chunks_exact(channels) {
-            let clean = |v: &f32| {
-                if v.is_finite() {
-                    v.clamp(-1.0, 1.0)
-                } else {
-                    0.0
-                }
-            };
+            let clean = |v: &f32| v.clamp(-1.0, 1.0);
             mono.push(match self.downmix {
                 Downmix::Average => frame.iter().map(clean).sum::<f32>() / channels as f32,
                 Downmix::Left => clean(&frame[0]),
                 Downmix::Right => clean(&frame[1]),
             });
-            if mono.len() == mono.capacity() {
+            if mono.len() == 4096 {
                 analyzer.push(&mono);
                 mono.clear();
             }
@@ -134,9 +129,17 @@ impl Default for AnalysisConfig {
 pub struct Analysis {
     pub schema_version: u32,
     pub bpm: f64,
+    /// Estimated beat-grid phase in seconds, measured from the start of PCM.
+    pub phase_seconds: f64,
+    /// RMS circular distance of detected onsets from the estimated beat grid.
+    pub phase_uncertainty_seconds: f64,
     pub confidence: f64,
     pub beat_positions: Vec<f64>,
+    /// Beat positions converted to chart milliseconds.
+    pub beat_positions_chart_ms: Vec<f64>,
     pub onsets: Vec<f64>,
+    /// Onset positions converted to chart milliseconds.
+    pub onsets_chart_ms: Vec<f64>,
     pub onset_evidence: Vec<OnsetEvidence>,
     pub tempo_alternatives: Vec<TempoAlternative>,
     pub ambiguity: TempoAmbiguity,
@@ -230,6 +233,22 @@ pub struct StreamingAnalyzer {
     onset_evidence: Vec<OnsetEvidence>,
     exceeded_limit: bool,
     invalid_sample: bool,
+}
+
+impl StreamingAnalyzer {
+    /// Upper bound for analyzer-owned working memory, excluding returned results.
+    pub fn working_memory_bytes(&self) -> usize {
+        (self.frame.capacity()
+            + self.previous_magnitude.capacity()
+            + self.short_frame.capacity()
+            + self.short_previous_magnitude.capacity()
+            + self.short_fft_real.capacity()
+            + self.short_fft_imag.capacity()
+            + self.fft_real.capacity()
+            + self.fft_imag.capacity()
+            + self.flux_history.capacity())
+            * std::mem::size_of::<f32>()
+    }
 }
 
 impl StreamingAnalyzer {
@@ -348,7 +367,7 @@ impl StreamingAnalyzer {
                     self.onsets.push(time);
                     self.onset_evidence.push(OnsetEvidence {
                         time_seconds: time,
-                        spectral_flux: candidate as f64 + short_flux as f64,
+                        spectral_flux: candidate as f64,
                         long_window_flux: long_flux as f64,
                         short_window_flux: short_flux as f64,
                         local_threshold: threshold as f64,
@@ -401,6 +420,9 @@ pub fn analyze(
     sample_rate: u32,
     config: &AnalysisConfig,
 ) -> Result<Analysis, AudioError> {
+    if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate) {
+        return Err(AudioError::InvalidSampleRate);
+    }
     if pcm.len() > MAX_INPUT_FRAMES {
         return Err(AudioError::InvalidConfig("PCM input exceeds frame limit"));
     }
@@ -614,12 +636,30 @@ fn estimate(
     } else {
         (normalized * (0.65 + alternatives_gap * 0.25) * evidence_quality).clamp(0.0, 1.0)
     };
-    let likely_ambiguity = (half_score - best).abs() < 0.08 || (double_score - best).abs() < 0.08;
+    let ambiguity_floor = best * 0.6;
+    let likely_ambiguity = best > 0.0
+        && onsets.len() >= 2
+        && ((half.is_some() && half_score >= ambiguity_floor)
+            || (double.is_some() && double_score >= ambiguity_floor));
     let phase_period = if bpm > 0.0 { 60.0 / bpm } else { 0.0 };
+    let (phase_seconds, phase_uncertainty_seconds) = if phase_period == 0.0 || onsets.is_empty() {
+        (0.0, 0.0)
+    } else {
+        let phase = best_phase(&onsets, phase_period);
+        let residual_square_sum = onsets
+            .iter()
+            .map(|onset| {
+                let residual = (*onset - phase + phase_period / 2.0).rem_euclid(phase_period)
+                    - phase_period / 2.0;
+                residual * residual
+            })
+            .sum::<f64>();
+        (phase, (residual_square_sum / onsets.len() as f64).sqrt())
+    };
     let beat_positions = if phase_period == 0.0 || onsets.is_empty() {
         Vec::new()
     } else {
-        let phase = best_phase(&onsets, phase_period);
+        let phase = phase_seconds;
         let mut beats = Vec::new();
         let mut time = phase;
         while time < duration {
@@ -631,9 +671,16 @@ fn estimate(
         beats
     };
     Analysis {
-        schema_version: 2,
+        schema_version: 3,
         bpm,
+        phase_seconds,
+        phase_uncertainty_seconds,
         confidence,
+        beat_positions_chart_ms: beat_positions
+            .iter()
+            .map(|seconds| seconds * 1000.0)
+            .collect(),
+        onsets_chart_ms: onsets.iter().map(|seconds| seconds * 1000.0).collect(),
         beat_positions,
         onsets,
         onset_evidence,
@@ -712,24 +759,11 @@ fn best_phase_score(onsets: &[f64], period: f64) -> f64 {
 }
 
 fn best_phase(onsets: &[f64], period: f64) -> f64 {
-    let mut best_phase = 0.0;
-    let mut best_score = -1.0;
-    for bin in 0..64 {
-        let phase = period * bin as f64 / 64.0;
-        let score = onsets
-            .iter()
-            .map(|onset| {
-                let distance = ((onset - phase) / period).round();
-                let error = (onset - (phase + distance * period)).abs() / period;
-                (1.0 - error * 4.0).max(0.0)
-            })
-            .sum::<f64>();
-        if score > best_score {
-            best_score = score;
-            best_phase = phase;
-        }
-    }
-    best_phase
+    let (sin_sum, cos_sum) = onsets.iter().fold((0.0, 0.0), |(sin_sum, cos_sum), onset| {
+        let angle = std::f64::consts::TAU * onset.rem_euclid(period) / period;
+        (sin_sum + angle.sin(), cos_sum + angle.cos())
+    });
+    sin_sum.atan2(cos_sum).rem_euclid(std::f64::consts::TAU) * period / std::f64::consts::TAU
 }
 
 #[cfg(test)]
@@ -765,6 +799,15 @@ mod tests {
             assert!((result.bpm - tempo).abs() <= 1.0, "{tempo}: {}", result.bpm);
             assert!(result.confidence > 0.35);
             assert!(!result.beat_positions.is_empty());
+            let period = 60.0 / tempo;
+            let phase_error =
+                (result.phase_seconds - phase + period / 2.0).rem_euclid(period) - period / 2.0;
+            assert!(
+                phase_error.abs() <= 0.08,
+                "{tempo} BPM phase error: {phase_error}"
+            );
+            assert!(result.phase_uncertainty_seconds <= 0.08);
+            assert!((result.beat_positions[0] - result.phase_seconds).abs() < 1e-9);
             let expected_beats = (12.0 - phase) / (60.0 / tempo);
             assert!(
                 (result.onsets.len() as f64 - expected_beats).abs() <= 1.0,
@@ -803,10 +846,15 @@ mod tests {
         )
         .unwrap();
         let json = serde_json::to_value(result).unwrap();
-        assert_eq!(json["schema_version"], 2);
+        assert_eq!(json["schema_version"], 3);
+        assert!(json["phase_uncertainty_seconds"].as_f64().is_some());
         assert!(json["detector"]["window_size"].as_u64().is_some());
         assert!(json["onset_evidence"].as_array().unwrap().len() > 2);
         assert!(json["tempo_alternatives"].as_array().unwrap().len() > 1);
+        assert_eq!(
+            json["onsets_chart_ms"][0].as_f64().unwrap(),
+            json["onsets"][0].as_f64().unwrap() * 1000.0
+        );
         assert!(StreamingAnalyzer::new(
             16_000,
             AnalysisConfig {
@@ -882,5 +930,25 @@ mod tests {
         let noise = clicks(120.0, 0.0, 8.0, 0.04);
         let result = analyze(&noise, 16_000, &AnalysisConfig::default()).unwrap();
         assert!(result.confidence < 0.35, "{}", result.confidence);
+    }
+
+    #[test]
+    fn stream_working_memory_is_independent_of_duration_and_impulses_are_timed() {
+        let mut short = StreamingAnalyzer::new(16_000, AnalysisConfig::default()).unwrap();
+        let mut long = StreamingAnalyzer::new(16_000, AnalysisConfig::default()).unwrap();
+        let scratch = short.working_memory_bytes();
+        short.push(&vec![0.0; 16_000]);
+        long.push(&vec![0.0; 16_000 * 8]);
+        assert_eq!(short.working_memory_bytes(), scratch);
+        assert_eq!(long.working_memory_bytes(), scratch);
+        let pcm = clicks(120.0, 0.0, 8.0, 0.0);
+        let output = analyze(&pcm, 16_000, &AnalysisConfig::default()).unwrap();
+        assert!(output.onsets.len() >= 14);
+        assert!(output.onsets.iter().all(|time| time.is_finite()));
+        assert!(
+            (output.onsets[0] - 0.5).abs() < 0.08,
+            "{}",
+            output.onsets[0]
+        );
     }
 }

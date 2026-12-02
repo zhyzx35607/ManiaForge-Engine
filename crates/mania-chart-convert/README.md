@@ -1,7 +1,7 @@
-# mania-chart-converter
+# mania-chart-convert
 
-`mania-chart-converter` provides a typed interchange boundary between osu!mania `.osu`
-text and the ManiaForge chart model (`version`, key count, supported metadata,
+`mania-chart-convert` provides a typed interchange boundary between osu!mania `.osu`,
+StepMania `.sm` dance-single charts, and the ManiaForge chart model (`version`, key count, supported metadata,
 timing points, and tap/hold objects). osu!mania `Mode: 3` and `CircleSize`
 from 1 through 18 are required. Hit-object `x` is mapped to a zero-based lane
 using the osu!mania lane intervals; taps and holds (including hold end times)
@@ -13,7 +13,12 @@ Malformed records recovered by the underlying parser are also reported.
 The library exposes `import`, `export`, `convert`, `normalize`, and
 `round_trip_diff`. Normalization orders timing points by timestamp (uninherited
 first at ties) and objects by timestamp, lane, end time, then object type.
-The CLI emits JSON for `parse`, `normalize`, `summary`, and `round-trip-diff`. The
+The diagnostic envelope declares `report_version: 1`; this version evolves
+independently from the osu file version stored in the chart.
+The bounded `.sm` adapter supports title, artist, one dance-single note chart, BPM tags,
+and four lane taps and holds. Unsupported tags, note events, chart styles, and BPM changes
+are surfaced as source-line loss diagnostics. Its text parser caps individual lines at 64 KiB
+and note rows at one million. The CLI emits JSON for `parse`, `normalize`, `summary`, and `round-trip-diff`. The
 `convert INPUT --to json` operation emits the normalized canonical chart JSON
 (`version`, `keys`, `lane_geometry`, `metadata`, `timing_points`, `hit_objects`, and
 `provenance`) to stdout or `--output FILE`. Normalized output has an empty
@@ -23,11 +28,11 @@ written to stderr. `--strict` rejects conversions with warning or error
 diagnostics.
 
 ```text
-cargo run -p mania-chart-converter -- parse chart.osu
-cargo run -p mania-chart-converter -- normalize chart.osu --output normalized.json
-cargo run -p mania-chart-converter -- summary chart.osu
-cargo run -p mania-chart-converter -- round-trip-diff chart.osu
-cargo run -p mania-chart-converter -- convert chart.osu --to json --report losses.json
+cargo run -p mania-chart-convert -- parse chart.osu
+cargo run -p mania-chart-convert -- normalize chart.osu --output normalized.json
+cargo run -p mania-chart-convert -- summary chart.osu
+cargo run -p mania-chart-convert -- round-trip-diff chart.osu
+cargo run -p mania-chart-convert -- convert chart.sm --to osu --report losses.json
 ```
 
 The supported osu!mania input subset is `Mode: 3` with 1–18 keys, metadata,

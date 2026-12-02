@@ -39,13 +39,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if output.contains("\"rejections\"") {
         let generated: mania_chart_generator::CandidateOutput = serde_json::from_str(&output)?;
         eprintln!(
-            "generation_ms={:.3} rejections={}",
+            "generation_ms={:.3} events_per_second={:.1} candidates={} accepted={} rejected={} holds={} chords={} output_bytes={} violations={}",
             started.elapsed().as_secs_f64() * 1000.0,
-            generated.rejections.outside_timing
-                + generated.rejections.off_grid
-                + generated.rejections.density
-                + generated.rejections.minimum_spacing
-                + generated.rejections.occupied_lane
+            generated.chart.hit_objects.len() as f64 / started.elapsed().as_secs_f64().max(f64::MIN_POSITIVE),
+            generated.metrics.candidate_count,
+            generated.metrics.accepted_count,
+            generated.metrics.rejected_count,
+            generated.metrics.hold_count,
+            generated.metrics.chord_count,
+            generated.metrics.output_bytes,
+            generated.validation.violations.len(),
         );
     }
     Ok(())

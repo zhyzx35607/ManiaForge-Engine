@@ -61,6 +61,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-chart-convert"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-chart-generator"
 version = "0.1.0"
 dependencies = [
@@ -87,6 +96,7 @@ dependencies = [
  "mania-difficulty",
  "mania-generator",
  "mania-parser",
+ "mania-performance-score",
  "mania-rating",
  "mania-timing",
  "serde",
@@ -155,6 +165,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-pattern-analysis"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-pattern-classifier"
 version = "0.1.0"
 dependencies = [
@@ -168,6 +187,25 @@ name = "mania-patterns"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-performance"
+version = "0.1.0"
+dependencies = [
+ "mania-difficulty",
+ "mania-parser",
+ "mania-timing",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-performance-score"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
 ]
@@ -214,6 +252,16 @@ dependencies = [
 name = "mania-scroll-analysis"
 version = "0.1.0"
 dependencies = [
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-strain-rating"
+version = "0.1.0"
+dependencies = [
+ "mania-chart-canonicalizer",
  "mania-parser",
  "serde",
  "serde_json",

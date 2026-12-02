@@ -1,4 +1,4 @@
-use mania_chart_converter::{
+use mania_chart_convert::{
     convert, export, import, normalize, round_trip_diff, summarize, Format, LossPolicy, Severity,
 };
 use std::{
@@ -9,7 +9,7 @@ use std::{
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("mania-chart-converter: {error}");
+        eprintln!("mania-chart-convert: {error}");
         std::process::exit(2);
     }
 }
@@ -17,7 +17,7 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
-        return Err("usage: mania-chart-converter detect|validate|parse|normalize|summary|round-trip-diff INPUT [--from osu|json] [--output FILE] [--report FILE] | convert INPUT --to osu|json [--from osu|json] [--strict] [--output FILE] [--report FILE]".into());
+        return Err("usage: mania-chart-convert detect|validate|parse|normalize|summary|round-trip-diff INPUT [--from osu|json|sm] [--output FILE] [--report FILE] | convert INPUT --to osu|json|sm [--from osu|json|sm] [--strict] [--output FILE] [--report FILE]".into());
     }
     let command = args[1].as_str();
     let mut bytes = Vec::new();
@@ -82,10 +82,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let (_, report) = convert(&input, from, to, policy)?;
             let mut canonical = report.chart.clone();
             canonical.normalize();
-            let output = match to {
-                Format::Json => export(&canonical, to)?,
-                Format::Osu => export(&canonical, to)?,
-            };
+            let output = export(&canonical, to)?;
             emit(output, &args[3..])?;
             if option(&args[3..], "--report").is_some() {
                 write_report(serde_json::to_string_pretty(&report)?, &args[3..])?;
@@ -135,7 +132,7 @@ mod tests {
         let mut expected = report.chart;
         expected.normalize();
         let output = serde_json::to_string_pretty(&expected).unwrap();
-        let actual: mania_chart_converter::CanonicalChart = serde_json::from_str(&output).unwrap();
+        let actual: mania_chart_convert::CanonicalChart = serde_json::from_str(&output).unwrap();
         assert_eq!(actual, expected);
         assert_eq!(actual.hit_objects.len(), 2);
     }

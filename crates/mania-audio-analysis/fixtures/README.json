@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "fixtures": [
+    {
+      "name": "impulse-train-120bpm",
+      "generator": "mania-audio-analysis synthetic --kind impulse-train --bpm 120 --sample-rate 16000 --seconds 8",
+      "expected_onset_interval_seconds": 0.5,
+      "timing_tolerance_seconds": 0.04
+    },
+    {
+      "name": "tempo-sweep-120-to-150bpm",
+      "generator": "mania-audio-analysis synthetic --kind tempo-sweep --bpm 120 --sample-rate 16000 --seconds 8 --seed 7",
+      "expected_tempo_change_seconds": 4.0,
+      "expected_tempo_before_bpm": 120,
+      "expected_tempo_after_bpm": 150
+    }
+  ],
+  "format": "Generated directly from deterministic PCM; no external audio dataset is used."
+}

@@ -1,5 +1,5 @@
 use mania_audio_analysis::{
-    analyze, AnalysisConfig, ChannelLayout, Downmix, PcmInput, MAX_INPUT_FRAMES,
+    analyze, AnalysisConfig, ChannelLayout, Downmix, PcmInput, StreamingAnalyzer, MAX_INPUT_FRAMES,
 };
 use serde::Deserialize;
 use std::{
@@ -7,6 +7,7 @@ use std::{
     error::Error,
     fs,
     io::{BufReader, Read},
+    time::Instant,
 };
 
 fn main() {
@@ -20,13 +21,31 @@ fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("synthetic") => {
-            let kind = option(&args[2..], "--kind").unwrap_or("click");
+            let kind = option(&args[2..], "--kind").unwrap_or("impulse-train");
             let bpm = parse_option(&args[2..], "--bpm", 120.0f64)?;
             let rate = parse_option(&args[2..], "--sample-rate", 16_000u32)?;
             let seconds = parse_option(&args[2..], "--seconds", 12u32)?;
             let seed = parse_option(&args[2..], "--seed", 7u32)?;
             let signal = synthetic(kind, bpm, rate, seconds, seed)?;
             print_result(&signal, rate)
+        }
+        Some("benchmark") => {
+            let bpm = parse_option(&args[2..], "--bpm", 123.0f64)?;
+            let rate = parse_option(&args[2..], "--sample-rate", 16_000u32)?;
+            let seconds = parse_option(&args[2..], "--seconds", 8u32)?;
+            let signal = synthetic("impulse-train", bpm, rate, seconds, 7)?;
+            let started = Instant::now();
+            let result = analyze(&signal, rate, &AnalysisConfig::default())?;
+            let elapsed = started.elapsed();
+            let sample_count = signal.len();
+            let throughput = sample_count as f64 / elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
+            println!("{}", serde_json::to_string(&serde_json::json!({
+                "schema_version": 1,
+                "fixture": { "kind": "impulse-train", "sample_rate": rate, "samples": sample_count, "seconds": seconds, "target_bpm": bpm },
+                "analysis": result,
+                "benchmark": { "elapsed_seconds": elapsed.as_secs_f64(), "samples_per_second": throughput, "working_memory_bytes": StreamingAnalyzer::new(rate, AnalysisConfig::default())?.working_memory_bytes() }
+            }))?);
+            Ok(())
         }
         Some("pcm-json") => {
             let path = args.get(2).ok_or("pcm-json requires a fixture path")?;
@@ -222,7 +241,8 @@ fn synthetic(
         let mut beat = 0.0f64;
         while beat < count as f64 {
             let time = beat / rate as f64;
-            let tempo = if kind == "change" && time >= seconds as f64 / 2.0 {
+            let tempo = if matches!(kind, "change" | "tempo-sweep") && time >= seconds as f64 / 2.0
+            {
                 bpm * 1.25
             } else {
                 bpm
@@ -237,9 +257,22 @@ fn synthetic(
                 *sample += (-((index - start) as f32) / 18.0).exp() * 0.8;
             }
             beat += 60.0 / tempo * rate as f64;
+            if kind == "ambiguous" {
+                let subdivision = start.saturating_add((30.0 / bpm * rate as f64).round() as usize);
+                if subdivision < count {
+                    for (index, sample) in samples
+                        .iter_mut()
+                        .enumerate()
+                        .skip(subdivision)
+                        .take(60.min(count - subdivision))
+                    {
+                        *sample += (-((index - subdivision) as f32) / 12.0).exp() * 0.32;
+                    }
+                }
+            }
         }
     }
-    if kind == "noise" || kind == "change" {
+    if kind == "noise" || matches!(kind, "change" | "tempo-sweep" | "ambiguous") {
         let level = if kind == "noise" { 0.04 } else { 0.002 };
         for sample in &mut samples {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
