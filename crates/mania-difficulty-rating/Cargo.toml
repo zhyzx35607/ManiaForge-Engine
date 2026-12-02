@@ -1,0 +1,15 @@
+[package]
+name = "mania-difficulty-rating"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mania-chart-canonicalizer = { path = "../mania-chart-canonicalizer" }
+mania-parser.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "mania-difficulty-rating"
+path = "src/main.rs"
