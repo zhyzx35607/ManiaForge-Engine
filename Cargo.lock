@@ -165,6 +165,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-pattern-analysis"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-pattern-classifier"
 version = "0.1.0"
 dependencies = [
