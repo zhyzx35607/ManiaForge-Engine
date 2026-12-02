@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "seed": 2026,
+  "key_count": 4,
+  "subdivisions_per_beat": 4,
+  "minimum_spacing_ms": 90,
+  "max_notes_per_beat": 3,
+  "hold_probability": 0.2,
+  "hold_beats": 1.0,
+  "onsets": [
+    {"time_ms": 0.0, "strength": 1.0},
+    {"time_ms": 0.0, "strength": 0.95},
+    {"time_ms": 0.0, "strength": 0.9},
+    {"time_ms": 0.0, "strength": 0.85},
+    {"time_ms": 249.0, "strength": 0.8},
+    {"time_ms": 500.0, "strength": 0.9},
+    {"time_ms": 751.0, "strength": 0.7},
+    {"time_ms": 1000.0, "strength": 0.9},
+    {"time_ms": 1250.0, "strength": 0.8},
+    {"time_ms": 1500.0, "strength": 0.9},
+    {"time_ms": 1750.0, "strength": 0.8}
+  ],
+  "tempo": {"bpm": 120.0, "confidence": 0.96},
+  "timing": [{"start_ms": 0.0, "end_ms": 2000.0}]
+}

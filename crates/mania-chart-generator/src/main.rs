@@ -1,4 +1,4 @@
-use mania_chart_generator::{generate, GenerationRequest};
+use mania_chart_generator::{generate, generate_candidates, EvidenceRequest, GenerationRequest};
 use std::{
     env, fs,
     io::{self, Read},
@@ -20,11 +20,33 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some(path) => fs::read_to_string(path)?,
     };
-    let request: GenerationRequest = serde_json::from_str(&input)?;
-    if request.schema_version != 1 {
-        return Err("request schema_version must be 1".into());
+    let started = std::time::Instant::now();
+    let value: serde_json::Value = serde_json::from_str(&input)?;
+    let output = if value.get("onsets").is_some() {
+        let request: EvidenceRequest = serde_json::from_value(value)?;
+        if request.schema_version != 1 {
+            return Err("request schema_version must be 1".into());
+        }
+        serde_json::to_string_pretty(&generate_candidates(&request)?)?
+    } else {
+        let request: GenerationRequest = serde_json::from_value(value)?;
+        if request.schema_version != 1 {
+            return Err("request schema_version must be 1".into());
+        }
+        serde_json::to_string_pretty(&generate(&request)?)?
+    };
+    println!("{output}");
+    if output.contains("\"rejections\"") {
+        let generated: mania_chart_generator::CandidateOutput = serde_json::from_str(&output)?;
+        eprintln!(
+            "generation_ms={:.3} rejections={}",
+            started.elapsed().as_secs_f64() * 1000.0,
+            generated.rejections.outside_timing
+                + generated.rejections.off_grid
+                + generated.rejections.density
+                + generated.rejections.minimum_spacing
+                + generated.rejections.occupied_lane
+        );
     }
-    let output = generate(&request)?;
-    println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())
 }

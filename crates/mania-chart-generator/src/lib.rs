@@ -2,6 +2,282 @@ use mania_parser::{Chart, HitObject, Metadata, TimingPoint};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+/// Evidence-driven generation input. Times are absolute milliseconds.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct EvidenceRequest {
+    pub schema_version: u8,
+    pub seed: u64,
+    pub key_count: u8,
+    pub subdivisions_per_beat: u16,
+    pub minimum_spacing_ms: u32,
+    pub max_notes_per_beat: usize,
+    pub hold_probability: f64,
+    pub hold_beats: f64,
+    pub onsets: Vec<OnsetEvidence>,
+    pub tempo: TempoEvidence,
+    pub timing: Vec<TimingEvidence>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct OnsetEvidence {
+    pub time_ms: f64,
+    pub strength: f64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct TempoEvidence {
+    pub bpm: f64,
+    pub confidence: f64,
+}
+
+/// Optional explicit chart bounds and timing offset. Empty timing uses onset bounds.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct TimingEvidence {
+    pub start_ms: f64,
+    pub end_ms: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct EventProvenance {
+    pub onset_index: usize,
+    pub input_time_ms: f64,
+    pub snapped_time_ms: i64,
+    pub strength: f64,
+    pub lane: u8,
+    pub hold: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RejectionDiagnostics {
+    pub outside_timing: usize,
+    pub off_grid: usize,
+    pub density: usize,
+    pub minimum_spacing: usize,
+    pub occupied_lane: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CandidateOutput {
+    pub schema_version: u8,
+    pub algorithm: String,
+    pub seed: u64,
+    pub chart: Chart,
+    pub provenance: Vec<EventProvenance>,
+    pub rejections: RejectionDiagnostics,
+}
+
+/// Generate deterministic candidates by snapping onset evidence to the supplied beat grid.
+pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput, GenerationError> {
+    if request.schema_version != 1
+        || !(1..=18).contains(&request.key_count)
+        || request.subdivisions_per_beat == 0
+        || request.max_notes_per_beat == 0
+        || !request.hold_probability.is_finite()
+        || !(0.0..=1.0).contains(&request.hold_probability)
+        || !request.hold_beats.is_finite()
+        || request.hold_beats < 0.0
+        || !request.tempo.bpm.is_finite()
+        || !(1.0..=1000.0).contains(&request.tempo.bpm)
+        || !request.tempo.confidence.is_finite()
+        || !(0.0..=1.0).contains(&request.tempo.confidence)
+    {
+        return Err(GenerationError::InvalidSpec(
+            "invalid evidence generation settings".into(),
+        ));
+    }
+    if request
+        .onsets
+        .iter()
+        .any(|o| !o.time_ms.is_finite() || !o.strength.is_finite() || o.strength < 0.0)
+    {
+        return Err(GenerationError::InvalidSpec(
+            "onset times and strengths must be finite; strengths must be nonnegative".into(),
+        ));
+    }
+    let beat_ms = 60_000.0 / request.tempo.bpm;
+    let (start, end) = if let Some(t) = request.timing.first() {
+        if !t.start_ms.is_finite()
+            || !t.end_ms.is_finite()
+            || t.end_ms <= t.start_ms
+            || request
+                .timing
+                .iter()
+                .any(|p| !p.start_ms.is_finite() || !p.end_ms.is_finite() || p.end_ms <= p.start_ms)
+        {
+            return Err(GenerationError::InvalidSpec(
+                "timing bounds must be finite and increasing".into(),
+            ));
+        }
+        (t.start_ms, t.end_ms)
+    } else {
+        let lo = request
+            .onsets
+            .iter()
+            .map(|o| o.time_ms)
+            .fold(f64::INFINITY, f64::min);
+        let hi = request
+            .onsets
+            .iter()
+            .map(|o| o.time_ms)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if !lo.is_finite() {
+            return Err(GenerationError::InvalidSpec(
+                "onsets or explicit timing bounds are required".into(),
+            ));
+        }
+        (lo, hi + beat_ms)
+    };
+    let tick_ms = beat_ms / f64::from(request.subdivisions_per_beat);
+    let mut ordered: Vec<(usize, OnsetEvidence)> =
+        request.onsets.iter().copied().enumerate().collect();
+    ordered.sort_by(|a, b| a.1.time_ms.total_cmp(&b.1.time_ms).then(a.0.cmp(&b.0)));
+    let mut output_events = Vec::new();
+    let mut provenance = Vec::new();
+    let mut diagnostics = RejectionDiagnostics::default();
+    let mut beat_loads = std::collections::HashMap::<i64, usize>::new();
+    let mut lane_last = vec![i64::MIN; usize::from(request.key_count)];
+    let mut lane_counts = vec![0usize; usize::from(request.key_count)];
+    let mut rng = Rng(request.seed);
+    for (index, onset) in ordered {
+        if onset.time_ms < start || onset.time_ms >= end {
+            diagnostics.outside_timing += 1;
+            continue;
+        }
+        let relative = (onset.time_ms - start) / tick_ms;
+        let tick = relative.round();
+        if (relative - tick).abs() > 0.45 {
+            diagnostics.off_grid += 1;
+            continue;
+        }
+        let snapped_f = start + tick * tick_ms;
+        if snapped_f < start
+            || snapped_f >= end
+            || snapped_f < i64::MIN as f64
+            || snapped_f > i64::MAX as f64
+        {
+            diagnostics.outside_timing += 1;
+            continue;
+        }
+        let time = snapped_f.round() as i64;
+        let beat = ((snapped_f - start) / beat_ms).floor() as i64;
+        let load = beat_loads.entry(beat).or_default();
+        if *load >= request.max_notes_per_beat {
+            diagnostics.density += 1;
+            continue;
+        }
+        let mut lanes = (0..request.key_count).collect::<Vec<_>>();
+        lanes.sort_by_key(|&lane| (lane_counts[usize::from(lane)], rng.next()));
+        let lane = match lanes.into_iter().find(|&lane| {
+            time > lane_last[usize::from(lane)]
+                && time.saturating_sub(lane_last[usize::from(lane)])
+                    >= i64::from(request.minimum_spacing_ms)
+        }) {
+            Some(lane) => lane,
+            None => {
+                diagnostics.minimum_spacing += 1;
+                continue;
+            }
+        };
+        let hold = request.hold_probability > 0.0
+            && request.hold_beats > 0.0
+            && (rng.next() as f64 / u64::MAX as f64) < request.hold_probability;
+        let end_time = if hold {
+            time.saturating_add((request.hold_beats * beat_ms).round() as i64)
+                .min(end.round() as i64)
+        } else {
+            time
+        };
+        if hold && end_time <= time {
+            diagnostics.occupied_lane += 1;
+            continue;
+        }
+        output_events.push(HitObject {
+            time,
+            end_time,
+            column: lane,
+            is_hold: hold,
+        });
+        provenance.push(EventProvenance {
+            onset_index: index,
+            input_time_ms: onset.time_ms,
+            snapped_time_ms: time,
+            strength: onset.strength,
+            lane,
+            hold,
+        });
+        *load += 1;
+        lane_counts[usize::from(lane)] += 1;
+        lane_last[usize::from(lane)] = end_time;
+    }
+    output_events.sort_by_key(|e| (e.time, e.column));
+    provenance.sort_by_key(|p| (p.snapped_time_ms, p.lane));
+    let chart = Chart {
+        version: 14,
+        keys: request.key_count,
+        metadata: Metadata {
+            title: "Generated Chart".into(),
+            artist: String::new(),
+            creator: "ManiaForge".into(),
+            version: format!("seed-{}", request.seed),
+            source: String::new(),
+        },
+        timing_points: vec![TimingPoint {
+            time: start,
+            beat_length: beat_ms,
+            uninherited: true,
+        }],
+        hit_objects: output_events,
+        warnings: Vec::new(),
+    };
+    validate_candidates(&chart, start, end, request.key_count)?;
+    Ok(CandidateOutput {
+        schema_version: 1,
+        algorithm: "onset-grid-v1".into(),
+        seed: request.seed,
+        chart,
+        provenance,
+        rejections: diagnostics,
+    })
+}
+
+pub fn validate_candidates(
+    chart: &Chart,
+    start_ms: f64,
+    end_ms: f64,
+    key_count: u8,
+) -> Result<(), GenerationError> {
+    if !start_ms.is_finite() || !end_ms.is_finite() || end_ms <= start_ms || chart.keys != key_count
+    {
+        return Err(GenerationError::InvalidChart(
+            "invalid timing bounds or lane count".into(),
+        ));
+    }
+    let mut previous = None;
+    let mut occupied = HashSet::new();
+    for event in &chart.hit_objects {
+        if event.column >= key_count
+            || (event.time as f64) < start_ms
+            || (event.time as f64) >= end_ms
+            || event.end_time < event.time
+            || (event.end_time as f64) > end_ms
+        {
+            return Err(GenerationError::InvalidChart(
+                "event lane or timing is outside bounds".into(),
+            ));
+        }
+        if previous.is_some_and(|p| (event.time, event.column) < p) {
+            return Err(GenerationError::InvalidChart(
+                "events are not ordered by time and lane".into(),
+            ));
+        }
+        previous = Some((event.time, event.column));
+        if !occupied.insert((event.time, event.column)) {
+            return Err(GenerationError::InvalidChart("duplicate lane event".into()));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DensityConstraint {
     pub min: usize,
@@ -380,6 +656,95 @@ mod tests {
         assert!(matches!(
             generate(&request),
             Err(GenerationError::Infeasible(_))
+        ));
+    }
+
+    #[test]
+    fn evidence_candidates_are_seeded_auditable_and_constraint_bounded() {
+        let request = EvidenceRequest {
+            schema_version: 1,
+            seed: 42,
+            key_count: 4,
+            subdivisions_per_beat: 4,
+            minimum_spacing_ms: 80,
+            max_notes_per_beat: 2,
+            hold_probability: 0.5,
+            hold_beats: 1.0,
+            onsets: vec![
+                OnsetEvidence {
+                    time_ms: 0.0,
+                    strength: 1.0,
+                },
+                OnsetEvidence {
+                    time_ms: 125.0,
+                    strength: 0.8,
+                },
+                OnsetEvidence {
+                    time_ms: 250.0,
+                    strength: 0.7,
+                },
+                OnsetEvidence {
+                    time_ms: 375.0,
+                    strength: 0.6,
+                },
+                OnsetEvidence {
+                    time_ms: 500.0,
+                    strength: 0.9,
+                },
+            ],
+            tempo: TempoEvidence {
+                bpm: 120.0,
+                confidence: 0.9,
+            },
+            timing: vec![TimingEvidence {
+                start_ms: 0.0,
+                end_ms: 1000.0,
+            }],
+        };
+        let first = generate_candidates(&request).unwrap();
+        let second = generate_candidates(&request).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&first).unwrap(),
+            serde_json::to_vec(&second).unwrap()
+        );
+        validate_candidates(&first.chart, 0.0, 1000.0, 4).unwrap();
+        assert_eq!(first.chart.hit_objects.len(), first.provenance.len());
+        assert_eq!(first.rejections.density, 2);
+        assert!(first
+            .provenance
+            .iter()
+            .all(|p| p.onset_index < request.onsets.len()));
+    }
+
+    #[test]
+    fn rejects_non_finite_evidence() {
+        let mut request = EvidenceRequest {
+            schema_version: 1,
+            seed: 0,
+            key_count: 4,
+            subdivisions_per_beat: 4,
+            minimum_spacing_ms: 0,
+            max_notes_per_beat: 4,
+            hold_probability: 0.0,
+            hold_beats: 0.0,
+            onsets: vec![OnsetEvidence {
+                time_ms: f64::NAN,
+                strength: 1.0,
+            }],
+            tempo: TempoEvidence {
+                bpm: 120.0,
+                confidence: 1.0,
+            },
+            timing: vec![],
+        };
+        assert!(matches!(
+            generate_candidates(&request),
+            Err(GenerationError::InvalidSpec(_))
+        ));
+        request.onsets.clear();
+        assert!(matches!(
+            generate_candidates(&request),
+            Err(GenerationError::InvalidSpec(_))
         ));
     }
 }
