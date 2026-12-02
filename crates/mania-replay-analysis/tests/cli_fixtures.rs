@@ -57,3 +57,42 @@ fn cli_accounts_for_hold_tail_and_missed_object() {
     assert_eq!(report["notes"][0]["hold_completed"], true);
     assert_eq!(report["notes"][0]["hold_error_ms"], 5);
 }
+
+#[test]
+fn generated_cli_cases_are_deterministic_and_malformed_input_is_localized() {
+    let binary = env!("CARGO_BIN_EXE_mania-replay-analysis");
+    for (mode, expected_great, expected_miss) in
+        [("perfect", 8, 0), ("offset", 8, 0), ("miss", 0, 8)]
+    {
+        let run = || {
+            Command::new(binary)
+                .args(["analyze-fixture", mode, "8"])
+                .output()
+                .expect("run generated analyzer fixture")
+        };
+        let first = run();
+        let second = run();
+        assert!(first.status.success());
+        assert_eq!(first.stdout, second.stdout, "{mode} output changed");
+        let report: Value = serde_json::from_slice(&first.stdout).unwrap();
+        assert_eq!(report["counts"]["great"], expected_great);
+        assert_eq!(report["counts"]["miss"], expected_miss);
+    }
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let unique = format!("{}-{}", std::process::id(), "malformed");
+    let chart_path = std::env::temp_dir().join(format!("mania-chart-{unique}.json"));
+    let replay_path = std::env::temp_dir().join(format!("mania-replay-{unique}.json"));
+    std::fs::copy(root.join("fixtures/chart.json"), &chart_path).unwrap();
+    std::fs::write(&replay_path, r#"{"keys":4,"events":["bad"]}"#).unwrap();
+    let output = Command::new(binary)
+        .arg("analyze")
+        .arg(&chart_path)
+        .arg(&replay_path)
+        .output()
+        .expect("run malformed replay case");
+    let _ = std::fs::remove_file(chart_path);
+    let _ = std::fs::remove_file(replay_path);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("replay:"));
+}
