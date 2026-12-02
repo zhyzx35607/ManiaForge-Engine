@@ -1,0 +1,72 @@
+use mania_replay_analyzer::{
+    analyze_with_config, parse_chart_json, parse_replay_json, Action, AnalysisConfig, JsonChart,
+    JsonObject, Replay, ReplayEvent,
+};
+use std::{env, fs, process::ExitCode};
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(output) => {
+            println!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("mania-replay-analyzer: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<String, Box<dyn std::error::Error>> {
+    let args: Vec<String> = env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("analyze") if args.len() == 4 => {
+            let chart = parse_chart_json(&fs::read(&args[2])?)?;
+            let replay = parse_replay_json(&fs::read(&args[3])?)?;
+            let report = analyze_with_config(&chart.into(), &replay, AnalysisConfig::default())?;
+            Ok(serde_json::to_string_pretty(&report)?)
+        }
+        Some("fixture") if args.len() == 4 => {
+            let seed = args[2].parse::<u64>()?;
+            let count = args[3].parse::<usize>()?;
+            if count > 100_000 {
+                return Err("fixture object count must be at most 100000".into());
+            }
+            Ok(serde_json::to_string_pretty(&fixture(seed, count))?)
+        }
+        _ => Err(
+            "usage: mania-replay-analyzer analyze CHART.json REPLAY.json | fixture SEED OBJECTS"
+                .into(),
+        ),
+    }
+}
+
+fn fixture(seed: u64, count: usize) -> serde_json::Value {
+    let mut state = seed;
+    let mut objects = Vec::with_capacity(count);
+    let mut events = Vec::with_capacity(count.saturating_mul(2));
+    for index in 0..count {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let time_ms = index as i64 * 180 + 500;
+        let column = ((state >> 32) % 4) as u8;
+        let offset = ((state >> 16) % 31) as i64 - 15;
+        objects.push(JsonObject {
+            time_ms,
+            column,
+            end_time_ms: None,
+        });
+        events.push(ReplayEvent {
+            time_ms: time_ms + offset,
+            column,
+            action: Action::Down,
+        });
+        events.push(ReplayEvent {
+            time_ms: time_ms + offset,
+            column,
+            action: Action::Up,
+        });
+    }
+    serde_json::json!({"chart": JsonChart { keys: 4, objects }, "replay": Replay { keys: 4, events }})
+}

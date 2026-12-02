@@ -1,4 +1,6 @@
-use mania_audio_analysis::{analyze, AnalysisConfig, MAX_INPUT_FRAMES};
+use mania_audio_analysis::{
+    analyze, AnalysisConfig, ChannelLayout, Downmix, PcmInput, MAX_INPUT_FRAMES,
+};
 use serde::Deserialize;
 use std::{env, error::Error, fs};
 
@@ -26,7 +28,58 @@ fn run() -> Result<(), Box<dyn Error>> {
             let fixture: PcmFixture = serde_json::from_slice(&fs::read(path)?)?;
             print_result(&fixture.samples, fixture.sample_rate)
         }
-        _ => Err("usage: mania-audio-analysis synthetic [--kind click|change|silence|noise] [--bpm N] [--sample-rate HZ] [--seconds N] [--seed N] | pcm-json FILE".into()),
+        Some("raw-f32le") => {
+            let path = args.get(2).ok_or("raw-f32le requires a file")?;
+            let rate = parse_option(&args[3..], "--sample-rate", 16_000u32)?;
+            let channels = parse_option(&args[3..], "--channels", 1u8)?;
+            let downmix = match option(&args[3..], "--downmix").unwrap_or("average") {
+                "average" => Downmix::Average,
+                "left" => Downmix::Left,
+                "right" => Downmix::Right,
+                _ => return Err("downmix must be average, left, or right".into()),
+            };
+            if !(1..=2).contains(&channels) {
+                return Err("channels must be 1 or 2".into());
+            }
+            let sample_limit = MAX_INPUT_FRAMES
+                .checked_mul(channels as usize)
+                .and_then(|frames| frames.checked_mul(4))
+                .ok_or("raw PCM limit overflow")? as u64;
+            if fs::metadata(path)?.len() > sample_limit {
+                return Err("raw PCM exceeds frame limit".into());
+            }
+            let bytes = fs::read(path)?;
+            if bytes.len() % 4 != 0 {
+                return Err("raw PCM must have whole f32 samples and fit the input limit".into());
+            }
+            let (samples, _) = bytes.as_chunks::<4>();
+            let samples: Vec<f32> = samples.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect();
+            print_input(&samples, rate, channels, downmix)
+        }
+        Some("wav") => {
+            let path = args.get(2).ok_or("wav requires a file")?;
+            let downmix = match option(&args[3..], "--downmix").unwrap_or("average") {
+                "average" => Downmix::Average,
+                "left" => Downmix::Left,
+                "right" => Downmix::Right,
+                _ => return Err("downmix must be average, left, or right".into()),
+            };
+            let mut reader = hound::WavReader::open(path)?;
+            let spec = reader.spec();
+            if !(1..=2).contains(&spec.channels) { return Err("WAV must be mono or stereo".into()); }
+            if reader.duration() as usize > MAX_INPUT_FRAMES { return Err("WAV exceeds frame limit".into()); }
+            let mut samples = Vec::new();
+            match spec.sample_format {
+                hound::SampleFormat::Float => for sample in reader.samples::<f32>() { samples.push(sample?); },
+                hound::SampleFormat::Int => {
+                    let scale = 2_f32.powi(spec.bits_per_sample as i32 - 1);
+                    for sample in reader.samples::<i32>() { samples.push(sample? as f32 / scale); }
+                }
+            }
+            if samples.len() / spec.channels as usize > MAX_INPUT_FRAMES { return Err("WAV exceeds frame limit".into()); }
+            print_input(&samples, spec.sample_rate, spec.channels as u8, downmix)
+        }
+        _ => Err("usage: mania-audio-analysis synthetic [--kind click|change|silence|noise] [--bpm N] [--sample-rate HZ] [--seconds N] [--seed N] | pcm-json FILE | wav FILE.wav [--downmix average|left|right] | raw-f32le FILE --sample-rate HZ [--channels 1|2]".into()),
     }
 }
 
@@ -35,6 +88,28 @@ fn print_result(samples: &[f32], sample_rate: u32) -> Result<(), Box<dyn Error>>
         return Err("PCM must contain between 1 and MAX_INPUT_FRAMES samples".into());
     }
     let result = analyze(samples, sample_rate, &AnalysisConfig::default())?;
+    println!("{}", serde_json::to_string(&result)?);
+    Ok(())
+}
+
+fn print_input(
+    samples: &[f32],
+    sample_rate: u32,
+    channels: u8,
+    downmix: Downmix,
+) -> Result<(), Box<dyn Error>> {
+    let layout = match channels {
+        1 => ChannelLayout::Mono,
+        2 => ChannelLayout::Stereo,
+        _ => return Err("channels must be 1 or 2".into()),
+    };
+    let result = PcmInput {
+        samples,
+        sample_rate,
+        layout,
+        downmix,
+    }
+    .analyze(&AnalysisConfig::default())?;
     println!("{}", serde_json::to_string(&result)?);
     Ok(())
 }

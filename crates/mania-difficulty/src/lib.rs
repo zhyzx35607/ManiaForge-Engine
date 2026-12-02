@@ -4,13 +4,23 @@ use mania_parser::{Chart, HitObject};
 use mania_timing::TimingMap;
 use serde::Serialize;
 
+mod engine;
+mod events;
+pub use engine::{
+    analyze_events, DifficultyReport, EngineConfig, EventStrain, SectionReport, SkillRating,
+    SkillWeights,
+};
+pub use events::{ChartEvent, EventChart};
+
 #[derive(Clone, Debug)]
 pub struct DifficultyConfig {
     pub section_ms: i64,
     pub decay_ms: f64,
-    /// Density, chord load, and jack/repetition weights.
+    /// Density, chord load, and jack/repetition weights (kept compatible with v1 callers).
     pub skill_weights: [f64; 3],
-    /// Relative weight of lane changes between consecutive objects.
+    pub hand_movement_weight: f64,
+    pub hold_weight: f64,
+    /// Relative weight of lane movement between consecutive event groups.
     pub transition_weight: f64,
     pub normalization: f64,
 }
@@ -20,6 +30,8 @@ impl Default for DifficultyConfig {
             section_ms: 400,
             decay_ms: 1000.0,
             skill_weights: [1.0; 3],
+            hand_movement_weight: 1.0,
+            hold_weight: 1.0,
             transition_weight: 1.0,
             normalization: 1.0,
         }
@@ -32,13 +44,22 @@ impl DifficultyConfig {
             || self.decay_ms <= 0.0
             || !self.normalization.is_finite()
             || self.normalization <= 0.0
+            || !self.hand_movement_weight.is_finite()
+            || self.hand_movement_weight < 0.0
+            || self.hand_movement_weight > 1_000_000.0
+            || !self.hold_weight.is_finite()
+            || self.hold_weight < 0.0
+            || self.hold_weight > 1_000_000.0
             || !self.transition_weight.is_finite()
             || self.transition_weight < 0.0
+            || self.transition_weight > 1_000_000.0
             || self
                 .skill_weights
                 .iter()
-                .any(|w| !w.is_finite() || *w < 0.0)
-            || self.skill_weights.iter().sum::<f64>() == 0.0
+                .any(|w| !w.is_finite() || *w < 0.0 || *w > 1_000_000.0)
+            || !self.skill_weights.iter().sum::<f64>().is_finite()
+            || self.skill_weights.iter().sum::<f64>() + self.hand_movement_weight + self.hold_weight
+                == 0.0
         {
             return Err("section and decay times and normalization must be positive; skill weights must be finite, nonnegative, and not all zero".into());
         }
@@ -56,15 +77,26 @@ pub struct DifficultyResult {
     pub performance_points: f64,
     pub skills: SkillComponents,
     pub lane_strain: Vec<f64>,
+    pub contributing_events: Vec<ObjectContribution>,
     pub sections: Vec<SectionAttribution>,
+    pub peak_sections: Vec<PeakSection>,
     pub transition_peak: f64,
     pub diagnostics: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct PeakSection {
+    pub skill: &'static str,
+    pub start_time: i64,
+    pub rating: f64,
+    pub note_indices: Vec<usize>,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct SkillComponents {
     pub density: f64,
     pub chord: f64,
+    pub hand_movement: f64,
     pub jack: f64,
+    pub hold: f64,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct SectionAttribution {
@@ -72,7 +104,9 @@ pub struct SectionAttribution {
     pub object_count: usize,
     pub density: f64,
     pub chord: f64,
+    pub hand_movement: f64,
     pub jack: f64,
+    pub hold: f64,
     pub transition: f64,
     pub dominant_skill: &'static str,
     pub note_indices: Vec<usize>,
@@ -84,7 +118,9 @@ pub struct ObjectContribution {
     pub lane: u8,
     pub density: f64,
     pub chord: f64,
+    pub hand_movement: f64,
     pub jack: f64,
+    pub hold: f64,
     pub transition: f64,
 }
 #[derive(Clone, Debug, Serialize)]
@@ -138,18 +174,29 @@ fn analyze_internal(
             object_count: 0,
             density: 0.0,
             chord: 0.0,
+            hand_movement: 0.0,
             jack: 0.0,
+            hold: 0.0,
             transition: 0.0,
             dominant_skill: "density",
             note_indices: Vec::new(),
         };
-        while at < ordered.len() && ordered[at].1.time < stop {
+        while at < ordered.len() && (ordered[at].1.time < stop || stop == i64::MAX) {
             let time = ordered[at].1.time;
             let mut end = at + 1;
             while end < ordered.len() && ordered[end].1.time == time {
                 end += 1;
             }
             let chord_size = end - at;
+            let lane_center = ordered[at..end]
+                .iter()
+                .map(|(_, object)| f64::from(object.column))
+                .sum::<f64>()
+                / chord_size as f64;
+            let movement = previous_lane.map_or(0.0, |previous: f64| {
+                (lane_center - previous).abs() / (lanes.saturating_sub(1).max(1) as f64)
+                    * config.transition_weight
+            });
             let tempo_factor = timing.map_or(1.0, |segments| {
                 let segment = segments
                     .iter()
@@ -171,15 +218,17 @@ fn analyze_internal(
                     0.0
                 };
                 let chord = chord_size.saturating_sub(1) as f64 / lanes as f64;
-                let transition = if previous_lane.is_some_and(|previous| previous != object.column)
-                {
-                    config.transition_weight
+                let transition = movement / chord_size as f64;
+                let hold = if object.is_hold {
+                    ((object.end_time - time) as f64 / config.decay_ms).min(2.0)
                 } else {
                     0.0
                 };
                 section.density += lane_state[lane];
                 section.jack += jack;
                 section.chord += chord;
+                section.hand_movement += transition;
+                section.hold += hold;
                 section.transition += transition;
                 section.note_indices.push(index);
                 contributions.push(ObjectContribution {
@@ -188,12 +237,14 @@ fn analyze_internal(
                     lane: object.column,
                     density: lane_state[lane],
                     chord,
+                    hand_movement: transition,
                     jack,
+                    hold,
                     transition,
                 });
                 lane_last[lane] = Some(time);
-                previous_lane = Some(object.column);
             }
+            previous_lane = Some(lane_center);
             section.object_count += chord_size;
             at = end;
         }
@@ -201,29 +252,43 @@ fn analyze_internal(
         section.density /= norm;
         section.chord /= norm;
         section.jack /= norm;
+        section.hand_movement /= norm;
+        section.hold /= norm;
         section.transition /= norm;
-        section.dominant_skill =
-            if section.chord >= section.density && section.chord >= section.jack {
-                "chord"
-            } else if section.jack >= section.density {
-                "jack"
-            } else {
-                "density"
-            };
+        let candidates = [
+            (section.density, "density"),
+            (section.chord, "chord"),
+            (section.hand_movement, "hand_movement"),
+            (section.jack, "jack"),
+            (section.hold, "hold"),
+        ];
+        section.dominant_skill = candidates
+            .into_iter()
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or("density", |candidate| candidate.1);
         sections.push(section);
     }
-    let peaks = [0, 1, 2].map(|skill| {
+    let peaks = [0, 1, 2, 3, 4].map(|skill| {
         sections
             .iter()
             .map(|section| match skill {
                 0 => section.density,
                 1 => section.chord,
-                _ => section.jack,
+                2 => section.hand_movement,
+                3 => section.jack,
+                _ => section.hold,
             })
             .fold(0.0_f64, f64::max)
     });
-    let values = std::array::from_fn::<_, 3, _>(|index| {
-        peaks[index] * config.skill_weights[index] / config.normalization
+    let weights = [
+        config.skill_weights[0],
+        config.skill_weights[1],
+        config.hand_movement_weight,
+        config.skill_weights[2],
+        config.hold_weight,
+    ];
+    let values = std::array::from_fn::<_, 5, _>(|index| {
+        peaks[index] * weights[index] / config.normalization
     });
     let star_rating = values.iter().map(|value| value * value).sum::<f64>().sqrt();
     Ok(Analysis {
@@ -234,7 +299,9 @@ fn analyze_internal(
         skills: SkillComponents {
             density: values[0],
             chord: values[1],
-            jack: values[2],
+            hand_movement: values[2],
+            jack: values[3],
+            hold: values[4],
         },
         column_strain: lane_state,
         contributions,
@@ -345,7 +412,7 @@ fn validate_chart(chart: &Chart) -> Result<(), String> {
 
 pub fn estimate(chart: &Chart, config: &DifficultyConfig) -> Result<DifficultyResult, String> {
     let analysis = analyze(chart, config)?;
-    Ok(result_from_analysis(analysis))
+    Ok(result_from_analysis(analysis, config))
 }
 
 pub fn estimate_with_timing(
@@ -353,12 +420,13 @@ pub fn estimate_with_timing(
     timing: &TimingMap,
     config: &DifficultyConfig,
 ) -> Result<DifficultyResult, String> {
-    Ok(result_from_analysis(analyze_with_timing(
-        chart, timing, config,
-    )?))
+    Ok(result_from_analysis(
+        analyze_with_timing(chart, timing, config)?,
+        config,
+    ))
 }
 
-fn result_from_analysis(analysis: Analysis) -> DifficultyResult {
+fn result_from_analysis(analysis: Analysis, config: &DifficultyConfig) -> DifficultyResult {
     // Transparent local heuristic; no proprietary calibration or compatibility claim.
     let performance_points =
         analysis.star_rating.powf(2.0) * (1.0 + analysis.objects as f64 / 1500.0).ln_1p();
@@ -374,6 +442,38 @@ fn result_from_analysis(analysis: Analysis) -> DifficultyResult {
         .iter()
         .map(|section| section.transition)
         .fold(0.0_f64, f64::max);
+    let skills = [
+        ("density", analysis.skills.density, 0),
+        ("chord", analysis.skills.chord, 1),
+        ("hand_movement", analysis.skills.hand_movement, 2),
+        ("jack", analysis.skills.jack, 3),
+        ("hold", analysis.skills.hold, 4),
+    ];
+    let peak_sections = skills
+        .into_iter()
+        .filter_map(|(skill, rating, component_index)| {
+            analysis
+                .sections
+                .iter()
+                .filter(|section| section.object_count > 0)
+                .max_by(|a, b| section_skill(a, skill).total_cmp(&section_skill(b, skill)))
+                .map(|section| PeakSection {
+                    skill,
+                    start_time: section.start_time,
+                    rating: section_skill(section, skill)
+                        * [
+                            config.skill_weights[0],
+                            config.skill_weights[1],
+                            config.hand_movement_weight,
+                            config.skill_weights[2],
+                            config.hold_weight,
+                        ][component_index]
+                        / config.normalization,
+                    note_indices: section.note_indices.clone(),
+                })
+                .filter(|_| rating > 0.0)
+        })
+        .collect();
     DifficultyResult {
         schema_version: 1,
         algorithm: analysis.algorithm,
@@ -383,9 +483,22 @@ fn result_from_analysis(analysis: Analysis) -> DifficultyResult {
         performance_points,
         skills: analysis.skills,
         lane_strain: analysis.column_strain,
+        contributing_events: analysis.contributions,
         sections: analysis.sections,
+        peak_sections,
         transition_peak,
         diagnostics,
+    }
+}
+
+fn section_skill(section: &SectionAttribution, skill: &str) -> f64 {
+    match skill {
+        "density" => section.density,
+        "chord" => section.chord,
+        "hand_movement" => section.hand_movement,
+        "jack" => section.jack,
+        "hold" => section.hold,
+        _ => 0.0,
     }
 }
 
@@ -509,5 +622,38 @@ mod tests {
         let jack_skill = analyze(&jacks, &cfg).unwrap().skills.jack;
         assert!(jack_skill > alternating_jack);
         assert!(timed.star_rating.is_finite());
+    }
+
+    #[test]
+    fn holds_chords_and_hand_movement_have_separate_attributions() {
+        let mut taps = chart(160);
+        let baseline = analyze(&taps, &DifficultyConfig::default()).unwrap();
+        let movement = baseline.skills.hand_movement;
+        for object in &mut taps.hit_objects {
+            object.is_hold = true;
+            object.end_time = object.time + 500;
+        }
+        let held = analyze(&taps, &DifficultyConfig::default()).unwrap();
+        assert!(held.skills.hold > 0.0);
+        assert_eq!(held.skills.hand_movement, movement);
+        assert!(held.contributions.iter().all(|event| event.hold > 0.0));
+
+        let mut chords = chart(160);
+        for object in &mut chords.hit_objects {
+            object.column %= 2;
+        }
+        for object in &chords.hit_objects.clone() {
+            let mut second = object.clone();
+            second.column += 2;
+            chords.hit_objects.push(second);
+        }
+        assert!(
+            analyze(&chords, &DifficultyConfig::default())
+                .unwrap()
+                .skills
+                .chord
+                > 0.0
+        );
+        assert_eq!(baseline.skills.hold, 0.0);
     }
 }

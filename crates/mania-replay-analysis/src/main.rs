@@ -30,19 +30,23 @@ fn run() -> Result<String, Box<dyn std::error::Error>> {
             let result = analyze_with_config(&chart.into(), &replay, AnalysisConfig::default())?;
             Ok(serde_json::to_string_pretty(&result)?)
         }
-        Some("fixture") if args.len() == 4 => {
-            let seed = args[2].parse::<u64>()?;
-            let count = args[3].parse::<usize>()?;
+        Some("fixture") if args.len() == 5 => {
+            let seed = args[3].parse::<u64>()?;
+            let count = args[4].parse::<usize>()?;
             if count > 100_000 {
                 return Err("fixture object count must be at most 100000".into());
             }
-            Ok(serde_json::to_string_pretty(&fixture(seed, count))?)
+            let mode = args[2].as_str();
+            if !["perfect", "offset", "miss-heavy"].contains(&mode) {
+                return Err("fixture mode must be perfect, offset, or miss-heavy".into());
+            }
+            Ok(serde_json::to_string_pretty(&fixture(mode, seed, count))?)
         }
-        _ => Err("usage: mania-replay-analysis inspect REPLAY.json | analyze CHART.json REPLAY.json | fixture SEED OBJECTS".into()),
+        _ => Err("usage: mania-replay-analysis inspect REPLAY.json | analyze CHART.json REPLAY.json | fixture perfect|offset|miss-heavy SEED OBJECTS".into()),
     }
 }
 
-fn fixture(seed: u64, count: usize) -> serde_json::Value {
+fn fixture(mode: &str, seed: u64, count: usize) -> serde_json::Value {
     use mania_replay_analysis::{Action, JsonObject, Replay, ReplayEvent};
     let mut state = seed;
     let mut objects = Vec::with_capacity(count);
@@ -53,22 +57,28 @@ fn fixture(seed: u64, count: usize) -> serde_json::Value {
             .wrapping_add(1442695040888963407);
         let time_ms = index as i64 * 180 + 500;
         let column = ((state >> 32) % 4) as u8;
-        let offset = ((state >> 16) % 31) as i64 - 15;
+        let offset = match mode {
+            "perfect" => 0,
+            "offset" => 8,
+            _ => 0,
+        };
         objects.push(JsonObject {
             time_ms,
             column,
             end_time_ms: None,
         });
-        events.push(ReplayEvent {
-            time_ms: time_ms + offset,
-            column,
-            action: Action::Down,
-        });
-        events.push(ReplayEvent {
-            time_ms: time_ms + offset,
-            column,
-            action: Action::Up,
-        });
+        if mode != "miss-heavy" || index % 4 == 0 {
+            events.push(ReplayEvent {
+                time_ms: time_ms + offset,
+                column,
+                action: Action::Down,
+            });
+            events.push(ReplayEvent {
+                time_ms: time_ms + offset,
+                column,
+                action: Action::Up,
+            });
+        }
     }
     serde_json::json!({"chart":{"keys":4,"objects":objects},"replay":Replay{keys:4,events}})
 }

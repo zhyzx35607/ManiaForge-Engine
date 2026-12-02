@@ -616,7 +616,7 @@ pub fn analyze_with_config(
         match event.action {
             Action::Down => active_press[lane] = Some(event_index),
             Action::Up => {
-                if active_press[lane].is_some_and(|press_index| !consumed_downs[press_index]) {
+                if active_press[lane].is_none() {
                     diagnostics.push(EventDiagnostic {
                         event_index,
                         time_ms: event.time_ms,

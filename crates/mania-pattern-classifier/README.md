@@ -1,0 +1,25 @@
+# mania-pattern-classifier
+
+Deterministic, rule-based segmentation of osu!mania charts. Run `cargo run -p mania-pattern-classifier -- classify chart.osu` or pipe chart JSON with `classify -`. Output is a stable JSON classification containing event ranges, typed labels, feature evidence, and section fingerprints. `compare HASH_A HASH_B` compares fingerprint strings.
+
+Fingerprint semantics v1 remove absolute start offset, rank lanes by ascending source lane identifier, and retain relative millisecond gaps, hold durations, and hold status. Thus lane renaming preserves fingerprints when it preserves event lane relationships. Timing is not tempo-normalized: proportional timing changes produce different fingerprints. The hash is versioned FNV-1a 64-bit; it is a compact structural identifier, not a cryptographic digest.
+
+For temporal evidence on typed lane events, use `analyze INPUT.json` with an input document shaped as follows:
+
+```json
+{
+  "schema_version": 1,
+  "chart": {
+    "keys": 4,
+    "events": [
+      { "time_ms": 0, "lane": 0 },
+      { "time_ms": 125, "lane": 1 },
+      { "time_ms": 250, "lane": 0 }
+    ]
+  }
+}
+```
+
+This command returns versioned features and evidence intervals for streams, jacks, rolls, and hand changes. Event times use integer milliseconds and lanes are zero-based.
+
+For occupancy, onset-spacing, chord, lane-repetition, stream, jack, and hand-alternation classifications over fixed event windows, run `cargo run -p mania-pattern-classifier -- windowed chart.json`. The windowed report uses schema version 1, includes evidence with each label, merges adjacent compatible windows, and marks ambiguous or low-confidence segments. `windowed -` reads canonical chart JSON from standard input.

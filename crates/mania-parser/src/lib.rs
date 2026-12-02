@@ -33,6 +33,7 @@ pub struct HitObject {
     pub is_hold: bool,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Chart {
     pub version: u8,
     pub keys: u8,

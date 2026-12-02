@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "seed": 8128,
+  "spec": {
+    "schema_version": 1,
+    "key_count": 4,
+    "bpm": 120.0,
+    "start_ms": 0,
+    "duration_beats": 4,
+    "subdivisions_per_beat": 4,
+    "max_chord_size": 2,
+    "density_per_beat": {"min": 1, "max": 3},
+    "motifs": [
+      {"name": "pulse", "steps": [{"subdivision_tick": 0, "chord_size": 1}]},
+      {"name": "offbeat", "steps": [{"subdivision_tick": 2, "chord_size": 1}]}
+    ]
+  }
+}

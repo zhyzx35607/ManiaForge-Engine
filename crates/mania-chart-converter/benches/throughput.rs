@@ -1,4 +1,4 @@
-use mania_chart_convert::{convert, Format, LossPolicy};
+use mania_chart_converter::{convert, Format, LossPolicy};
 use std::time::Instant;
 
 fn main() {

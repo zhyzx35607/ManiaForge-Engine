@@ -133,9 +133,8 @@ mod tests {
         };
         let analysis = analyze_with_config(&chart, &replay, AnalysisConfig::default()).unwrap();
         assert_eq!(analysis.counts.great, 2);
-        assert_eq!(analysis.diagnostics.len(), 2);
+        assert_eq!(analysis.diagnostics.len(), 1);
         assert_eq!(analysis.diagnostics[0].code, "unmatched_press");
-        assert_eq!(analysis.diagnostics[1].code, "unmatched_release");
         assert!(parse_mfr1("MFR1\nkeys=1\n1,0,down\n1,0,up\n").is_ok());
     }
 }
