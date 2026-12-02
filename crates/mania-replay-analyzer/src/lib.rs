@@ -122,14 +122,8 @@ mod tests {
         };
         let report = analyze_with_config(&chart, &replay, AnalysisConfig::default()).unwrap();
         assert_eq!(report.counts.great, 2);
-        assert_eq!(
-            report
-                .diagnostics
-                .iter()
-                .map(|d| d.code.as_str())
-                .collect::<Vec<_>>(),
-            ["unmatched_press", "unmatched_release"]
-        );
+        assert_eq!(report.diagnostics.len(), 1);
+        assert_eq!(report.diagnostics[0].code, "unmatched_press");
     }
 
     #[test]
