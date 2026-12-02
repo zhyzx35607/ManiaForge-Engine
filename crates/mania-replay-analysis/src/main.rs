@@ -26,7 +26,12 @@ fn run() -> Result<String, Box<dyn std::error::Error>> {
         }
         Some("analyze") if args.len() == 4 => {
             let chart = parse_chart_json(&fs::read(&args[2])?)?;
-            let replay = parse_replay_json(&fs::read(&args[3])?)?;
+            let replay_bytes = fs::read(&args[3])?;
+            let replay = if args[3].ends_with(".mfr") {
+                mania_replay_analysis::parse_mfr1(std::str::from_utf8(&replay_bytes)?)?
+            } else {
+                parse_replay_json(&replay_bytes)?
+            };
             let result = analyze_with_config(&chart.into(), &replay, AnalysisConfig::default())?;
             Ok(serde_json::to_string_pretty(&result)?)
         }
@@ -42,7 +47,7 @@ fn run() -> Result<String, Box<dyn std::error::Error>> {
             }
             Ok(serde_json::to_string_pretty(&fixture(mode, seed, count))?)
         }
-        _ => Err("usage: mania-replay-analysis inspect REPLAY.json | analyze CHART.json REPLAY.json | fixture perfect|offset|miss-heavy SEED OBJECTS".into()),
+        _ => Err("usage: mania-replay-analysis inspect REPLAY.json | analyze CHART.json REPLAY.json|REPLAY.mfr | fixture perfect|offset|miss-heavy SEED OBJECTS".into()),
     }
 }
 

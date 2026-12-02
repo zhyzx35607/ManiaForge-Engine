@@ -1,0 +1,12 @@
+# MFR1 replay input, timestamps are integer milliseconds from chart start.
+# Equal-time events retain file order. Columns are zero-based.
+MFR1
+keys=2
+100,0,down
+100,0,up
+205,1,down
+210,1,up
+300,0,down
+300,0,up
+500,1,down
+500,1,up

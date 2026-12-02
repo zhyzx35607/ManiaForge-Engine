@@ -4,7 +4,6 @@ pub use mania_replay::*;
 use std::fmt;
 
 pub const MAX_JSON_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_MALFORMED_RECORDS: usize = 100;
 
 #[derive(Debug)]
 pub struct BoundedParseError(pub String);
@@ -48,6 +47,27 @@ pub fn parse_chart_json(input: &[u8]) -> Result<JsonChart, BoundedParseError> {
         return Err(BoundedParseError(format!(
             "chart exceeds {MAX_REPLAY_EVENTS} object limit"
         )));
+    }
+    if !(1..=18).contains(&chart.keys) {
+        return Err(BoundedParseError(
+            "key count must be between 1 and 18".into(),
+        ));
+    }
+    if chart.objects.iter().any(|object| {
+        object.column >= chart.keys || object.end_time_ms.is_some_and(|end| end < object.time_ms)
+    }) {
+        return Err(BoundedParseError(
+            "chart contains invalid lane or hold timing".into(),
+        ));
+    }
+    if chart
+        .objects
+        .windows(2)
+        .any(|pair| pair[0].time_ms > pair[1].time_ms)
+    {
+        return Err(BoundedParseError(
+            "chart objects must be time-ordered".into(),
+        ));
     }
     Ok(chart)
 }
@@ -136,5 +156,58 @@ mod tests {
         assert_eq!(analysis.diagnostics.len(), 1);
         assert_eq!(analysis.diagnostics[0].code, "unmatched_press");
         assert!(parse_mfr1("MFR1\nkeys=1\n1,0,down\n1,0,up\n").is_ok());
+        assert!(parse_replay_json(br#"{"keys":1,"events":[{"time_ms":1,"column":0,"action":"down"},{"time_ms":1,"column":0,"action":"down"}]}"#).is_err());
+        assert!(parse_mfr1("MFR1\nkeys=1\n2,0,down\n1,0,up\n").is_err());
+    }
+
+    #[test]
+    fn hold_uses_its_own_release_and_each_press_is_consumed_once() {
+        let chart = Chart {
+            keys: 1,
+            hit_objects: vec![
+                HitObject {
+                    time: 100,
+                    end_time: 300,
+                    column: 0,
+                    is_hold: true,
+                },
+                HitObject {
+                    time: 400,
+                    end_time: 400,
+                    column: 0,
+                    is_hold: false,
+                },
+            ],
+            ..Chart::default()
+        };
+        let replay = Replay {
+            keys: 1,
+            events: vec![
+                ReplayEvent {
+                    time_ms: 100,
+                    column: 0,
+                    action: Action::Down,
+                },
+                ReplayEvent {
+                    time_ms: 200,
+                    column: 0,
+                    action: Action::Up,
+                },
+                ReplayEvent {
+                    time_ms: 400,
+                    column: 0,
+                    action: Action::Down,
+                },
+                ReplayEvent {
+                    time_ms: 400,
+                    column: 0,
+                    action: Action::Up,
+                },
+            ],
+        };
+        let report = analyze_with_config(&chart, &replay, AnalysisConfig::default()).unwrap();
+        assert_eq!(report.objects[0].hold_completed, Some(false));
+        assert_eq!(report.objects[1].judgment, Judgment::Great);
+        assert_eq!(report.diagnostics.len(), 0);
     }
 }

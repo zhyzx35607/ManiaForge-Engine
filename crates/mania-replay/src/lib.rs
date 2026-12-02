@@ -6,7 +6,7 @@ use std::{fmt, str::FromStr};
 pub const MAX_REPLAY_INPUT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_REPLAY_EVENTS: usize = 1_000_000;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Down,
@@ -33,12 +33,16 @@ impl Replay {
             return Err("key count must be between 1 and 18".into());
         }
         let mut held = vec![false; usize::from(self.keys)];
+        let mut seen = std::collections::HashSet::new();
         for (index, event) in self.events.iter().enumerate() {
             if event.column >= self.keys {
                 return Err(format!("event {index} has invalid lane"));
             }
             if index > 0 && event.time_ms < self.events[index - 1].time_ms {
                 return Err("replay events must be time-ordered".into());
+            }
+            if !seen.insert((event.time_ms, event.column, event.action)) {
+                return Err(format!("event {index} duplicates an earlier event"));
             }
             let state = &mut held[usize::from(event.column)];
             match event.action {
@@ -498,13 +502,16 @@ pub fn analyze_with_config(
     validate(chart, replay, config)?;
     let keys = usize::from(replay.keys);
     let mut downs: Vec<Vec<(i64, usize)>> = vec![Vec::new(); keys];
-    let mut releases: Vec<Vec<i64>> = vec![Vec::new(); keys];
-    let mut held_since = vec![None; keys];
+    let mut press_release = vec![None; replay.events.len()];
+    let mut held_since: Vec<Option<(i64, usize)>> = vec![None; keys];
     for (event_index, event) in replay.events.iter().enumerate() {
         let lane = usize::from(event.column);
         match event.action {
             Action::Down => {
-                if held_since[lane].replace(event.time_ms).is_some() {
+                if held_since[lane]
+                    .replace((event.time_ms, event_index))
+                    .is_some()
+                {
                     return Err(format!(
                         "key {} pressed twice without release",
                         event.column
@@ -513,10 +520,10 @@ pub fn analyze_with_config(
                 downs[lane].push((event.time_ms, event_index));
             }
             Action::Up => {
-                if held_since[lane].take().is_none() {
+                let Some((_, press_index)) = held_since[lane].take() else {
                     return Err(format!("key {} released without press", event.column));
-                }
-                releases[lane].push(event.time_ms);
+                };
+                press_release[press_index] = Some(event.time_ms);
             }
         }
     }
@@ -548,10 +555,7 @@ pub fn analyze_with_config(
                     Judgment::Ok
                 };
                 let (tail_error, completed) = if object.is_hold {
-                    let release = releases[lane]
-                        .iter()
-                        .copied()
-                        .find(|release| *release >= time.max(object.end_time));
+                    let release = press_release[replay_index];
                     match release {
                         Some(release) => (
                             Some(release.saturating_sub(object.end_time)),
