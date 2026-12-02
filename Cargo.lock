@@ -52,6 +52,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-beatgrid-alignment"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-chart-canonicalizer"
 version = "0.1.0"
 dependencies = [
