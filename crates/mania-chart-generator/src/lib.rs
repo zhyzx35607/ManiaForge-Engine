@@ -208,7 +208,6 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
     let mut beat_loads = std::collections::HashMap::<i64, usize>::new();
     let mut lane_available = vec![i64::MIN; usize::from(request.key_count)];
     let mut lane_counts = vec![0usize; usize::from(request.key_count)];
-    let mut lane_repeats = vec![0usize; usize::from(request.key_count)];
     let mut prior_lane: Option<u8> = None;
     let mut hand_load = [0usize; 2];
     let mut last_assigned_lane: Option<u8> = None;
@@ -329,11 +328,6 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         *timestamp_loads.entry(time).or_default() += 1;
         lane_counts[usize::from(lane)] += 1;
         hand_load[usize::from(lane >= request.key_count.div_ceil(2))] += 1;
-        lane_repeats[usize::from(lane)] = if prior_lane == Some(lane) {
-            lane_repeats[usize::from(lane)] + 1
-        } else {
-            1
-        };
         prior_lane = Some(lane);
         last_run = if last_assigned_lane == Some(lane) {
             last_run + 1
@@ -377,7 +371,6 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
                     });
                     lane_counts[usize::from(chord_lane)] += 1;
                     hand_load[usize::from(chord_lane >= request.key_count.div_ceil(2))] += 1;
-                    lane_repeats[usize::from(chord_lane)] = 1;
                     provenance.push(EventProvenance {
                         onset_index: index,
                         input_time_ms: onset.time_ms,
@@ -537,17 +530,14 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
             })
             .count();
     }
-    let rejected_count = diagnostics.outside_timing
-        + diagnostics.off_grid
-        + diagnostics.density
-        + diagnostics.minimum_spacing
-        + diagnostics.occupied_lane
-        + diagnostics.chord_limit;
-    let rejected_count = rejected_count
-        + diagnostics.hand_transition
-        + diagnostics.lane_repetition
-        + diagnostics.hand_balance
-        + diagnostics.simultaneous_notes;
+    // Count each rejected onset once. Diagnostic categories can overlap (for
+    // example, a density-target shortfall and a rejected density candidate).
+    let accepted_onsets = provenance
+        .iter()
+        .map(|event| event.onset_index)
+        .collect::<HashSet<_>>()
+        .len();
+    let rejected_count = request.onsets.len().saturating_sub(accepted_onsets);
     let hold_count = chart
         .hit_objects
         .iter()
@@ -1449,6 +1439,7 @@ mod tests {
         );
         validate_candidates(&first.chart, 0.0, 1000.0, 4).unwrap();
         assert_eq!(first.chart.hit_objects.len(), first.provenance.len());
+        assert_eq!(first.metrics.rejected_count, 2);
         assert_eq!(first.rejections.density, 2);
         assert_eq!(first.metrics.lane_utilization.iter().sum::<usize>(), 3);
         assert_eq!(first.metrics.peak_notes_per_beat, 2);
@@ -1476,6 +1467,55 @@ mod tests {
         assert_eq!(first.seed, request.seed);
         assert!(first.validation.violations.is_empty());
         assert_eq!(first.validation.hand_balance, first.metrics.hand_balance);
+    }
+
+    #[test]
+    fn committed_onset_fixture_cli_output_is_byte_stable_and_valid() {
+        let input = include_str!("../fixtures/onsets.json");
+        let request: EvidenceRequest = serde_json::from_str(input).unwrap();
+        let first = generate_candidates(&request).unwrap();
+        let second = generate_candidates(&request).unwrap();
+        let first_bytes = serde_json::to_vec_pretty(&first).unwrap();
+        let second_bytes = serde_json::to_vec_pretty(&second).unwrap();
+        assert_eq!(first_bytes, second_bytes);
+        validate_candidates(
+            &first.chart,
+            request.timing[0].start_ms,
+            request.timing[0].end_ms,
+            request.key_count,
+        )
+        .unwrap();
+        assert!(first.validation.violations.is_empty());
+        assert_eq!(first.seed, request.seed);
+        let beat_ms = 60_000.0 / request.tempo.bpm;
+        let mut beat_loads = std::collections::HashMap::<i64, usize>::new();
+        let mut timestamp_loads = std::collections::HashMap::<i64, usize>::new();
+        let mut lane_last = vec![None; usize::from(request.key_count)];
+        let mut hand_load = [0usize; 2];
+        for event in &first.chart.hit_objects {
+            *beat_loads
+                .entry((event.time as f64 / beat_ms).floor() as i64)
+                .or_default() += 1;
+            *timestamp_loads.entry(event.time).or_default() += 1;
+            let lane = usize::from(event.column);
+            if let Some(previous) = lane_last[lane] {
+                assert!(event.time - previous >= i64::from(request.minimum_spacing_ms));
+            }
+            lane_last[lane] = Some(event.end_time + i64::from(request.minimum_spacing_ms));
+            hand_load[usize::from(event.column >= request.key_count.div_ceil(2))] += 1;
+        }
+        for (beat, count) in beat_loads {
+            assert!(count <= request.density_envelope[beat as usize]);
+        }
+        let simultaneous_limit = if request.max_simultaneous_notes == 0 {
+            usize::from(request.key_count)
+        } else {
+            request.max_simultaneous_notes
+        };
+        assert!(timestamp_loads
+            .values()
+            .all(|count| *count <= simultaneous_limit));
+        assert!(hand_load[0].abs_diff(hand_load[1]) <= request.hand_balance_tolerance.unwrap());
     }
 
     #[test]
