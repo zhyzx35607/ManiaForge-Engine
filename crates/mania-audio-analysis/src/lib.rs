@@ -8,6 +8,8 @@ use std::fmt;
 
 pub const MAX_INPUT_FRAMES: usize = 100_000_000;
 pub const MAX_ONSETS: usize = 1_000_000;
+/// Maximum accepted signal duration: ten minutes.
+pub const MAX_DURATION_SECONDS: u32 = 600;
 /// Supported PCM rates are 8 kHz through 192 kHz.
 pub const MIN_SAMPLE_RATE: u32 = 8_000;
 pub const MAX_SAMPLE_RATE: u32 = 192_000;
@@ -55,6 +57,14 @@ impl<'a> PcmInput<'a> {
             return Err(AudioError::InvalidConfig(
                 "left/right downmix requires stereo input",
             ));
+        }
+        if frames as u64 > self.sample_rate as u64 * MAX_DURATION_SECONDS as u64 {
+            return Err(AudioError::InvalidConfig(
+                "PCM input exceeds duration limit",
+            ));
+        }
+        if self.samples.iter().any(|sample| !sample.is_finite()) {
+            return Err(AudioError::InvalidConfig("PCM samples must be finite"));
         }
         let mut analyzer = StreamingAnalyzer::new(self.sample_rate, config.clone())?;
         let mut mono = Vec::with_capacity(4096);
@@ -215,6 +225,7 @@ pub struct StreamingAnalyzer {
     onsets: Vec<f64>,
     onset_evidence: Vec<OnsetEvidence>,
     exceeded_limit: bool,
+    invalid_sample: bool,
 }
 
 impl StreamingAnalyzer {
@@ -239,15 +250,17 @@ impl StreamingAnalyzer {
             onsets: Vec::new(),
             onset_evidence: Vec::new(),
             exceeded_limit: false,
+            invalid_sample: false,
             config,
             sample_rate,
             total_samples: 0,
         })
     }
 
-    /// Consume any PCM chunk. Non-finite samples are treated as silence.
+    /// Consume any PCM chunk. Non-finite samples are reported by `try_finish`.
     pub fn push(&mut self, pcm: &[f32]) {
         for &sample in pcm {
+            self.invalid_sample |= !sample.is_finite();
             if self.total_samples >= MAX_INPUT_FRAMES as u64 {
                 self.exceeded_limit = true;
                 return;
@@ -296,7 +309,7 @@ impl StreamingAnalyzer {
     }
 
     fn record_flux_with_resolutions(&mut self, long_flux: f32, short_flux: f32) {
-        let flux = long_flux;
+        let flux = long_flux.max(short_flux);
         self.flux_history.push(flux);
         if self.flux_history.len() >= 3 {
             let length = self.flux_history.len();
@@ -367,6 +380,9 @@ impl StreamingAnalyzer {
                 "PCM input or onset evidence exceeds limit",
             ));
         }
+        if self.invalid_sample {
+            return Err(AudioError::InvalidConfig("PCM samples must be finite"));
+        }
         Ok(self.finish())
     }
 
@@ -383,6 +399,11 @@ pub fn analyze(
 ) -> Result<Analysis, AudioError> {
     if pcm.len() > MAX_INPUT_FRAMES {
         return Err(AudioError::InvalidConfig("PCM input exceeds frame limit"));
+    }
+    if pcm.len() as u64 > sample_rate as u64 * MAX_DURATION_SECONDS as u64 {
+        return Err(AudioError::InvalidConfig(
+            "PCM input exceeds duration limit",
+        ));
     }
     let mut analyzer = StreamingAnalyzer::new(sample_rate, config.clone())?;
     analyzer.push(pcm);
@@ -571,7 +592,16 @@ fn estimate(
     candidates.sort_by(|left, right| right.score.total_cmp(&left.score));
     let normalized = if onsets.len() < 2 { 0.0 } else { best };
     let alternatives_gap = candidates.get(1).map_or(0.0, |item| best - item.score);
-    let confidence = (normalized * (0.55 + alternatives_gap * 0.45)).clamp(0.0, 1.0);
+    let evidence_quality = onset_evidence
+        .iter()
+        .map(|evidence| (evidence.prominence / 10.0).clamp(0.0, 1.0))
+        .sum::<f64>()
+        / onset_evidence.len().max(1) as f64;
+    let confidence = if onsets.len() < 2 {
+        0.0
+    } else {
+        (normalized * (0.65 + alternatives_gap * 0.25) * evidence_quality).clamp(0.0, 1.0)
+    };
     let likely_ambiguity = (half_score - best).abs() < 0.08 || (double_score - best).abs() < 0.08;
     let phase_period = if bpm > 0.0 { 60.0 / bpm } else { 0.0 };
     let beat_positions = if phase_period == 0.0 || onsets.is_empty() {
@@ -623,21 +653,21 @@ fn tempo_score(onsets: &[f64], period: f64) -> f64 {
     let tolerance = (period * 0.08).max(0.025);
     let mut correlation = 0.0;
     let mut comparisons = 0usize;
-    for left in 0..onsets.len() {
-        for right in left + 1..onsets.len() {
-            let interval = onsets[right] - onsets[left];
-            if interval > period * 4.0 {
-                break;
-            }
+    let mut left = 0usize;
+    for right in 0..onsets.len() {
+        while left < right && onsets[right] - onsets[left] > period * 4.0 + tolerance {
+            left += 1;
+        }
+        for prior in left..right {
+            let interval = onsets[right] - onsets[prior];
             let multiple = (interval / period).round();
-            if multiple < 1.0 {
-                continue;
+            if multiple >= 1.0 {
+                let error = (interval - multiple * period).abs();
+                if error <= tolerance {
+                    correlation += (1.0 - error / tolerance) / multiple;
+                }
+                comparisons += 1;
             }
-            let error = (interval - multiple * period).abs();
-            if error <= tolerance {
-                correlation += (1.0 - error / tolerance) / multiple;
-            }
-            comparisons += 1;
         }
     }
     let autocorrelation = correlation / comparisons.max(1) as f64;
@@ -830,5 +860,14 @@ mod tests {
         }
         .analyze(&AnalysisConfig::default())
         .is_err());
+    }
+
+    #[test]
+    fn rejects_non_finite_pcm_and_noise_does_not_gain_strong_confidence() {
+        let bad = [0.0, f32::NAN, 0.0];
+        assert!(analyze(&bad, 16_000, &AnalysisConfig::default()).is_err());
+        let noise = clicks(120.0, 0.0, 8.0, 0.04);
+        let result = analyze(&noise, 16_000, &AnalysisConfig::default()).unwrap();
+        assert!(result.confidence < 0.35, "{}", result.confidence);
     }
 }

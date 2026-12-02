@@ -2,7 +2,12 @@ use mania_audio_analysis::{
     analyze, AnalysisConfig, ChannelLayout, Downmix, PcmInput, MAX_INPUT_FRAMES,
 };
 use serde::Deserialize;
-use std::{env, error::Error, fs};
+use std::{
+    env,
+    error::Error,
+    fs,
+    io::{BufReader, Read},
+};
 
 fn main() {
     if let Err(error) = run() {
@@ -48,13 +53,31 @@ fn run() -> Result<(), Box<dyn Error>> {
             if fs::metadata(path)?.len() > sample_limit {
                 return Err("raw PCM exceeds frame limit".into());
             }
-            let bytes = fs::read(path)?;
-            if bytes.len() % 4 != 0 {
-                return Err("raw PCM must have whole f32 samples and fit the input limit".into());
+            if fs::metadata(path)?.len() % (4 * channels as u64) != 0 {
+                return Err("raw PCM must contain complete channel frames".into());
             }
-            let (samples, _) = bytes.as_chunks::<4>();
-            let samples: Vec<f32> = samples.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect();
-            print_input(&samples, rate, channels, downmix)
+            let file = fs::File::open(path)?;
+            let mut reader = BufReader::new(file);
+            let mut analyzer = mania_audio_analysis::StreamingAnalyzer::new(rate, AnalysisConfig::default())?;
+            let mut interleaved = Vec::with_capacity(8192);
+            let mut bytes = [0u8; 4];
+            loop {
+                let read = reader.read(&mut bytes)?;
+                if read == 0 { break; }
+                if read != 4 { return Err("raw PCM must end on an f32 sample boundary".into()); }
+                interleaved.push(f32::from_le_bytes(bytes));
+                if interleaved.len() == 8192 {
+                    let mono = downmix_frames(&interleaved, channels, downmix)?;
+                    analyzer.push(&mono);
+                    interleaved.clear();
+                }
+            }
+            if !interleaved.is_empty() {
+                let mono = downmix_frames(&interleaved, channels, downmix)?;
+                analyzer.push(&mono);
+            }
+            println!("{}", serde_json::to_string(&analyzer.try_finish()?)?);
+            Ok(())
         }
         Some("wav") => {
             let path = args.get(2).ok_or("wav requires a file")?;
@@ -112,6 +135,32 @@ fn print_input(
     .analyze(&AnalysisConfig::default())?;
     println!("{}", serde_json::to_string(&result)?);
     Ok(())
+}
+
+fn downmix_frames(
+    samples: &[f32],
+    channels: u8,
+    downmix: Downmix,
+) -> Result<Vec<f32>, Box<dyn Error>> {
+    if !samples.len().is_multiple_of(channels as usize) {
+        return Err("raw PCM has an incomplete channel frame".into());
+    }
+    if channels == 1 {
+        if downmix != Downmix::Average {
+            return Err("left/right downmix requires stereo input".into());
+        }
+        return Ok(samples.to_vec());
+    }
+    Ok(samples
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|frame| match downmix {
+            Downmix::Average => (frame[0] + frame[1]) * 0.5,
+            Downmix::Left => frame[0],
+            Downmix::Right => frame[1],
+        })
+        .collect())
 }
 
 #[derive(Deserialize)]
