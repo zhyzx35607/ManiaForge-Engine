@@ -1,0 +1,1 @@
+{"schema_version":1,"chart":{"keys":4,"hit_objects":[{"time":0,"end_time":0,"column":0,"is_hold":false},{"time":250,"end_time":250,"column":1,"is_hold":false},{"time":500,"end_time":500,"column":2,"is_hold":false},{"time":750,"end_time":750,"column":3,"is_hold":false}]},"hit_statistics":{"judged":4,"misses":5,"max_combo":4,"accuracy":1.01}}

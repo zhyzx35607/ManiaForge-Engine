@@ -20,3 +20,18 @@ The `pp` command consumes explicit `difficulty`, `object_count`, and `length_bon
 Profile aggregation sorts by descending performance then ascending id, applies a fixed 0.95 geometric weight by rank, rounds each weighted value and the sum to configured precision, and exposes the ordered entries and values. Fixtures cover a perfect score, a partial score, and rejected over-100% accuracy.
 
 The benchmark builds fixed sparse, dense, and burst-heavy charts, reports their ratings, and includes wall-clock elapsed time. Ratings and workload sizes are deterministic. Benchmark timings naturally vary by host and load.
+
+## Score examples
+
+The `score-perfect.json`, `score-partial.json`, `score-higher-accuracy.json`, and `score-invalid.json` fixtures use a hand-authored four-note chart. They are synthetic examples, not derived from player data. Accuracy is represented as a fraction in `[0, 1]`; `judged` must equal the chart object count, and misses and maximum combo cannot exceed it. The partial example has one miss, 87.5% accuracy, and a two-note maximum combo; the higher-accuracy fixture keeps the same chart, miss count, and combo at 95% accuracy. The invalid example deliberately exceeds both the miss-count and accuracy bounds and must be rejected.
+
+Run the examples with:
+
+```sh
+cargo run -q -p mania-performance -- analyze crates/mania-performance/fixtures/score-perfect.json
+cargo run -q -p mania-performance -- analyze crates/mania-performance/fixtures/score-partial.json
+cargo run -q -p mania-performance -- analyze crates/mania-performance/fixtures/score-higher-accuracy.json
+cargo run -q -p mania-performance -- analyze crates/mania-performance/fixtures/score-invalid.json
+```
+
+For a valid score, the JSON output exposes the base rating and each multiplier separately. Under the same chart and model configuration, increasing accuracy while holding misses and combo constant cannot lower the accuracy multiplier or total rating. The formula and defaults are experimental, explicitly versioned assumptions; they are not an official rating and are not calibrated against proprietary datasets.
