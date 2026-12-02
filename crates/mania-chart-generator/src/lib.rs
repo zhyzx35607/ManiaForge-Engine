@@ -19,6 +19,10 @@ pub struct EvidenceRequest {
     pub chord_probability: f64,
     pub hold_probability: f64,
     pub hold_beats: f64,
+    #[serde(default)]
+    pub max_lane_repetitions: usize,
+    #[serde(default)]
+    pub max_hand_transition: Option<u8>,
     pub onsets: Vec<OnsetEvidence>,
     pub tempo: TempoEvidence,
     pub timing: Vec<TimingEvidence>,
@@ -61,6 +65,7 @@ pub struct RejectionDiagnostics {
     pub minimum_spacing: usize,
     pub occupied_lane: usize,
     pub chord_limit: usize,
+    pub hand_transition: usize,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -82,6 +87,19 @@ pub struct CandidateOutput {
     pub provenance: Vec<EventProvenance>,
     pub rejections: RejectionDiagnostics,
     pub metrics: GenerationMetrics,
+    pub validation: ConstraintReport,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConstraintReport {
+    pub violations: Vec<ConstraintViolation>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConstraintViolation {
+    pub kind: String,
+    pub event_index: usize,
+    pub message: String,
 }
 
 /// Generate deterministic candidates by snapping onset evidence to the supplied beat grid.
@@ -158,6 +176,8 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
     let mut beat_loads = std::collections::HashMap::<i64, usize>::new();
     let mut lane_available = vec![i64::MIN; usize::from(request.key_count)];
     let mut lane_counts = vec![0usize; usize::from(request.key_count)];
+    let mut lane_repeats = vec![0usize; usize::from(request.key_count)];
+    let mut prior_lane: Option<u8> = None;
     let mut rng = Rng(request.seed);
     for (index, onset) in ordered {
         if onset.time_ms < start || onset.time_ms >= end {
@@ -193,14 +213,27 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         }
         let mut lanes = (0..request.key_count).collect::<Vec<_>>();
         lanes.sort_by_key(|&lane| (lane_counts[usize::from(lane)], rng.next()));
-        let lane = match lanes.into_iter().find(|&lane| {
+        let lane = match lanes.iter().copied().find(|&lane| {
             time >= lane_available[usize::from(lane)]
                 && time.saturating_sub(lane_available[usize::from(lane)])
                     >= i64::from(request.minimum_spacing_ms)
+                && (request.max_lane_repetitions == 0
+                    || lane_repeats[usize::from(lane)] < request.max_lane_repetitions)
+                && request.max_hand_transition.is_none_or(|limit| {
+                    prior_lane.is_none_or(|previous| previous.abs_diff(lane) <= limit)
+                })
         }) {
             Some(lane) => lane,
             None => {
-                diagnostics.minimum_spacing += 1;
+                if lanes.iter().copied().any(|lane| {
+                    time >= lane_available[usize::from(lane)]
+                        && (request.max_lane_repetitions == 0
+                            || lane_repeats[usize::from(lane)] < request.max_lane_repetitions)
+                }) {
+                    diagnostics.hand_transition += 1;
+                } else {
+                    diagnostics.minimum_spacing += 1;
+                }
                 continue;
             }
         };
@@ -233,6 +266,12 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         });
         *load += 1;
         lane_counts[usize::from(lane)] += 1;
+        lane_repeats[usize::from(lane)] = if prior_lane == Some(lane) {
+            lane_repeats[usize::from(lane)] + 1
+        } else {
+            1
+        };
+        prior_lane = Some(lane);
         lane_available[usize::from(lane)] =
             end_time.saturating_add(i64::from(request.minimum_spacing_ms));
         if request.chord_probability > 0.0
@@ -282,12 +321,22 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         warnings: Vec::new(),
     };
     validate_candidates(&chart, start, end, request.key_count)?;
+    let validation = inspect_constraints_with_transition(
+        &chart,
+        start,
+        end,
+        request.key_count,
+        request.minimum_spacing_ms,
+        request.max_hand_transition,
+        request.max_notes_per_beat,
+    );
     let rejected_count = diagnostics.outside_timing
         + diagnostics.off_grid
         + diagnostics.density
         + diagnostics.minimum_spacing
         + diagnostics.occupied_lane
         + diagnostics.chord_limit;
+    let rejected_count = rejected_count + diagnostics.hand_transition;
     let hold_count = chart
         .hit_objects
         .iter()
@@ -319,6 +368,7 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
             chord_count,
             output_bytes,
         },
+        validation,
     })
 }
 
@@ -367,6 +417,84 @@ pub fn validate_candidates(
         lane_end[usize::from(event.column)] = event.end_time;
     }
     Ok(())
+}
+
+pub fn inspect_constraints_with_transition(
+    chart: &Chart,
+    start_ms: f64,
+    end_ms: f64,
+    key_count: u8,
+    minimum_spacing_ms: u32,
+    max_hand_transition: Option<u8>,
+    max_notes_per_beat: usize,
+) -> ConstraintReport {
+    let mut report = ConstraintReport::default();
+    let mut last_lane_time = vec![None; usize::from(key_count)];
+    let mut lane_end = vec![i64::MIN; usize::from(key_count)];
+    let mut previous_lane: Option<u8> = None;
+    let mut beat_loads = std::collections::HashMap::<i64, usize>::new();
+    let beat_ms = chart
+        .timing_points
+        .first()
+        .map_or(0.0, |point| point.beat_length);
+    for (event_index, event) in chart.hit_objects.iter().enumerate() {
+        if event.column >= key_count
+            || (event.time as f64) < start_ms
+            || (event.time as f64) >= end_ms
+            || event.end_time < event.time
+            || (event.end_time as f64) > end_ms
+        {
+            report.violations.push(ConstraintViolation {
+                kind: "bounds".into(),
+                event_index,
+                message: "event lane or timing is outside bounds".into(),
+            });
+            continue;
+        }
+        let lane = usize::from(event.column);
+        if event.time < lane_end[lane] {
+            report.violations.push(ConstraintViolation {
+                kind: "collision".into(),
+                event_index,
+                message: "note begins before the previous hold ends in this lane".into(),
+            });
+        }
+        if let Some(last) = last_lane_time[lane] {
+            if event.time.saturating_sub(last) < i64::from(minimum_spacing_ms) {
+                report.violations.push(ConstraintViolation {
+                    kind: "spacing".into(),
+                    event_index,
+                    message: "minimum lane spacing violated".into(),
+                });
+            }
+        }
+        if let (Some(previous), Some(limit)) = (previous_lane, max_hand_transition) {
+            if previous.abs_diff(event.column) > limit {
+                report.violations.push(ConstraintViolation {
+                    kind: "hand_transition".into(),
+                    event_index,
+                    message: "lane transition exceeds configured hand reach".into(),
+                });
+            }
+        }
+        if beat_ms > 0.0 {
+            let load = beat_loads
+                .entry(((event.time as f64 - start_ms) / beat_ms).floor() as i64)
+                .or_default();
+            *load += 1;
+            if *load > max_notes_per_beat {
+                report.violations.push(ConstraintViolation {
+                    kind: "density".into(),
+                    event_index,
+                    message: "per-beat note-density maximum exceeded".into(),
+                });
+            }
+        }
+        previous_lane = Some(event.column);
+        last_lane_time[lane] = Some(event.time);
+        lane_end[lane] = event.end_time;
+    }
+    report
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -763,6 +891,8 @@ mod tests {
             chord_probability: 0.0,
             hold_probability: 0.5,
             hold_beats: 1.0,
+            max_lane_repetitions: 2,
+            max_hand_transition: Some(2),
             onsets: vec![
                 OnsetEvidence {
                     time_ms: 0.0,
@@ -822,6 +952,8 @@ mod tests {
             chord_probability: 0.0,
             hold_probability: 0.0,
             hold_beats: 0.0,
+            max_lane_repetitions: 0,
+            max_hand_transition: None,
             onsets: vec![OnsetEvidence {
                 time_ms: f64::NAN,
                 strength: 1.0,
