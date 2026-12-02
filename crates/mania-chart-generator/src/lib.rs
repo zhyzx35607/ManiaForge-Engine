@@ -846,6 +846,17 @@ pub struct GenerationOutput {
     pub schema_version: u8,
     pub chart: Chart,
     pub summary: GenerationSummary,
+    #[serde(default)]
+    pub report: GenerationReport,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct GenerationReport {
+    pub realized_density: f64,
+    pub chord_events: usize,
+    pub hold_events: usize,
+    pub repeated_lane_transitions: usize,
+    pub constraint_deviations: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -982,6 +993,7 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
     let mut lane_end = vec![i64::MIN; usize::from(spec.key_count)];
     let mut lane_last = vec![i64::MIN; usize::from(spec.key_count)];
     let mut last_lane: Option<u8> = None;
+    let mut lane_run = 0usize;
     let beat_end = spec
         .start_ms
         .saturating_add((f64::from(spec.duration_beats) * beat_ms).round() as i64);
@@ -1018,6 +1030,9 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
                                 >= i64::from(spec.difficulty.minimum_lane_spacing_ms))
                         && (!spec.policies.hand_alternation
                             || last_lane.is_none_or(|previous| previous % 2 != *lane % 2))
+                        && (spec.difficulty.maximum_lane_repetitions == 0
+                            || last_lane != Some(*lane)
+                            || lane_run < usize::from(spec.difficulty.maximum_lane_repetitions))
                         && spec.policies.maximum_hand_transition.is_none_or(|limit| {
                             last_lane.is_none_or(|previous| previous.abs_diff(*lane) <= limit)
                         })
@@ -1068,6 +1083,11 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
                     });
                     lane_last[usize::from(lane)] = time;
                     lane_end[usize::from(lane)] = if make_hold { hold_end } else { time };
+                    lane_run = if last_lane == Some(lane) {
+                        lane_run + 1
+                    } else {
+                        1
+                    };
                     last_lane = Some(lane);
                 }
                 beat_counts[beat as usize] += chord;
@@ -1116,6 +1136,32 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
     };
     validate_chart(&chart, spec)?;
     let event_count = chart.hit_objects.len();
+    let chord_events = chart
+        .hit_objects
+        .windows(2)
+        .filter(|pair| pair[0].time == pair[1].time)
+        .count();
+    let hold_events = chart
+        .hit_objects
+        .iter()
+        .filter(|event| event.is_hold)
+        .count();
+    let repeated_lane_transitions = chart
+        .hit_objects
+        .windows(2)
+        .filter(|pair| pair[0].column == pair[1].column)
+        .count();
+    let mut constraint_deviations = Vec::new();
+    let target = if spec.target_density > 0.0 {
+        spec.target_density
+    } else {
+        spec.density_per_beat.min as f64
+    };
+    if (event_count as f64 / f64::from(spec.duration_beats) - target).abs() > 0.0 {
+        constraint_deviations.push(format!(
+            "realized average density differs from target {target:.3}"
+        ));
+    }
     Ok(GenerationOutput {
         schema_version: 1,
         chart,
@@ -1125,6 +1171,13 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
             motif_cycles,
             event_count,
             density_per_beat: event_count as f64 / f64::from(spec.duration_beats),
+        },
+        report: GenerationReport {
+            realized_density: event_count as f64 / f64::from(spec.duration_beats),
+            chord_events,
+            hold_events,
+            repeated_lane_transitions,
+            constraint_deviations,
         },
     })
 }
@@ -1145,6 +1198,7 @@ pub fn validate_chart(chart: &Chart, spec: &GenerationSpec) -> Result<(), Genera
     let mut lane_end = vec![i64::MIN; usize::from(chart.keys)];
     let mut lane_last = vec![i64::MIN; usize::from(chart.keys)];
     let mut previous_lane: Option<u8> = None;
+    let mut lane_run = 0usize;
     for event in &chart.hit_objects {
         if event.column >= chart.keys {
             return Err(GenerationError::InvalidChart(format!(
@@ -1169,6 +1223,19 @@ pub fn validate_chart(chart: &Chart, spec: &GenerationSpec) -> Result<(), Genera
             }
         }
         previous = Some(event.time);
+        lane_run = if previous_lane == Some(event.column) {
+            lane_run + 1
+        } else {
+            1
+        };
+        if spec.difficulty.maximum_lane_repetitions > 0
+            && lane_run > usize::from(spec.difficulty.maximum_lane_repetitions)
+        {
+            return Err(GenerationError::InvalidChart(format!(
+                "lane repetition limit exceeded at event {}",
+                event.time
+            )));
+        }
         let lane = usize::from(event.column);
         if event.time < lane_end[lane] {
             return Err(GenerationError::InvalidChart(format!(
@@ -1308,6 +1375,15 @@ mod tests {
         );
         validate_chart(&first.chart, &request.spec).unwrap();
         assert_eq!(first.summary.event_count, 4);
+        let canonical = mania_chart_convert::CanonicalChart::from_chart(
+            first.chart.clone(),
+            mania_chart_convert::Format::Json,
+            Vec::new(),
+        );
+        let osu =
+            mania_chart_convert::export(&canonical, mania_chart_convert::Format::Osu).unwrap();
+        let parsed = mania_chart_convert::import(&osu, mania_chart_convert::Format::Osu).unwrap();
+        assert_eq!(parsed.chart.hit_objects, first.chart.hit_objects);
     }
 
     #[test]
@@ -1336,6 +1412,19 @@ mod tests {
         );
         assert!(first.chart.hit_objects.iter().any(|event| event.is_hold));
         validate_chart(&first.chart, &request.spec).unwrap();
+    }
+
+    #[test]
+    fn maximum_lane_repetitions_is_enforced_during_scheduling() {
+        let mut request = request();
+        request.spec.difficulty.maximum_lane_repetitions = 1;
+        let generated = generate(&request).unwrap();
+        validate_chart(&generated.chart, &request.spec).unwrap();
+        assert!(generated
+            .chart
+            .hit_objects
+            .windows(2)
+            .all(|pair| { pair[0].column != pair[1].column }));
     }
 
     #[test]
