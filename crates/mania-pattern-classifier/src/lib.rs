@@ -1,6 +1,7 @@
 use mania_parser::{Chart, HitObject};
 use serde::{Deserialize, Serialize};
 
+pub mod fixtures;
 /// Bounded temporal feature extraction and rule-based pattern classification.
 pub mod temporal;
 pub mod windowed;

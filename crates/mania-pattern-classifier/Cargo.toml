@@ -9,6 +9,10 @@ mania-parser.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[[bench]]
+name = "generated_charts"
+harness = false
+
 [[bin]]
 name = "mania-pattern-classifier"
 path = "src/main.rs"

@@ -21,6 +21,12 @@ fn read_chart(path: &str) -> Result<Chart, Box<dyn std::error::Error>> {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("generate") if args.len() == 3 => {
+            let profile = args[1].as_str();
+            let count: usize = args[2].parse()?;
+            let chart = mania_pattern_classifier::fixtures::generate(profile, count)?;
+            println!("{}", serde_json::to_string(&chart)?);
+        }
         Some("analyze") if args.len() == 2 => {
             #[derive(serde::Deserialize)]
             struct InputDocument {
@@ -91,7 +97,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             println!("{}",serde_json::to_string(&classify(&chart,&config)?)?);
         }
-        _=>return Err("usage: mania-pattern-classifier analyze INPUT.json | windowed CHART.json|- [--window-ms N] | classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N] | compare FINGERPRINT FINGERPRINT".into()),
+        _=>return Err("usage: mania-pattern-classifier generate sparse|dense|adversarial COUNT | analyze INPUT.json | windowed CHART.json|- [--window-ms N] | classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N] | compare FINGERPRINT FINGERPRINT".into()),
     }
     Ok(())
 }

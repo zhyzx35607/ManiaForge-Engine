@@ -1,7 +1,7 @@
 use mania_parser::{Chart, HitObject};
 use serde::{Deserialize, Serialize};
 use std::collections::btree_map::Entry;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BinaryHeap};
 
 pub const SCHEMA_VERSION: u8 = 1;
 
@@ -12,6 +12,7 @@ pub struct Config {
     pub minimum_jack_ratio: f64,
     pub minimum_chord_ratio: f64,
     pub minimum_confidence: f64,
+    pub minimum_hold_interactions: usize,
 }
 
 impl Default for Config {
@@ -22,6 +23,7 @@ impl Default for Config {
             minimum_jack_ratio: 0.4,
             minimum_chord_ratio: 0.2,
             minimum_confidence: 0.35,
+            minimum_hold_interactions: 1,
         }
     }
 }
@@ -62,6 +64,8 @@ pub struct WindowFeatures {
     pub mean_inter_onset_ms: f64,
     pub chord_events: usize,
     pub mean_chord_size: f64,
+    pub hold_events: usize,
+    pub hold_interactions: usize,
     pub alternation_ratio: f64,
     pub hand_alternation_ratio: f64,
     pub repeated_lane_ratio: f64,
@@ -223,6 +227,17 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, String
                 0.75,
             ));
         }
+        if feature.hold_interactions >= config.minimum_hold_interactions
+            && feature.hold_interactions > 0
+        {
+            labels.push(label(
+                "hold-interaction",
+                (feature.hold_interactions as f64 / feature.hold_events.max(1) as f64).min(1.0),
+                "hold_interaction_count",
+                feature.hold_interactions as f64,
+                config.minimum_hold_interactions as f64,
+            ));
+        }
         if labels.is_empty() {
             labels.push(label(
                 "mixed",
@@ -305,6 +320,29 @@ fn extract_windows(events: &[HitObject], keys: u8, width: i64) -> Vec<WindowFeat
         }
     }
     let mut result = Vec::with_capacity(buckets.len());
+    let mut interaction_indices = vec![false; events.len()];
+    let mut active_holds = BinaryHeap::<(i64, i64, u8)>::new();
+    let mut cursor = 0usize;
+    while cursor < events.len() {
+        let time = events[cursor].time;
+        while active_holds.peek().is_some_and(|hold| hold.0 <= time) {
+            active_holds.pop();
+        }
+        let mut end = cursor + 1;
+        while end < events.len() && events[end].time == time {
+            end += 1;
+        }
+        for (index, event) in events.iter().enumerate().take(end).skip(cursor) {
+            interaction_indices[index] = active_holds.iter().any(|hold| hold.2 != event.column);
+        }
+        interaction_indices.insert(time, interactions);
+        for event in &events[cursor..end] {
+            if event.is_hold && event.end_time > event.time {
+                active_holds.push((event.end_time, cursor as i64, event.column));
+            }
+        }
+        cursor = end;
+    }
     for (bucket, (begin, cursor)) in buckets {
         let slice = &events[begin..cursor];
         let start = bucket.saturating_mul(width);
@@ -329,6 +367,11 @@ fn extract_windows(events: &[HitObject], keys: u8, width: i64) -> Vec<WindowFeat
         for event in slice {
             occupancy[usize::from(event.column)] += 1;
         }
+        let hold_events = slice.iter().filter(|event| event.is_hold).count();
+        let hold_interactions = interaction_indices[begin..cursor]
+            .iter()
+            .filter(|&&interacts| interacts)
+            .count();
         let intervals: Vec<i64> = slice
             .windows(2)
             .map(|pair| pair[1].time.saturating_sub(pair[0].time))
@@ -368,6 +411,8 @@ fn extract_windows(events: &[HitObject], keys: u8, width: i64) -> Vec<WindowFeat
             } else {
                 0.0
             },
+            hold_events,
+            hold_interactions,
             alternation_ratio: alternations as f64 / (slice.len().saturating_sub(1).max(1) as f64),
             hand_alternation_ratio: hand_alternations as f64
                 / (slice.len().saturating_sub(1).max(1) as f64),
