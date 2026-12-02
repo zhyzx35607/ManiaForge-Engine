@@ -1,0 +1,1 @@
+{"chart":{"lane_count":4,"events":[{"time_ms":0,"lane":1},{"time_ms":250,"lane":2,"end_time_ms":500},{"time_ms":500,"lane":3}],"timing_points_ms":[0,500,1000]}}
