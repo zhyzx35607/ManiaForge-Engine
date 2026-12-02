@@ -21,3 +21,5 @@ For temporal evidence on typed lane events, use `analyze INPUT.json` with an inp
 ```
 
 This command returns versioned features and evidence intervals for streams, jacks, rolls, and hand changes. Event times use integer milliseconds and lanes are zero-based.
+
+For occupancy, onset-spacing, chord, lane-repetition, stream, jack, and hand-alternation classifications over fixed event windows, run `cargo run -p mania-pattern-classifier -- windowed chart.json`. The windowed report uses schema version 1, includes evidence with each label, merges adjacent compatible windows, and marks ambiguous or low-confidence segments. `windowed -` reads canonical chart JSON from standard input.

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bounded temporal feature extraction and rule-based pattern classification.
 pub mod temporal;
+pub mod windowed;
 
 pub const SCHEMA_VERSION: u8 = 1;
 const HASH_VERSION: &str = "mania-section-v1";
