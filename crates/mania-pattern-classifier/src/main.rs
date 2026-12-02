@@ -109,6 +109,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "--max-region-ms"=>config.max_region_ms=value.parse()?,
                     "--max-events"=>config.max_region_events=value.parse()?,
                     "--max-transition-ms"=>config.max_transition_ms=value.parse()?,
+                    "--timing-tolerance-ms"=>config.timing_tolerance_ms=value.parse()?,
+                    "--lane-map"=>config.lane_mapping=value.split(',').map(str::parse).collect::<Result<_,_>>()?,
                     _=>return Err(format!("unknown option {}",args[i]).into()),
                 }
                 i+=2;
@@ -121,7 +123,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             println!("{}",serde_json::to_string(&report)?);
         }
-        _=>return Err("usage: mania-pattern-classifier generate sparse|dense|adversarial COUNT | analyze INPUT.json | windowed CHART.json|- [--window-ms N] | classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N] | compare FINGERPRINT FINGERPRINT".into()),
+        _=>return Err("usage: mania-pattern-classifier generate sparse|dense|adversarial COUNT | analyze INPUT.json | windowed CHART.json|- [--window-ms N] | classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N --timing-tolerance-ms N --lane-map L0,L1,...] | compare FINGERPRINT FINGERPRINT".into()),
     }
     Ok(())
 }
