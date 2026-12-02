@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 mania-parser.workspace = true
+mania-chart-convert = { path = "../mania-chart-convert" }
 serde.workspace = true
 serde_json.workspace = true
 

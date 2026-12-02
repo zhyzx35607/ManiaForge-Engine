@@ -33,7 +33,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if request.schema_version != 1 {
             return Err("request schema_version must be 1".into());
         }
-        serde_json::to_string_pretty(&generate(&request)?)?
+        let generated = generate(&request)?;
+        if env::args().any(|arg| arg == "--osu") {
+            let canonical = mania_chart_convert::CanonicalChart::from_chart(
+                generated.chart.clone(),
+                mania_chart_convert::Format::Json,
+                Vec::new(),
+            );
+            mania_chart_convert::export(&canonical, mania_chart_convert::Format::Osu)?
+        } else {
+            serde_json::to_string_pretty(&generated)?
+        }
     };
     println!("{output}");
     if output.contains("\"rejections\"") {

@@ -73,6 +73,7 @@ dependencies = [
 name = "mania-chart-generator"
 version = "0.1.0"
 dependencies = [
+ "mania-chart-convert",
  "mania-parser",
  "serde",
  "serde_json",
