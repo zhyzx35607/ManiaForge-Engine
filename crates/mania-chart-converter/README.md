@@ -13,6 +13,8 @@ Malformed records recovered by the underlying parser are also reported.
 The library exposes `import`, `export`, `convert`, `normalize`, and
 `round_trip_diff`. Normalization orders timing points by timestamp (uninherited
 first at ties) and objects by timestamp, lane, end time, then object type.
+The diagnostic envelope declares `report_version: 1`; this version evolves
+independently from the osu file version stored in the chart.
 The CLI emits JSON for `parse`, `normalize`, `summary`, and `round-trip-diff`. The
 `convert INPUT --to json` operation emits the normalized canonical chart JSON
 (`version`, `keys`, `lane_geometry`, `metadata`, `timing_points`, `hit_objects`, and

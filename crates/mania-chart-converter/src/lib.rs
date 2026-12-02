@@ -183,6 +183,8 @@ pub struct Diagnostic {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ConversionReport {
+    /// Schema version for the diagnostic envelope, independent of chart version.
+    pub report_version: u8,
     pub chart: CanonicalChart,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -244,15 +246,16 @@ impl CanonicalChart {
         }
     }
 
-    /// Sort records into a reproducible order. Equal-time objects retain their
-    /// original order; timing points at equal timestamps sort by inheritance.
+    /// Sort records into a reproducible order. Timing points at equal timestamps
+    /// sort by inheritance, and simultaneous objects sort by lane and duration.
     pub fn normalize(&mut self) {
         self.timing_points.sort_by(|a, b| {
             a.time
                 .total_cmp(&b.time)
                 .then_with(|| b.uninherited.cmp(&a.uninherited))
         });
-        self.hit_objects.sort_by_key(|object| object.time);
+        self.hit_objects
+            .sort_by_key(|object| (object.time, object.column, object.end_time, object.is_hold));
         self.provenance.clear();
     }
 }
@@ -417,7 +420,11 @@ pub fn import(input: &str, format: Format) -> Result<ConversionReport, ConvertEr
             }
         }
     }
-    Ok(ConversionReport { chart, diagnostics })
+    Ok(ConversionReport {
+        report_version: 1,
+        chart,
+        diagnostics,
+    })
 }
 
 fn section_at_line(input: &str, line_number: usize) -> &str {
@@ -749,7 +756,7 @@ mod tests {
     }
 
     #[test]
-    fn normalization_preserves_simultaneous_object_order_and_reports_loss_disposition() {
+    fn normalization_orders_simultaneous_objects_by_lane_and_reports_loss_disposition() {
         let source = "osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[HitObjects]\n448,192,200,1,0\n64,192,100,1,0\n128,192,200,1,0";
         let report = normalize(source, Format::Osu).unwrap();
         assert_eq!(
@@ -761,7 +768,20 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![100, 200, 200]
         );
-        assert_eq!(report.chart.hit_objects[1].column, 3);
-        assert_eq!(report.chart.hit_objects[2].column, 1);
+        assert_eq!(report.chart.hit_objects[1].column, 1);
+        assert_eq!(report.chart.hit_objects[2].column, 3);
+    }
+
+    #[test]
+    fn conversion_report_has_version_and_loss_diagnostics_are_stable() {
+        let source = include_str!("../fixtures/unsupported.osu");
+        let first = import(source, Format::Osu).unwrap();
+        let second = import(source, Format::Osu).unwrap();
+        assert_eq!(first.report_version, 1);
+        assert_eq!(first.diagnostics, second.diagnostics);
+        assert!(first.diagnostics.iter().all(|diagnostic| {
+            diagnostic.severity >= Severity::Warning
+                && diagnostic.disposition == FieldDisposition::Lossy
+        }));
     }
 }
