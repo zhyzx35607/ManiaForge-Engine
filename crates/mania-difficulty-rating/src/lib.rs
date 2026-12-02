@@ -6,6 +6,215 @@ use std::fmt;
 pub const RATING_SCHEMA_VERSION: u32 = 1;
 pub const ALGORITHM_VERSION: &str = "maniaforge-calibrated-difficulty-v1";
 
+/// Configuration for the event-level strain model. All weights are explicit so
+/// reports can be reproduced without training data or hidden calibration.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct StrainConfig {
+    pub section_ms: i64,
+    pub decay_ms: f64,
+    pub density_weight: f64,
+    pub hand_transition_weight: f64,
+    pub chord_weight: f64,
+    pub hold_weight: f64,
+    pub aggregation_power: f64,
+}
+impl Default for StrainConfig {
+    fn default() -> Self {
+        Self {
+            section_ms: 400,
+            decay_ms: 1000.0,
+            density_weight: 1.0,
+            hand_transition_weight: 1.0,
+            chord_weight: 1.0,
+            hold_weight: 1.0,
+            aggregation_power: 4.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct EventExplanation {
+    pub event_index: usize,
+    pub time_ms: i64,
+    pub lane: u8,
+    pub density: f64,
+    pub hand_transition: f64,
+    pub chord_load: f64,
+    pub hold_occupancy: f64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct StrainSection {
+    pub start_ms: i64,
+    pub event_count: usize,
+    pub density: f64,
+    pub hand_transition: f64,
+    pub chord_load: f64,
+    pub hold_occupancy: f64,
+    pub total: f64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct StrainReport {
+    pub algorithm: String,
+    pub event_count: usize,
+    pub lane_strain: Vec<f64>,
+    pub events: Vec<EventExplanation>,
+    pub sections: Vec<StrainSection>,
+    pub peak_section: Option<StrainSection>,
+    pub density_rating: f64,
+    pub hand_transition_rating: f64,
+    pub chord_rating: f64,
+    pub hold_rating: f64,
+    pub star_rating: f64,
+}
+
+/// Calculate deterministic lane strain and explain each feature contribution.
+pub fn rate_strain(
+    chart: &CanonicalChart,
+    config: &StrainConfig,
+) -> Result<StrainReport, RatingError> {
+    validate_chart(chart)?;
+    let weights = [
+        config.density_weight,
+        config.hand_transition_weight,
+        config.chord_weight,
+        config.hold_weight,
+    ];
+    if config.section_ms <= 0
+        || !config.decay_ms.is_finite()
+        || config.decay_ms <= 0.0
+        || !config.aggregation_power.is_finite()
+        || config.aggregation_power < 1.0
+        || weights.iter().any(|w| !w.is_finite() || *w < 0.0)
+        || weights.iter().all(|w| *w == 0.0)
+    {
+        return Err(RatingError::InvalidProfile("strain settings require positive intervals, finite nonnegative weights, and aggregation_power >= 1".into()));
+    }
+    let mut ordered: Vec<(usize, i64, i64, u8)> = chart
+        .events
+        .iter()
+        .enumerate()
+        .map(|(i, e)| match e {
+            LaneEvent::Tap { time_ms, lane } => (i, *time_ms, *time_ms, *lane),
+            LaneEvent::Hold {
+                start_ms,
+                end_ms,
+                lane,
+            } => (i, *start_ms, *end_ms, *lane),
+        })
+        .collect();
+    ordered.sort_by_key(|(i, t, _, l)| (*t, *l, *i));
+    let mut lane_last = vec![None::<i64>; usize::from(chart.keys)];
+    let mut lane_strain = vec![0.0; usize::from(chart.keys)];
+    let mut explanations = Vec::with_capacity(ordered.len());
+    let mut sections = Vec::new();
+    let mut previous_hand = None;
+    let mut cursor = 0;
+    while cursor < ordered.len() {
+        let section_start = ordered[cursor].1.div_euclid(config.section_ms) * config.section_ms;
+        let section_end = section_start.saturating_add(config.section_ms);
+        let mut section = StrainSection {
+            start_ms: section_start,
+            event_count: 0,
+            density: 0.0,
+            hand_transition: 0.0,
+            chord_load: 0.0,
+            hold_occupancy: 0.0,
+            total: 0.0,
+        };
+        while cursor < ordered.len() && ordered[cursor].1 < section_end {
+            let time = ordered[cursor].1;
+            let mut end = cursor + 1;
+            while end < ordered.len() && ordered[end].1 == time {
+                end += 1;
+            }
+            let count = end - cursor;
+            for &(index, _, hold_end, lane) in &ordered[cursor..end] {
+                let li = usize::from(lane);
+                let gap = lane_last[li].map_or(config.decay_ms, |last| {
+                    time.saturating_sub(last).max(1) as f64
+                });
+                let density =
+                    (1000.0 / gap).min(20.0) + lane_strain[li] * (-gap / config.decay_ms).exp();
+                lane_strain[li] = density;
+                let hand = previous_hand.map_or(0.0, |prior: bool| {
+                    if prior != (usize::from(lane) >= usize::from(chart.keys).div_ceil(2)) {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                });
+                let chord = count.saturating_sub(1) as f64 / f64::from(chart.keys);
+                let hold = hold_end.saturating_sub(time) as f64 / config.decay_ms;
+                section.density += density;
+                section.hand_transition += hand;
+                section.chord_load += chord;
+                section.hold_occupancy += hold;
+                explanations.push(EventExplanation {
+                    event_index: index,
+                    time_ms: time,
+                    lane,
+                    density,
+                    hand_transition: hand,
+                    chord_load: chord,
+                    hold_occupancy: hold,
+                });
+                lane_last[li] = Some(time);
+                previous_hand = Some(usize::from(lane) >= usize::from(chart.keys).div_ceil(2));
+            }
+            section.event_count += count;
+            cursor = end;
+        }
+        let norm = (section.event_count.max(1) as f64).sqrt();
+        section.density /= norm;
+        section.hand_transition /= norm;
+        section.chord_load /= norm;
+        section.hold_occupancy /= norm;
+        section.total = section.density * config.density_weight
+            + section.hand_transition * config.hand_transition_weight
+            + section.chord_load * config.chord_weight
+            + section.hold_occupancy * config.hold_weight;
+        sections.push(section);
+    }
+    let aggregate = |get: fn(&StrainSection) -> f64| -> f64 {
+        if sections.is_empty() {
+            return 0.0;
+        }
+        (sections
+            .iter()
+            .map(|s| get(s).powf(config.aggregation_power))
+            .sum::<f64>()
+            / sections.len() as f64)
+            .powf(1.0 / config.aggregation_power)
+    };
+    let density_rating = aggregate(|s| s.density);
+    let hand_transition_rating = aggregate(|s| s.hand_transition);
+    let chord_rating = aggregate(|s| s.chord_load);
+    let hold_rating = aggregate(|s| s.hold_occupancy);
+    let weight_sum = weights.iter().sum::<f64>();
+    let star_rating = (density_rating * config.density_weight
+        + hand_transition_rating * config.hand_transition_weight
+        + chord_rating * config.chord_weight
+        + hold_rating * config.hold_weight)
+        / weight_sum;
+    let peak_section = sections
+        .iter()
+        .cloned()
+        .max_by(|a, b| a.total.total_cmp(&b.total));
+    Ok(StrainReport {
+        algorithm: "maniaforge-lane-strain-v1".into(),
+        event_count: ordered.len(),
+        lane_strain,
+        events: explanations,
+        sections,
+        peak_section,
+        density_rating,
+        hand_transition_rating,
+        chord_rating,
+        hold_rating,
+        star_rating,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RatingError {
     InvalidChart(String),
@@ -461,5 +670,52 @@ mod tests {
             chorded_features.timing_concentration,
             sparse_features.timing_concentration
         );
+    }
+
+    #[test]
+    fn strain_features_are_deterministic_and_increase_for_density_chords_and_holds() {
+        let sparse = chart(vec![
+            LaneEvent::Tap {
+                time_ms: 0,
+                lane: 0,
+            },
+            LaneEvent::Tap {
+                time_ms: 500,
+                lane: 1,
+            },
+        ]);
+        let dense = chart(vec![
+            LaneEvent::Tap {
+                time_ms: 0,
+                lane: 0,
+            },
+            LaneEvent::Tap {
+                time_ms: 100,
+                lane: 1,
+            },
+        ]);
+        let chord = chart(vec![
+            LaneEvent::Tap {
+                time_ms: 0,
+                lane: 0,
+            },
+            LaneEvent::Tap {
+                time_ms: 0,
+                lane: 1,
+            },
+        ]);
+        let hold = chart(vec![LaneEvent::Hold {
+            start_ms: 0,
+            end_ms: 1000,
+            lane: 0,
+        }]);
+        let config = StrainConfig::default();
+        let sparse_rating = rate_strain(&sparse, &config).unwrap();
+        assert_eq!(sparse_rating, rate_strain(&sparse, &config).unwrap());
+        assert!(
+            rate_strain(&dense, &config).unwrap().density_rating > sparse_rating.density_rating
+        );
+        assert!(rate_strain(&chord, &config).unwrap().chord_rating > sparse_rating.chord_rating);
+        assert!(rate_strain(&hold, &config).unwrap().hold_rating > 0.0);
     }
 }
