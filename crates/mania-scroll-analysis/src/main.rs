@@ -1,5 +1,5 @@
 use mania_parser::{Chart, HitObject, Metadata, TimingPoint};
-use mania_scroll_analysis::{Analysis, DensityConfig};
+use mania_scroll_analysis::{Analysis, DensityConfig, MAX_JSON_BYTES};
 use serde::Deserialize;
 use std::{env, fs, time::Instant};
 
@@ -40,11 +40,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let bytes = if path == "-" {
                 use std::io::Read;
                 let mut input = Vec::new();
-                std::io::stdin().read_to_end(&mut input)?;
+                std::io::stdin()
+                    .take((MAX_JSON_BYTES + 1) as u64)
+                    .read_to_end(&mut input)?;
                 input
             } else {
+                let metadata = fs::metadata(path)?;
+                if metadata.len() > MAX_JSON_BYTES as u64 {
+                    return Err("JSON input exceeds byte limit".into());
+                }
                 fs::read(path)?
             };
+            if bytes.len() > MAX_JSON_BYTES {
+                return Err("JSON input exceeds byte limit".into());
+            }
             let value: serde_json::Value = serde_json::from_slice(&bytes)?;
             let (chart, density) = if value.get("chart").is_some() {
                 let input: Input = serde_json::from_value(value)?;

@@ -10,6 +10,10 @@ use std::{fmt, io::Read};
 
 const MICROS_PER_MILLI: f64 = 1_000.0;
 const MICROS_PER_SECOND: f64 = 1_000_000.0;
+pub const MAX_TIMING_POINTS: usize = 100_000;
+pub const MAX_HIT_OBJECTS: usize = 1_000_000;
+pub const MAX_DENSITY_WINDOWS: usize = 100_000;
+pub const MAX_JSON_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Diagnostic {
@@ -101,7 +105,21 @@ pub struct Analysis {
     pub objects: Vec<ObjectAnalysis>,
     pub density_config: DensityConfig,
     pub density_windows: Vec<DensityWindow>,
+    /// Window-aligned visual summaries with chart-time and object evidence spans.
+    pub sections: Vec<VisualSection>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VisualSection {
+    pub start_time_ms: i128,
+    pub end_time_ms: i128,
+    pub visual_distance: f64,
+    pub average_velocity: f64,
+    pub note_count: usize,
+    pub first_object_index: Option<usize>,
+    pub last_object_index: Option<usize>,
+    pub crosses_scroll_change: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -127,6 +145,15 @@ impl Analysis {
         density_config: DensityConfig,
     ) -> Result<Self, AnalysisError> {
         let mut errors = Vec::new();
+        if chart.timing_points.len() > MAX_TIMING_POINTS
+            || chart.hit_objects.len() > MAX_HIT_OBJECTS
+        {
+            return Err(AnalysisError(vec![diag(
+                "resource-limit",
+                None,
+                "Chart exceeds timing-point or hit-object limits",
+            )]));
+        }
         if density_config.window_ms == 0 || density_config.step_ms == 0 {
             errors.push(diag(
                 "invalid-density-config",
@@ -331,12 +358,55 @@ impl Analysis {
         }
         diagnostics.sort_by(|a, b| a.point_index.cmp(&b.point_index).then(a.code.cmp(b.code)));
         let density_windows = density_windows(&chart.hit_objects, density_config)?;
+        let mut ordered_objects: Vec<_> = chart
+            .hit_objects
+            .iter()
+            .enumerate()
+            .map(|(index, object)| (object.time, index))
+            .collect();
+        ordered_objects.sort_unstable();
+        let sections = density_windows
+            .iter()
+            .map(|window| {
+                let start = window.start_time_ms as f64;
+                let end = window.end_time_ms as f64;
+                let start_scroll = time_to_scroll(&regions, start).unwrap_or(0.0);
+                let end_scroll = time_to_scroll(&regions, end).unwrap_or(start_scroll);
+                let lower = ordered_objects
+                    .partition_point(|(time, _)| i128::from(*time) < window.start_time_ms);
+                let upper = ordered_objects
+                    .partition_point(|(time, _)| i128::from(*time) < window.end_time_ms);
+                let first_object_index = ordered_objects
+                    .get(lower)
+                    .filter(|_| lower < upper)
+                    .map(|(_, index)| *index);
+                let last_object_index = upper
+                    .checked_sub(1)
+                    .filter(|_| lower < upper)
+                    .map(|index| ordered_objects[index].1);
+                let crosses_scroll_change = regions
+                    .iter()
+                    .any(|region| region.start_time_ms > start && region.start_time_ms < end);
+                VisualSection {
+                    start_time_ms: window.start_time_ms,
+                    end_time_ms: window.end_time_ms,
+                    visual_distance: end_scroll - start_scroll,
+                    average_velocity: (end_scroll - start_scroll)
+                        / ((window.end_time_ms - window.start_time_ms) as f64 / 1_000.0),
+                    note_count: window.note_count,
+                    first_object_index,
+                    last_object_index,
+                    crosses_scroll_change,
+                }
+            })
+            .collect();
         Ok(Self {
             schema_version: 1,
             regions,
             objects,
             density_config,
             density_windows,
+            sections,
             diagnostics,
         })
     }
@@ -434,6 +504,15 @@ fn density_windows(
     let mut starts = Vec::new();
     let mut current = i128::from(*first);
     let last = i128::from(*last);
+    let window_count = (last - current) / step + 1;
+    if window_count > MAX_DENSITY_WINDOWS as i128 {
+        return Err(AnalysisError(vec![diag(
+            "resource-limit",
+            None,
+            "Density configuration would create too many windows",
+        )]));
+    }
+    starts.reserve(window_count as usize);
     while current <= last {
         let end = current.checked_add(window_width).ok_or_else(|| {
             AnalysisError(vec![diag(
@@ -499,13 +578,21 @@ fn diag(code: &'static str, point_index: Option<usize>, message: &str) -> Diagno
 }
 
 pub fn analyze_json(input: &str) -> Result<Analysis, Box<dyn std::error::Error>> {
+    if input.len() > MAX_JSON_BYTES {
+        return Err("JSON input exceeds byte limit".into());
+    }
     let chart: Chart = serde_json::from_str(input)?;
     Ok(Analysis::build(&chart)?)
 }
 
-pub fn read_chart<R: Read>(mut reader: R) -> Result<Chart, Box<dyn std::error::Error>> {
+pub fn read_chart<R: Read>(reader: R) -> Result<Chart, Box<dyn std::error::Error>> {
     let mut input = String::new();
-    reader.read_to_string(&mut input)?;
+    reader
+        .take((MAX_JSON_BYTES + 1) as u64)
+        .read_to_string(&mut input)?;
+    if input.len() > MAX_JSON_BYTES {
+        return Err("JSON input exceeds byte limit".into());
+    }
     Ok(serde_json::from_str(&input)?)
 }
 
@@ -629,13 +716,62 @@ mod tests {
 
         let chart = chart(
             vec![tempo(0.0, 500.0)],
-            vec![note(i64::MAX, i64::MAX, false)],
+            vec![
+                note(i64::MIN, i64::MIN, false),
+                note(i64::MAX, i64::MAX, false),
+            ],
         );
-        let analysis = Analysis::build(&chart).unwrap();
+        let error = Analysis::build(&chart).unwrap_err();
+        assert!(error
+            .0
+            .iter()
+            .any(|diagnostic| diagnostic.code == "resource-limit"));
+    }
+
+    #[test]
+    fn constant_speed_round_trips_and_section_evidence_is_stable() {
+        let chart = chart(
+            vec![tempo(0.0, 500.0)],
+            vec![note(500, 500, false), note(1_000, 1_000, false)],
+        );
+        let analysis = Analysis::build_with_density(
+            &chart,
+            DensityConfig {
+                window_ms: 1_000,
+                step_ms: 1_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(analysis.time_to_scroll(1_000.0), Some(2.0));
+        assert_eq!(analysis.scroll_to_time(2.0), Some(1_000.0));
+        assert_eq!(analysis.sections[0].visual_distance, 2.0);
+        assert_eq!(analysis.sections[0].first_object_index, Some(0));
+        let repeated = Analysis::build_with_density(
+            &chart,
+            DensityConfig {
+                window_ms: 1_000,
+                step_ms: 1_000,
+            },
+        )
+        .unwrap();
         assert_eq!(
-            analysis.density_windows[0].end_time_ms,
-            i128::from(i64::MAX) + 1_000
+            serde_json::to_vec(&analysis).unwrap(),
+            serde_json::to_vec(&repeated).unwrap()
         );
-        serde_json::to_vec(&analysis).unwrap();
+    }
+
+    #[test]
+    fn rejects_chart_arrays_over_resource_limits_and_invalid_timing() {
+        let mut oversized = chart(vec![tempo(0.0, 500.0)], vec![]);
+        oversized
+            .timing_points
+            .resize(MAX_TIMING_POINTS + 1, tempo(0.0, 500.0));
+        assert!(Analysis::build(&oversized)
+            .unwrap_err()
+            .0
+            .iter()
+            .any(|d| d.code == "resource-limit"));
+        let invalid = Analysis::build(&chart(vec![tempo(0.0, 0.0)], vec![])).unwrap_err();
+        assert!(invalid.0.iter().any(|d| d.code == "invalid-tempo"));
     }
 }
