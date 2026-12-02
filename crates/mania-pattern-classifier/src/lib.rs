@@ -7,6 +7,9 @@ pub mod temporal;
 pub mod windowed;
 
 pub const SCHEMA_VERSION: u8 = 1;
+pub const MAX_CHART_EVENTS: usize = 1_000_000;
+pub const MAX_CHART_LANES: u8 = 32;
+pub const MAX_CHART_DURATION_MS: i64 = 86_400_000;
 const HASH_VERSION: &str = "mania-section-v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +20,8 @@ pub enum PatternKind {
     Jack,
     ChordStream,
     HandTransition,
+    Bracket,
+    Stair,
     Mixed,
 }
 
@@ -66,6 +71,15 @@ pub struct Evidence {
     pub mean_spacing_ms: f64,
     pub chord_events: usize,
     pub rule: String,
+    pub confidence: f64,
+    pub feature_evidence: Vec<FeatureEvidence>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FeatureEvidence {
+    pub feature: String,
+    pub value: f64,
+    pub threshold: f64,
+    pub supports_classification: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Section {
@@ -87,6 +101,24 @@ pub struct Classification {
 pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, &'static str> {
     config.validate()?;
     let events = &chart.hit_objects;
+    if chart.keys == 0 || chart.keys > MAX_CHART_LANES {
+        return Err("chart lane count must be in 1..=32");
+    }
+    if events.len() > MAX_CHART_EVENTS {
+        return Err("chart event count exceeds 1,000,000");
+    }
+    if events.iter().any(|event| {
+        event.column >= chart.keys
+            || event.time < 0
+            || event.end_time < event.time
+            || event.end_time > MAX_CHART_DURATION_MS
+            || (!event.is_hold && event.end_time != event.time)
+    }) {
+        return Err("chart contains malformed hit objects");
+    }
+    if events.windows(2).any(|pair| pair[0].time > pair[1].time) {
+        return Err("hit objects must be sorted by time");
+    }
     let mut sections = Vec::new();
     let mut start = 0;
     while start < events.len() {
@@ -104,8 +136,27 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, &'stat
             end += 1;
         }
         let slice = &events[start..end];
-        let features = features(slice);
+        let mut features = features(slice);
         let kind = label(slice, &features, config);
+        let support = features
+            .feature_evidence
+            .iter()
+            .filter(|item| item.supports_classification)
+            .count();
+        features.confidence = if support == 0 {
+            0.0
+        } else {
+            (support as f64 / features.feature_evidence.len() as f64).clamp(0.0, 1.0)
+        };
+        features.feature_evidence.push(FeatureEvidence {
+            feature: "selected_motif".into(),
+            value: match kind {
+                PatternKind::Tap => 0.0,
+                _ => 1.0,
+            },
+            threshold: 1.0,
+            supports_classification: kind != PatternKind::Tap && kind != PatternKind::Mixed,
+        });
         sections.push(Section {
             event_range: [start, end],
             start_time: slice[0].time,
@@ -123,15 +174,9 @@ fn features(events: &[HitObject]) -> Evidence {
     let lanes = canonical_lanes(events);
     let max_lane = events
         .iter()
-        .fold((0u8, 0usize), |(lane, n), e| {
-            let count = events.iter().filter(|x| x.column == e.column).count();
-            if count > n {
-                (e.column, count)
-            } else {
-                (lane, n)
-            }
-        })
-        .1;
+        .map(|event| events.iter().filter(|x| x.column == event.column).count())
+        .max()
+        .unwrap_or(0);
     let lane_transitions = events
         .windows(2)
         .filter(|w| w[0].column != w[1].column)
@@ -158,6 +203,33 @@ fn features(events: &[HitObject]) -> Evidence {
         },
         chord_events,
         rule,
+        confidence: 0.0,
+        feature_evidence: vec![
+            FeatureEvidence {
+                feature: "repeated_lane_ratio".into(),
+                value: max_lane as f64 / events.len() as f64,
+                threshold: 0.6,
+                supports_classification: max_lane as f64 / events.len() as f64 >= 0.6,
+            },
+            FeatureEvidence {
+                feature: "lane_transitions".into(),
+                value: lane_transitions as f64,
+                threshold: 2.0,
+                supports_classification: lane_transitions >= 2,
+            },
+            FeatureEvidence {
+                feature: "hand_transitions".into(),
+                value: hand_transitions as f64,
+                threshold: 1.0,
+                supports_classification: hand_transitions > 0,
+            },
+            FeatureEvidence {
+                feature: "chord_events".into(),
+                value: chord_events as f64,
+                threshold: 1.0,
+                supports_classification: chord_events > 0,
+            },
+        ],
     }
 }
 fn label(events: &[HitObject], f: &Evidence, c: &Config) -> PatternKind {
@@ -168,12 +240,35 @@ fn label(events: &[HitObject], f: &Evidence, c: &Config) -> PatternKind {
     } else if f.lane_transitions >= c.roll_min_transitions && f.repeated_lane_ratio < 0.6 {
         PatternKind::Roll
     } else if f.chord_events > 0 {
-        PatternKind::ChordStream
+        if has_bracket(events) {
+            PatternKind::Bracket
+        } else {
+            PatternKind::ChordStream
+        }
     } else if f.hand_transitions > 0 {
         PatternKind::HandTransition
+    } else if events.len() >= 4 && is_stair(events) {
+        PatternKind::Stair
+    } else if events.len() >= 2 && has_bracket(events) {
+        PatternKind::Bracket
     } else {
         PatternKind::Mixed
     }
+}
+
+fn is_stair(events: &[HitObject]) -> bool {
+    let direction = events[1].column as i16 - events[0].column as i16;
+    direction.abs() == 1
+        && events.windows(2).all(|pair| {
+            pair[1].time > pair[0].time
+                && pair[1].column as i16 - pair[0].column as i16 == direction
+        })
+}
+
+fn has_bracket(events: &[HitObject]) -> bool {
+    events
+        .windows(2)
+        .any(|pair| pair[0].time == pair[1].time && pair[0].column != pair[1].column)
 }
 
 /// FNV-1a 64-bit digest over canonical events. No randomized hasher or platform-endian bytes.
@@ -264,6 +359,7 @@ mod tests {
             serde_json::to_vec(&classify(&c, &Config::default()).unwrap()).unwrap()
         );
         assert!(!result.sections[0].features.rule.is_empty());
+        assert!((0.0..=1.0).contains(&result.sections[0].features.confidence));
     }
     #[test]
     fn fingerprint_ignores_offset_and_lane_names_but_keeps_spacing() {
@@ -280,5 +376,22 @@ mod tests {
         assert_eq!(out.sections.len(), 2);
         assert_eq!(out.sections[0].kind, PatternKind::ChordStream);
         assert_eq!(out.sections[1].kind, PatternKind::Tap);
+    }
+
+    #[test]
+    fn rejects_out_of_bounds_charts_and_classifies_lane_motifs() {
+        let mut invalid = chart(vec![note(0, 0)]);
+        invalid.keys = 0;
+        assert!(classify(&invalid, &Config::default()).is_err());
+        let stair = chart(vec![note(0, 0), note(100, 1), note(200, 2), note(300, 3)]);
+        assert_eq!(
+            classify(&stair, &Config::default()).unwrap().sections[0].kind,
+            PatternKind::Stair
+        );
+        let bracket = chart(vec![note(0, 0), note(0, 2)]);
+        assert_eq!(
+            classify(&bracket, &Config::default()).unwrap().sections[0].kind,
+            PatternKind::Bracket
+        );
     }
 }
