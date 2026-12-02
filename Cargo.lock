@@ -78,14 +78,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mania-chart-feasibility"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mania-chart-generator"
 version = "0.1.0"
 dependencies = [
@@ -153,6 +145,15 @@ version = "0.1.0"
 dependencies = [
  "mania-parser",
  "mania-validation",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-hold-analysis"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
  "serde",
  "serde_json",
 ]
@@ -267,14 +268,6 @@ dependencies = [
 
 [[package]]
 name = "mania-replay-codec"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mania-scoring"
 version = "0.1.0"
 dependencies = [
  "serde",

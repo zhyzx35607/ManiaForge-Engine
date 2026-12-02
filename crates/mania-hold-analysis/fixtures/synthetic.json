@@ -1,0 +1,16 @@
+{
+  "chart": {
+    "version": 14,
+    "keys": 2,
+    "metadata": { "title": "Hold geometry fixture", "artist": "ManiaForge", "creator": "fixture", "version": "synthetic", "source": "" },
+    "timing_points": [],
+    "hit_objects": [
+      { "time": 0, "end_time": 1000, "column": 0, "is_hold": true },
+      { "time": 500, "end_time": 1250, "column": 1, "is_hold": true },
+      { "time": 1000, "end_time": 1500, "column": 0, "is_hold": true },
+      { "time": 1200, "end_time": 1700, "column": 1, "is_hold": true }
+    ]
+  },
+  "config": { "timing_tolerance_ms": 10 },
+  "interval_kinds": ["hold", "roll", "hold", "hold"]
+}
