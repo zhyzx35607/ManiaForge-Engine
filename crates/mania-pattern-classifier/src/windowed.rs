@@ -1,5 +1,6 @@
 use mania_parser::{Chart, HitObject};
 use serde::{Deserialize, Serialize};
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 pub const SCHEMA_VERSION: u8 = 1;
@@ -94,6 +95,7 @@ pub struct Segment {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Classification {
     pub schema_version: u8,
+    pub feature_version: u8,
     pub windows: Vec<WindowFeatures>,
     pub segments: Vec<Segment>,
     pub summary: BTreeMap<String, usize>,
@@ -139,6 +141,57 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, String
             ));
         }
         let chord_ratio = feature.chord_events as f64 / feature.event_indices.len().max(1) as f64;
+        let occupied_lanes = feature
+            .lane_occupancy
+            .iter()
+            .filter(|&&count| count > 0)
+            .count();
+        if feature.event_indices.len() >= 4
+            && occupied_lanes == 2
+            && feature.alternation_ratio >= 0.8
+        {
+            labels.push(label(
+                "trill",
+                feature.alternation_ratio,
+                "alternation_ratio",
+                feature.alternation_ratio,
+                0.8,
+            ));
+        }
+        if feature.event_indices.len() >= 4
+            && feature.hand_alternation_ratio >= 0.75
+            && feature.notes_per_second >= config.minimum_stream_nps
+        {
+            labels.push(label(
+                "handstream",
+                feature.hand_alternation_ratio,
+                "hand_alternation_ratio",
+                feature.hand_alternation_ratio,
+                0.75,
+            ));
+        }
+        if chord_ratio >= config.minimum_chord_ratio
+            && feature.repeated_lane_ratio >= config.minimum_jack_ratio
+        {
+            labels.push(label(
+                "chordjack",
+                chord_ratio.min(feature.repeated_lane_ratio),
+                "chord_event_and_repetition_ratio",
+                chord_ratio.min(feature.repeated_lane_ratio),
+                config.minimum_chord_ratio.max(config.minimum_jack_ratio),
+            ));
+        }
+        if feature.notes_per_second >= config.minimum_stream_nps * 1.5
+            && feature.event_indices.len() >= 4
+        {
+            labels.push(label(
+                "dense-transition",
+                (feature.notes_per_second / (config.minimum_stream_nps * 2.0)).min(1.0),
+                "notes_per_second",
+                feature.notes_per_second,
+                config.minimum_stream_nps * 1.5,
+            ));
+        }
         if chord_ratio >= config.minimum_chord_ratio {
             labels.push(label(
                 "chord-burst",
@@ -181,6 +234,7 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, String
     }
     Ok(Classification {
         schema_version: SCHEMA_VERSION,
+        feature_version: 1,
         windows,
         segments,
         summary,
@@ -200,93 +254,89 @@ fn label(name: &str, confidence: f64, feature: &str, value: f64, threshold: f64)
 }
 
 fn extract_windows(events: &[HitObject], keys: u8, width: i64) -> Vec<WindowFeatures> {
-    let Some(first) = events.first() else {
+    if events.is_empty() {
         return Vec::new();
-    };
-    let mut result = Vec::new();
-    let mut start = first.time.div_euclid(width) * width;
-    let mut cursor = 0;
-    while start <= events.last().map_or(first.time, |event| event.time) {
+    }
+    let mut buckets = BTreeMap::<i64, (usize, usize)>::new();
+    for (index, event) in events.iter().enumerate() {
+        let bucket = event.time.div_euclid(width);
+        match buckets.entry(bucket) {
+            Entry::Vacant(entry) => {
+                entry.insert((index, index + 1));
+            }
+            Entry::Occupied(mut entry) => entry.get_mut().1 = index + 1,
+        }
+    }
+    let mut result = Vec::with_capacity(buckets.len());
+    for (bucket, (begin, cursor)) in buckets {
+        let slice = &events[begin..cursor];
+        let start = bucket.saturating_mul(width);
         let end = start.saturating_add(width);
-        while cursor < events.len() && events[cursor].time < start {
-            cursor += 1;
-        }
-        let begin = cursor;
-        while cursor < events.len() && events[cursor].time < end {
-            cursor += 1;
-        }
-        if begin < cursor {
-            let slice = &events[begin..cursor];
-            let mut occupancy = vec![0; usize::from(keys)];
-            let mut chord_events = 0;
-            let mut chord_sum = 0usize;
-            let mut chord_groups = 0usize;
-            let mut p = 0;
-            while p < slice.len() {
-                let mut q = p + 1;
-                while q < slice.len() && slice[q].time == slice[p].time {
-                    q += 1;
-                }
-                if q - p > 1 {
-                    chord_events += q - p;
-                    chord_sum += q - p;
-                    chord_groups += 1;
-                }
-                p = q;
+        let mut occupancy = vec![0; usize::from(keys)];
+        let mut chord_events = 0;
+        let mut chord_sum = 0usize;
+        let mut chord_groups = 0usize;
+        let mut p = 0;
+        while p < slice.len() {
+            let mut q = p + 1;
+            while q < slice.len() && slice[q].time == slice[p].time {
+                q += 1;
             }
-            for event in slice {
-                occupancy[usize::from(event.column)] += 1;
+            if q - p > 1 {
+                chord_events += q - p;
+                chord_sum += q - p;
+                chord_groups += 1;
             }
-            let intervals: Vec<i64> = slice
-                .windows(2)
-                .map(|pair| pair[1].time.saturating_sub(pair[0].time))
-                .collect();
-            let alternations = slice
-                .windows(2)
-                .filter(|pair| pair[0].column != pair[1].column)
-                .count();
-            let midpoint = usize::from(keys).div_ceil(2);
-            let hand_alternations = slice
-                .windows(2)
-                .filter(|pair| {
-                    (usize::from(pair[0].column) < midpoint)
-                        != (usize::from(pair[1].column) < midpoint)
-                })
-                .count();
-            let repetitions = slice
-                .windows(2)
-                .filter(|pair| pair[0].column == pair[1].column)
-                .count();
-            let elapsed = slice
-                .last()
-                .unwrap()
-                .time
-                .saturating_sub(slice[0].time)
-                .max(1);
-            result.push(WindowFeatures {
-                start_time: slice[0].time,
-                end_time: end.min(slice.last().unwrap().time.saturating_add(1)),
-                event_indices: (begin..cursor).collect(),
-                lane_occupancy: occupancy,
-                intervals_ms: intervals.clone(),
-                mean_inter_onset_ms: intervals.iter().sum::<i64>() as f64
-                    / intervals.len().max(1) as f64,
-                chord_events,
-                mean_chord_size: if chord_events > 0 {
-                    chord_sum as f64 / chord_groups as f64
-                } else {
-                    0.0
-                },
-                alternation_ratio: alternations as f64
-                    / (slice.len().saturating_sub(1).max(1) as f64),
-                hand_alternation_ratio: hand_alternations as f64
-                    / (slice.len().saturating_sub(1).max(1) as f64),
-                repeated_lane_ratio: repetitions as f64
-                    / (slice.len().saturating_sub(1).max(1) as f64),
-                notes_per_second: slice.len() as f64 * 1000.0 / elapsed as f64,
-            });
+            p = q;
         }
-        start = end;
+        for event in slice {
+            occupancy[usize::from(event.column)] += 1;
+        }
+        let intervals: Vec<i64> = slice
+            .windows(2)
+            .map(|pair| pair[1].time.saturating_sub(pair[0].time))
+            .collect();
+        let alternations = slice
+            .windows(2)
+            .filter(|pair| pair[0].column != pair[1].column)
+            .count();
+        let midpoint = usize::from(keys).div_ceil(2);
+        let hand_alternations = slice
+            .windows(2)
+            .filter(|pair| {
+                (usize::from(pair[0].column) < midpoint) != (usize::from(pair[1].column) < midpoint)
+            })
+            .count();
+        let repetitions = slice
+            .windows(2)
+            .filter(|pair| pair[0].column == pair[1].column)
+            .count();
+        let elapsed = slice
+            .last()
+            .unwrap()
+            .time
+            .saturating_sub(slice[0].time)
+            .max(1);
+        result.push(WindowFeatures {
+            start_time: slice[0].time,
+            end_time: end.min(slice.last().unwrap().time.saturating_add(1)),
+            event_indices: (begin..cursor).collect(),
+            lane_occupancy: occupancy,
+            intervals_ms: intervals.clone(),
+            mean_inter_onset_ms: intervals.iter().sum::<i64>() as f64
+                / intervals.len().max(1) as f64,
+            chord_events,
+            mean_chord_size: if chord_events > 0 {
+                chord_sum as f64 / chord_groups as f64
+            } else {
+                0.0
+            },
+            alternation_ratio: alternations as f64 / (slice.len().saturating_sub(1).max(1) as f64),
+            hand_alternation_ratio: hand_alternations as f64
+                / (slice.len().saturating_sub(1).max(1) as f64),
+            repeated_lane_ratio: repetitions as f64 / (slice.len().saturating_sub(1).max(1) as f64),
+            notes_per_second: slice.len() as f64 * 1000.0 / elapsed as f64,
+        });
     }
     result
 }
@@ -398,5 +448,13 @@ mod tests {
             .labels
             .iter()
             .any(|label| label.name == "chord-burst" && !label.evidence.is_empty()));
+    }
+
+    #[test]
+    fn sparse_windows_scale_with_occupied_buckets() {
+        let input = chart(vec![tap(0, 0), tap(1_000_000_000, 1)]);
+        let output = classify(&input, &Config::default()).unwrap();
+        assert_eq!(output.windows.len(), 2);
+        assert_eq!(output.segments.len(), 2);
     }
 }

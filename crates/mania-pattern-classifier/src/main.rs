@@ -38,11 +38,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             )?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
-        Some("windowed") if args.len() == 2 => {
+        Some("windowed") if args.len() >= 2 => {
             let chart = read_chart(&args[1])?;
+            let mut config = mania_pattern_classifier::windowed::Config::default();
+            let mut i = 2;
+            while i < args.len() {
+                let value = args.get(i + 1).ok_or("option requires a value")?;
+                match args[i].as_str() {
+                    "--window-ms" => config.window_ms = value.parse()?,
+                    _ => return Err(format!("unknown option {}", args[i]).into()),
+                }
+                i += 2;
+            }
             let report = mania_pattern_classifier::windowed::classify(
                 &chart,
-                &mania_pattern_classifier::windowed::Config::default(),
+                &config,
             )?;
             println!("{}", serde_json::to_string(&report)?);
         }
@@ -66,7 +76,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             println!("{}",serde_json::to_string(&classify(&chart,&config)?)?);
         }
-        _=>return Err("usage: mania-pattern-classifier analyze INPUT.json | windowed CHART.json|- | classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N] | compare FINGERPRINT FINGERPRINT".into()),
+        _=>return Err("usage: mania-pattern-classifier analyze INPUT.json | windowed CHART.json|- [--window-ms N] | classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N] | compare FINGERPRINT FINGERPRINT".into()),
     }
     Ok(())
 }
