@@ -1,4 +1,7 @@
-use mania_difficulty::{calculate, estimate, estimate_with_timing, DifficultyConfig};
+use mania_difficulty::{
+    analyze_events, calculate, estimate, estimate_with_timing, ChartEvent, DifficultyConfig,
+    EngineConfig, EventChart,
+};
 use mania_generator::{convert_osu, generate, BeatGrid, Constraints, UnsupportedPolicy};
 use mania_parser::{parse, Chart};
 use mania_rating::{rate, ChartFeatures, RatingConfig, ReplayInput};
@@ -27,9 +30,49 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
-        return Err("usage: maniaforge difficulty FILE.osu|FILE.json [--json] | maniaforge difficulty --synthetic sparse|dense|chords|jacks [--json] | inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | audio FILE.wav [--json] | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
+        return Err("usage: maniaforge difficulty FILE.osu [--json] | difficulty explain FILE.osu | difficulty compare FIRST.osu SECOND.osu | difficulty --synthetic NAME [--json] | inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | audio FILE.wav [--json] | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
     }
     if args[1] == "difficulty" {
+        if args.get(2).map(String::as_str) == Some("explain") {
+            if args.len() != 4 {
+                return Err("usage: maniaforge difficulty explain FILE.osu".into());
+            }
+            let report = analyze_events(
+                &event_chart(&read_chart(&args[3])?),
+                &EngineConfig::default(),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            return Ok(());
+        }
+        if args.get(2).map(String::as_str) == Some("compare") {
+            if args.len() != 5 {
+                return Err("usage: maniaforge difficulty compare FIRST.osu SECOND.osu".into());
+            }
+            let first = event_chart(&read_chart(&args[3])?);
+            let second = event_chart(&read_chart(&args[4])?);
+            let config = EngineConfig::default();
+            let first_report = analyze_events(&first, &config)?;
+            let second_report = analyze_events(&second, &config)?;
+            #[derive(Serialize)]
+            struct Comparison {
+                schema_version: u32,
+                algorithm: &'static str,
+                first: mania_difficulty::DifficultyReport,
+                second: mania_difficulty::DifficultyReport,
+                rating_delta: f64,
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&Comparison {
+                    schema_version: 1,
+                    algorithm: "maniaforge-event-comparison-v1",
+                    rating_delta: second_report.star_rating - first_report.star_rating,
+                    first: first_report,
+                    second: second_report
+                })?
+            );
+            return Ok(());
+        }
         let chart = if args.get(2).map(String::as_str) == Some("--synthetic") {
             synthetic_chart(args.get(3).map(String::as_str).unwrap_or("alternating"))?
         } else {
@@ -179,20 +222,42 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn event_chart(chart: &Chart) -> EventChart {
+    EventChart {
+        lanes: chart.keys,
+        events: chart
+            .hit_objects
+            .iter()
+            .map(|object| {
+                if object.is_hold {
+                    ChartEvent::Hold {
+                        start_ms: object.time,
+                        end_ms: object.end_time,
+                        lane: object.column,
+                    }
+                } else {
+                    ChartEvent::Note {
+                        time_ms: object.time,
+                        lane: object.column,
+                    }
+                }
+            })
+            .collect(),
+    }
+}
+
 fn synthetic_chart(name: &str) -> Result<Chart, Box<dyn std::error::Error>> {
-    let (keys, pattern, step, count): (u8, &[usize], usize, usize) = match name {
-        "sparse" => (4, &[0, 1, 2, 3], 600, 32),
-        "dense" => (4, &[0, 1, 2, 3], 80, 64),
-        "jacks" => (4, &[0], 120, 64),
-        "chords" => (4, &[0], 160, 64),
-        "alternating" => (4, &[0, 1, 2, 3], 160, 64),
-        _ => return Err("synthetic chart must be sparse, dense, chords, or jacks".into()),
+    let (keys, pattern): (u8, &[usize]) = match name {
+        "alternating" => (4, &[0, 1, 2, 3]),
+        "jacks" => (4, &[0, 0, 1, 1]),
+        "chords" => (4, &[0, 1, 0, 1]),
+        _ => return Err("synthetic chart must be alternating, jacks, or chords".into()),
     };
     let mut source = format!(
         "osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:{keys}\n[HitObjects]\n"
     );
-    for index in 0..count {
-        let time = index * step;
+    for index in 0..64usize {
+        let time = (index / pattern.len()) * 160;
         let lane = pattern[index % pattern.len()];
         let x = ((lane * 512) / usize::from(keys)) + (256 / usize::from(keys));
         source.push_str(&format!("{x},192,{time},1,0\n"));
@@ -213,12 +278,7 @@ fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 fn read_chart(path: &str) -> Result<Chart, Box<dyn std::error::Error>> {
-    let input = fs::read_to_string(path)?;
-    if input.trim_start().starts_with('{') {
-        Ok(serde_json::from_str(&input)?)
-    } else {
-        Ok(parse(&input)?)
-    }
+    Ok(parse(&fs::read_to_string(path)?)?)
 }
 
 fn batch_scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {

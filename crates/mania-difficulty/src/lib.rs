@@ -4,6 +4,14 @@ use mania_parser::{Chart, HitObject};
 use mania_timing::TimingMap;
 use serde::Serialize;
 
+mod engine;
+mod events;
+pub use engine::{
+    analyze_events, DifficultyReport, EngineConfig, EventStrain, SectionReport, SkillRating,
+    SkillWeights,
+};
+pub use events::{ChartEvent, EventChart};
+
 #[derive(Clone, Debug)]
 pub struct DifficultyConfig {
     pub section_ms: i64,
