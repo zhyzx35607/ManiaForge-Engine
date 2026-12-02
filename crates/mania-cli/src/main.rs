@@ -29,8 +29,36 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
+    if args.get(1).map(String::as_str) == Some("score") {
+        if args.get(2).map(String::as_str) != Some("--synthetic") || args.len() > 4 {
+            return Err("usage: maniaforge score --synthetic [--json]".into());
+        }
+        let input = mania_performance_score::ScoreInput {
+            schema_version: 1,
+            chart: mania_performance_score::ChartDifficulty {
+                object_count: 100,
+                star_rating: 3.0,
+                density: 2.0,
+                chord: 1.0,
+                jack: 0.5,
+            },
+            replay: mania_performance_score::ReplayJudgements {
+                marvelous: 90,
+                perfect: 6,
+                great: 3,
+                good: 1,
+                ok: 0,
+                miss: 0,
+            },
+            profile: Default::default(),
+            modifiers: vec![],
+        };
+        let report = input.calculate()?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
     if args.len() < 3 {
-        return Err("usage: maniaforge difficulty FILE.osu [--json] | difficulty explain FILE.osu | difficulty compare FIRST.osu SECOND.osu | difficulty --synthetic NAME [--json] | inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | audio FILE.wav [--json] | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
+        return Err("usage: maniaforge score --synthetic | difficulty FILE.osu [--json] | difficulty explain FILE.osu | difficulty compare FIRST.osu SECOND.osu | difficulty --synthetic NAME [--json] | inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | audio FILE.wav [--json] | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
     }
     if args[1] == "difficulty" {
         if args.get(2).map(String::as_str) == Some("explain") {

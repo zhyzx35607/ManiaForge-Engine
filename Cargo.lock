@@ -96,6 +96,7 @@ dependencies = [
  "mania-difficulty",
  "mania-generator",
  "mania-parser",
+ "mania-performance-score",
  "mania-rating",
  "mania-timing",
  "serde",
@@ -188,6 +189,14 @@ dependencies = [
  "mania-difficulty",
  "mania-parser",
  "mania-timing",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-performance-score"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
 ]
