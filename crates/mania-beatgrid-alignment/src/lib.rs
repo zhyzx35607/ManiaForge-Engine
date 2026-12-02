@@ -182,9 +182,13 @@ pub fn align(
                     .iter()
                     .map(|x| 1.0 - (x.residual_ms.abs() / config.onset_tolerance_ms))
                     .sum::<f64>();
-                let replace = best
-                    .as_ref()
-                    .is_none_or(|(n, s, _, _)| m.len() > *n || (m.len() == *n && score > *s));
+                let replace = best.as_ref().is_none_or(|(n, s, best_bpm, _)| {
+                    m.len() > *n
+                        || (m.len() == *n
+                            && (score > *s + 1e-9
+                                || ((score - *s).abs() <= 1e-9
+                                    && (bpm - 120.0).abs() < (*best_bpm - 120.0).abs())))
+                });
                 if replace {
                     best = Some((m.len(), score, bpm, m));
                 }
