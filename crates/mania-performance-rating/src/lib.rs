@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-pub const PROFILE_VERSION: u32 = 1;
+pub const PROFILE_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ScoreInput {
@@ -51,17 +51,43 @@ pub struct ScoreProfile {
     pub difficulty_exponent: f64,
     pub accuracy_exponent: f64,
     pub object_scale: f64,
+    pub density_weight: f64,
+    pub chord_weight: f64,
+    pub jack_weight: f64,
+    pub accuracy_curve: AccuracyCurve,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct AccuracyCurve {
+    /// Below this accuracy, performance is reduced by a power curve.
+    pub floor: f64,
+    /// Controls how quickly accuracy approaches full value above the floor.
+    pub exponent: f64,
+}
+
+impl Default for AccuracyCurve {
+    fn default() -> Self {
+        Self {
+            floor: 0.0,
+            exponent: 2.0,
+        }
+    }
 }
 
 impl Default for ScoreProfile {
     fn default() -> Self {
         Self {
             version: PROFILE_VERSION,
-            name: "maniaforge-replay-v1".into(),
+            name: "maniaforge-replay-v2".into(),
             judgment_weights: [1.0, 0.95, 0.8, 0.5, 0.2, 0.0],
             difficulty_exponent: 2.0,
             accuracy_exponent: 2.0,
             object_scale: 100.0,
+            density_weight: 0.0,
+            chord_weight: 0.0,
+            jack_weight: 0.0,
+            accuracy_curve: AccuracyCurve::default(),
         }
     }
 }
@@ -98,6 +124,7 @@ pub struct DifficultyComponent {
     pub exponent: f64,
     pub object_factor: f64,
     pub value: f64,
+    pub component_weights: [f64; 3],
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -142,6 +169,13 @@ impl ScoreInput {
             || !(0.0..=16.0).contains(&p.accuracy_exponent)
             || !p.object_scale.is_finite()
             || p.object_scale <= 0.0
+            || [p.density_weight, p.chord_weight, p.jack_weight]
+                .iter()
+                .any(|v| !v.is_finite() || *v < 0.0)
+            || !p.accuracy_curve.floor.is_finite()
+            || !(0.0..1.0).contains(&p.accuracy_curve.floor)
+            || !p.accuracy_curve.exponent.is_finite()
+            || !(0.0..=16.0).contains(&p.accuracy_curve.exponent)
         {
             errors.push(
                 "invalid_profile: unsupported version or profile values outside supported ranges"
@@ -189,9 +223,16 @@ impl ScoreInput {
             .sum::<f64>();
         let maximum_points = total_judged * p.judgment_weights[0];
         let fraction = weighted_points / maximum_points;
-        let accuracy_value = fraction.powf(p.accuracy_exponent);
+        let curve_position =
+            ((fraction - p.accuracy_curve.floor) / (1.0 - p.accuracy_curve.floor)).clamp(0.0, 1.0);
+        let accuracy_value =
+            curve_position.powf(p.accuracy_curve.exponent) * fraction.powf(p.accuracy_exponent);
         let object_factor = (1.0 + total_judged / p.object_scale).ln();
-        let difficulty_value = c.star_rating.powf(p.difficulty_exponent) * object_factor;
+        let skill = c.star_rating
+            + p.density_weight * c.density
+            + p.chord_weight * c.chord
+            + p.jack_weight * c.jack;
+        let difficulty_value = skill.powf(p.difficulty_exponent) * object_factor;
         let total = accuracy_value * difficulty_value * modifier_product;
         if ![
             weighted_points,
@@ -230,6 +271,7 @@ impl ScoreInput {
                 exponent: p.difficulty_exponent,
                 object_factor,
                 value: difficulty_value,
+                component_weights: [p.density_weight, p.chord_weight, p.jack_weight],
             },
             aggregation: Aggregation {
                 modifiers,

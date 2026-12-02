@@ -33,16 +33,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.get(2).map(String::as_str) != Some("--synthetic") || args.len() > 4 {
             return Err("usage: maniaforge score --synthetic [--json]".into());
         }
-        let input = mania_performance_score::ScoreInput {
+        let input = mania_performance_rating::ScoreInput {
             schema_version: 1,
-            chart: mania_performance_score::ChartDifficulty {
+            chart: mania_performance_rating::ChartDifficulty {
                 object_count: 100,
                 star_rating: 3.0,
                 density: 2.0,
                 chord: 1.0,
                 jack: 0.5,
             },
-            replay: mania_performance_score::ReplayJudgements {
+            replay: mania_performance_rating::ReplayJudgements {
                 marvelous: 90,
                 perfect: 6,
                 great: 3,

@@ -3,6 +3,36 @@ use std::{env, fs, process::ExitCode};
 
 fn main() -> ExitCode {
     let args = env::args().collect::<Vec<_>>();
+    if args.get(1).map(String::as_str) == Some("sweep") {
+        return match (|| -> Result<(), Box<dyn std::error::Error>> {
+            let mut input: ScoreInput = serde_json::from_slice(&fs::read(&args[2])?)?;
+            let (start, end, step) = (
+                args[3].parse::<f64>()?,
+                args[4].parse::<f64>()?,
+                args[5].parse::<f64>()?,
+            );
+            if args.len() != 6 || !step.is_finite() || step <= 0.0 || start > end {
+                return Err(
+                    "usage: mania-performance-rating sweep INPUT.json START END STEP".into(),
+                );
+            }
+            let mut rows = Vec::new();
+            let mut difficulty = start;
+            while difficulty <= end + step * 1e-10 {
+                input.chart.star_rating = difficulty;
+                rows.push(input.calculate()?);
+                difficulty += step;
+            }
+            println!("{}", serde_json::to_string_pretty(&rows)?);
+            Ok(())
+        })() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("sweep error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let input = match args.get(1).map(String::as_str) {
         Some("--synthetic") if args.len() == 2 => ScoreInput {
             schema_version: 1,
