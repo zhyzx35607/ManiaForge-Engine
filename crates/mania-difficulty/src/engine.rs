@@ -128,7 +128,9 @@ pub fn analyze_events(
             dominant_skill: "speed",
             event_indices: Vec::new(),
         };
-        while cursor < ordered.len() && ordered[cursor].1.start_ms() < section_end {
+        while cursor < ordered.len()
+            && (ordered[cursor].1.start_ms() < section_end || section_end == i64::MAX)
+        {
             let time = ordered[cursor].1.start_ms();
             let mut end = cursor + 1;
             while end < ordered.len() && ordered[end].1.start_ms() == time {

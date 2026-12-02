@@ -10,7 +10,7 @@ pub use engine::{
     analyze_events, DifficultyReport, EngineConfig, EventStrain, SectionReport, SkillRating,
     SkillWeights,
 };
-pub use events::{ChartEvent, EventChart};
+pub use events::{ChartEvent, EventChart, MAX_CHART_EVENTS};
 
 #[derive(Clone, Debug)]
 pub struct DifficultyConfig {
@@ -398,6 +398,7 @@ pub fn analyze(chart: &Chart, config: &DifficultyConfig) -> Result<Analysis, Str
 
 fn validate_chart(chart: &Chart) -> Result<(), String> {
     if !(1..=18).contains(&chart.keys)
+        || chart.hit_objects.len() > MAX_CHART_EVENTS
         || chart.hit_objects.iter().any(|object| {
             object.time < 0
                 || object.end_time < object.time
@@ -655,5 +656,85 @@ mod tests {
                 > 0.0
         );
         assert_eq!(baseline.skills.hold, 0.0);
+    }
+
+    #[test]
+    fn event_api_covers_empty_dense_mixed_and_boundary_timing_inputs() {
+        let config = EngineConfig::default();
+        let empty = EventChart {
+            lanes: 4,
+            events: vec![],
+        };
+        let empty_result = analyze_events(&empty, &config).unwrap();
+        assert_eq!(empty_result.star_rating, 0.0);
+        assert!(empty_result.sections.is_empty());
+
+        let mut events = Vec::new();
+        for index in 0..128_i64 {
+            let time_ms = index * 8;
+            let lane = (index % 4) as u8;
+            if index % 8 == 0 {
+                events.push(ChartEvent::Hold {
+                    start_ms: time_ms,
+                    end_ms: time_ms + 4,
+                    lane,
+                });
+            } else {
+                events.push(ChartEvent::Note { time_ms, lane });
+            }
+        }
+        events.push(ChartEvent::Note {
+            time_ms: 8,
+            lane: 2,
+        });
+        let dense = EventChart { lanes: 4, events };
+        let result = analyze_events(&dense, &config).unwrap();
+        assert_eq!(result.event_count, 129);
+        assert!(result.skills.jack > 0.0);
+        assert!(result.sections.iter().any(|section| section.chord > 0.0));
+        assert!(result.star_rating.is_finite());
+        assert_eq!(
+            serde_json::to_vec(&result).unwrap(),
+            serde_json::to_vec(&analyze_events(&dense, &config).unwrap()).unwrap()
+        );
+
+        let boundary = EventChart {
+            lanes: 1,
+            events: vec![
+                ChartEvent::Note {
+                    time_ms: 0,
+                    lane: 0,
+                },
+                ChartEvent::Note {
+                    time_ms: i64::MAX,
+                    lane: 0,
+                },
+            ],
+        };
+        assert!(analyze_events(&boundary, &config).is_ok());
+    }
+
+    #[test]
+    fn rejects_oversized_and_malformed_event_charts() {
+        let oversized = EventChart {
+            lanes: 1,
+            events: vec![
+                ChartEvent::Note {
+                    time_ms: 0,
+                    lane: 0
+                };
+                MAX_CHART_EVENTS + 1
+            ],
+        };
+        assert!(oversized.validate().is_err());
+        let malformed = EventChart {
+            lanes: 2,
+            events: vec![ChartEvent::Hold {
+                start_ms: 5,
+                end_ms: 5,
+                lane: 1,
+            }],
+        };
+        assert!(analyze_events(&malformed, &EngineConfig::default()).is_err());
     }
 }

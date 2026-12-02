@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+/// Upper bound for charts accepted by the analysis APIs.
+pub const MAX_CHART_EVENTS: usize = 1_000_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChartEvent {
@@ -46,6 +49,9 @@ impl EventChart {
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=18).contains(&self.lanes) {
             return Err("lane count must be between 1 and 18".into());
+        }
+        if self.events.len() > MAX_CHART_EVENTS {
+            return Err(format!("chart exceeds {MAX_CHART_EVENTS} event limit"));
         }
         let mut ordered: Vec<&ChartEvent> = self.events.iter().collect();
         ordered.sort_by_key(|event| (event.start_ms(), event.lane(), event.end_ms()));
