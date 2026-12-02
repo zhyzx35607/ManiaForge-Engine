@@ -26,8 +26,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             let rate = parse_option(&args[2..], "--sample-rate", 16_000u32)?;
             let seconds = parse_option(&args[2..], "--seconds", 12u32)?;
             let seed = parse_option(&args[2..], "--seed", 7u32)?;
+            let config = config_from_args(&args[2..])?;
             let signal = synthetic(kind, bpm, rate, seconds, seed)?;
-            print_result(&signal, rate)
+            print_result_with_config(&signal, rate, &config)
         }
         Some("benchmark") => {
             let bpm = parse_option(&args[2..], "--bpm", 123.0f64)?;
@@ -35,7 +36,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             let seconds = parse_option(&args[2..], "--seconds", 8u32)?;
             let signal = synthetic("impulse-train", bpm, rate, seconds, 7)?;
             let started = Instant::now();
-            let result = analyze(&signal, rate, &AnalysisConfig::default())?;
+            let config = config_from_args(&args[2..])?;
+            let result = analyze(&signal, rate, &config)?;
             let elapsed = started.elapsed();
             let sample_count = signal.len();
             let throughput = sample_count as f64 / elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
@@ -43,14 +45,14 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "schema_version": 1,
                 "fixture": { "kind": "impulse-train", "sample_rate": rate, "samples": sample_count, "seconds": seconds, "target_bpm": bpm },
                 "analysis": result,
-                "benchmark": { "elapsed_seconds": elapsed.as_secs_f64(), "samples_per_second": throughput, "working_memory_bytes": StreamingAnalyzer::new(rate, AnalysisConfig::default())?.working_memory_bytes() }
+                "benchmark": { "elapsed_seconds": elapsed.as_secs_f64(), "samples_per_second": throughput, "working_memory_bytes": StreamingAnalyzer::new(rate, config)?.working_memory_bytes() }
             }))?);
             Ok(())
         }
         Some("pcm-json") => {
             let path = args.get(2).ok_or("pcm-json requires a fixture path")?;
             let fixture: PcmFixture = serde_json::from_slice(&fs::read(path)?)?;
-            print_result(&fixture.samples, fixture.sample_rate)
+            print_result_with_config(&fixture.samples, fixture.sample_rate, &config_from_args(&args[3..])?)
         }
         Some("raw-f32le") => {
             let path = args.get(2).ok_or("raw-f32le requires a file")?;
@@ -77,7 +79,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
             let file = fs::File::open(path)?;
             let mut reader = BufReader::new(file);
-            let mut analyzer = mania_audio_analysis::StreamingAnalyzer::new(rate, AnalysisConfig::default())?;
+            let config = config_from_args(&args[3..])?;
+            let mut analyzer = mania_audio_analysis::StreamingAnalyzer::new(rate, config)?;
             let mut interleaved = Vec::with_capacity(8192);
             let mut bytes = [0u8; 4];
             loop {
@@ -106,6 +109,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "right" => Downmix::Right,
                 _ => return Err("downmix must be average, left, or right".into()),
             };
+            let config = config_from_args(&args[3..])?;
             let mut reader = hound::WavReader::open(path)?;
             let spec = reader.spec();
             if !(1..=2).contains(&spec.channels) { return Err("WAV must be mono or stereo".into()); }
@@ -119,17 +123,21 @@ fn run() -> Result<(), Box<dyn Error>> {
                 }
             }
             if samples.len() / spec.channels as usize > MAX_INPUT_FRAMES { return Err("WAV exceeds frame limit".into()); }
-            print_input(&samples, spec.sample_rate, spec.channels as u8, downmix)
+            print_input(&samples, spec.sample_rate, spec.channels as u8, downmix, &config)
         }
         _ => Err("usage: mania-audio-analysis synthetic [--kind impulse-train|click|change|silence|noise|ambiguous] [--bpm N] [--sample-rate HZ] [--seconds N] [--seed N] | pcm-json FILE | wav FILE.wav [--downmix average|left|right] | raw-f32le FILE --sample-rate HZ [--channels 1|2]".into()),
     }
 }
 
-fn print_result(samples: &[f32], sample_rate: u32) -> Result<(), Box<dyn Error>> {
+fn print_result_with_config(
+    samples: &[f32],
+    sample_rate: u32,
+    config: &AnalysisConfig,
+) -> Result<(), Box<dyn Error>> {
     if samples.is_empty() || samples.len() > MAX_INPUT_FRAMES {
         return Err("PCM must contain between 1 and MAX_INPUT_FRAMES samples".into());
     }
-    let result = analyze(samples, sample_rate, &AnalysisConfig::default())?;
+    let result = analyze(samples, sample_rate, config)?;
     println!("{}", serde_json::to_string(&result)?);
     Ok(())
 }
@@ -139,6 +147,7 @@ fn print_input(
     sample_rate: u32,
     channels: u8,
     downmix: Downmix,
+    config: &AnalysisConfig,
 ) -> Result<(), Box<dyn Error>> {
     let layout = match channels {
         1 => ChannelLayout::Mono,
@@ -151,9 +160,32 @@ fn print_input(
         layout,
         downmix,
     }
-    .analyze(&AnalysisConfig::default())?;
+    .analyze(config)?;
     println!("{}", serde_json::to_string(&result)?);
     Ok(())
+}
+
+fn config_from_args(args: &[String]) -> Result<AnalysisConfig, Box<dyn Error>> {
+    let defaults = AnalysisConfig::default();
+    let config = AnalysisConfig {
+        window_size: parse_option(args, "--window-size", defaults.window_size)?,
+        short_window_size: parse_option(args, "--short-window-size", defaults.short_window_size)?,
+        hop_size: parse_option(args, "--hop-size", defaults.hop_size)?,
+        min_bpm: parse_option(args, "--min-bpm", defaults.min_bpm)?,
+        max_bpm: parse_option(args, "--max-bpm", defaults.max_bpm)?,
+        peak_sensitivity: parse_option(args, "--peak-sensitivity", defaults.peak_sensitivity)?,
+        threshold_history: parse_option(args, "--threshold-history", defaults.threshold_history)?,
+        minimum_flux: parse_option(args, "--minimum-flux", defaults.minimum_flux)?,
+        minimum_separation_seconds: parse_option(
+            args,
+            "--minimum-separation-seconds",
+            defaults.minimum_separation_seconds,
+        )?,
+        multi_resolution: !args.iter().any(|arg| arg == "--single-resolution"),
+    };
+    // Reuse analyzer validation before any potentially expensive input processing.
+    StreamingAnalyzer::new(16_000, config.clone())?;
+    Ok(config)
 }
 
 fn downmix_frames(

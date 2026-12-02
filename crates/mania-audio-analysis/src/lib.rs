@@ -82,7 +82,7 @@ impl<'a> PcmInput<'a> {
             }
         }
         analyzer.push(&mono);
-        Ok(analyzer.finish())
+        analyzer.finish()
     }
 }
 
@@ -388,18 +388,7 @@ impl StreamingAnalyzer {
         }
     }
 
-    pub fn finish(self) -> Analysis {
-        estimate(
-            self.onsets,
-            self.onset_evidence,
-            self.total_samples,
-            self.sample_rate,
-            &self.config,
-        )
-    }
-
-    /// Finish analysis and report if input or onset evidence exceeded its cap.
-    pub fn try_finish(self) -> Result<Analysis, AudioError> {
+    pub fn finish(self) -> Result<Analysis, AudioError> {
         if self.exceeded_limit {
             return Err(AudioError::InvalidConfig(
                 "PCM input exceeds frame, duration, or onset evidence limit",
@@ -408,7 +397,18 @@ impl StreamingAnalyzer {
         if self.invalid_sample {
             return Err(AudioError::InvalidConfig("PCM samples must be finite"));
         }
-        Ok(self.finish())
+        Ok(estimate(
+            self.onsets,
+            self.onset_evidence,
+            self.total_samples,
+            self.sample_rate,
+            &self.config,
+        ))
+    }
+
+    /// Finish analysis and report if input or onset evidence exceeded its cap.
+    pub fn try_finish(self) -> Result<Analysis, AudioError> {
+        self.finish()
     }
 
     pub fn exceeded_limit(&self) -> bool {
@@ -427,6 +427,9 @@ pub fn analyze(
     }
     if pcm.len() > MAX_INPUT_FRAMES {
         return Err(AudioError::InvalidConfig("PCM input exceeds frame limit"));
+    }
+    if pcm.iter().any(|sample| !sample.is_finite()) {
+        return Err(AudioError::InvalidConfig("PCM samples must be finite"));
     }
     if pcm.len() as u64 > sample_rate as u64 * MAX_DURATION_SECONDS as u64 {
         return Err(AudioError::InvalidConfig(
@@ -825,7 +828,7 @@ mod tests {
             for chunk in pcm.chunks(997) {
                 stream.push(chunk);
             }
-            let streamed = stream.finish();
+            let streamed = stream.finish().unwrap();
             assert_eq!(result.onsets, streamed.onsets);
             assert_eq!(result.bpm, streamed.bpm);
         }
