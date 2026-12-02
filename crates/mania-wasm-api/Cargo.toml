@@ -1,0 +1,19 @@
+[package]
+name = "mania-wasm-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mania-wasm = { path = "../mania-wasm" }
+mania-parser.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2"
+
+[[bin]]
+name = "wasm-smoke"
+path = "src/bin/wasm_smoke.rs"

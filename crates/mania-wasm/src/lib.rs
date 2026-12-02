@@ -43,7 +43,7 @@ struct ErrorRecord<'a> {
     message: &'a str,
 }
 
-fn analyze_json(input: &[u8]) -> Result<Vec<u8>, (i32, &'static str)> {
+pub fn analyze_json(input: &[u8]) -> Result<Vec<u8>, (i32, &'static str)> {
     if input.len() > MAX_INPUT_BYTES {
         return Err((INPUT_TOO_LARGE, "input exceeds 4194304 bytes"));
     }

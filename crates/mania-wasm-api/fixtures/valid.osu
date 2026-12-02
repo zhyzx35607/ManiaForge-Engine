@@ -1,0 +1,12 @@
+osu file format v14
+[General]
+Mode: 3
+[Difficulty]
+CircleSize: 4
+[Metadata]
+Title: Smoke Fixture
+Artist: ManiaForge
+Creator: Test
+Version: Normal
+[HitObjects]
+64,192,100,1,0
