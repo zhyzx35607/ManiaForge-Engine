@@ -1,5 +1,6 @@
 use mania_parser::{Chart, HitObject};
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BinaryHeap};
 
@@ -30,8 +31,8 @@ impl Default for Config {
 
 impl Config {
     pub fn validate(&self, keys: u8) -> Result<(), String> {
-        if keys == 0 {
-            return Err("chart must declare at least one lane".into());
+        if keys == 0 || keys > 32 {
+            return Err("chart lane count must be in 1..=32".into());
         }
         if self.window_ms <= 0 {
             return Err("window_ms must be positive".into());
@@ -133,6 +134,7 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, String
     let mut raw = Vec::new();
     for (i, feature) in windows.iter().enumerate() {
         let mut labels = Vec::new();
+        let chord_ratio = feature.chord_events as f64 / feature.event_indices.len().max(1) as f64;
         let jack = feature.repeated_lane_ratio;
         if feature.event_indices.len() >= 3 && jack >= config.minimum_jack_ratio {
             labels.push(label(
@@ -143,7 +145,9 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, String
                 config.minimum_jack_ratio,
             ));
         }
-        if feature.notes_per_second >= config.minimum_stream_nps && feature.alternation_ratio >= 0.5
+        if feature.notes_per_second >= config.minimum_stream_nps
+            && feature.alternation_ratio >= 0.5
+            && chord_ratio < 0.5
         {
             labels.push(label(
                 "stream",
@@ -154,7 +158,6 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, String
                 config.minimum_stream_nps,
             ));
         }
-        let chord_ratio = feature.chord_events as f64 / feature.event_indices.len().max(1) as f64;
         let occupied_lanes = feature
             .lane_occupancy
             .iter()
@@ -162,6 +165,7 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, String
             .count();
         if feature.event_indices.len() >= 4
             && occupied_lanes == 2
+            && feature.chord_events == 0
             && feature.alternation_ratio >= 0.8
         {
             labels.push(label(
@@ -321,23 +325,40 @@ fn extract_windows(events: &[HitObject], keys: u8, width: i64) -> Vec<WindowFeat
     }
     let mut result = Vec::with_capacity(buckets.len());
     let mut interaction_indices = vec![false; events.len()];
-    let mut active_holds = BinaryHeap::<(i64, i64, u8)>::new();
+    let mut active_holds = BinaryHeap::<Reverse<(i64, u8)>>::new();
+    let mut active_hold_lanes = vec![0usize; usize::from(keys)];
+    let mut active_lane_count = 0usize;
     let mut cursor = 0usize;
     while cursor < events.len() {
         let time = events[cursor].time;
-        while active_holds.peek().is_some_and(|hold| hold.0 <= time) {
-            active_holds.pop();
+        while active_holds
+            .peek()
+            .is_some_and(|Reverse((end_time, _))| *end_time <= time)
+        {
+            if let Some(Reverse((_, lane))) = active_holds.pop() {
+                let lane_count = &mut active_hold_lanes[usize::from(lane)];
+                *lane_count -= 1;
+                if *lane_count == 0 {
+                    active_lane_count -= 1;
+                }
+            }
         }
         let mut end = cursor + 1;
         while end < events.len() && events[end].time == time {
             end += 1;
         }
         for (index, event) in events.iter().enumerate().take(end).skip(cursor) {
-            interaction_indices[index] = active_holds.iter().any(|hold| hold.2 != event.column);
+            let same_lane_active = active_hold_lanes[usize::from(event.column)] > 0;
+            interaction_indices[index] = active_lane_count > usize::from(same_lane_active);
         }
         for event in &events[cursor..end] {
             if event.is_hold && event.end_time > event.time {
-                active_holds.push((event.end_time, cursor as i64, event.column));
+                active_holds.push(Reverse((event.end_time, event.column)));
+                let lane_count = &mut active_hold_lanes[usize::from(event.column)];
+                if *lane_count == 0 {
+                    active_lane_count += 1;
+                }
+                *lane_count += 1;
             }
         }
         cursor = end;
@@ -563,6 +584,27 @@ mod tests {
             .labels
             .iter()
             .any(|label| label.name == "chord-burst" && !label.evidence.is_empty()));
+        assert!(!output.segments[0]
+            .labels
+            .iter()
+            .any(|label| label.name == "stream" || label.name == "trill"));
+    }
+
+    #[test]
+    fn hold_interactions_expire_at_the_release_time_and_ignore_the_held_lane() {
+        let mut hold = tap(0, 0);
+        hold.end_time = 300;
+        hold.is_hold = true;
+        let input = chart(vec![hold, tap(100, 0), tap(200, 1), tap(300, 1)]);
+        let output = classify(&input, &Config::default()).unwrap();
+        assert_eq!(output.windows[0].hold_interactions, 1);
+    }
+
+    #[test]
+    fn rejects_lane_counts_outside_the_supported_chart_model() {
+        let mut input = chart(vec![tap(0, 0)]);
+        input.keys = 33;
+        assert!(classify(&input, &Config::default()).is_err());
     }
 
     #[test]
