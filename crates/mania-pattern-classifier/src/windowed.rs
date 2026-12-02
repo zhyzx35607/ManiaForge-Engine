@@ -14,6 +14,10 @@ pub struct Config {
     pub minimum_chord_ratio: f64,
     pub minimum_confidence: f64,
     pub minimum_hold_interactions: usize,
+    pub minimum_jump_size: usize,
+    pub minimum_roll_transitions: usize,
+    pub minimum_hand_lock_ratio: f64,
+    pub minimum_lane_transitions: usize,
 }
 
 impl Default for Config {
@@ -25,6 +29,10 @@ impl Default for Config {
             minimum_chord_ratio: 0.2,
             minimum_confidence: 0.35,
             minimum_hold_interactions: 1,
+            minimum_jump_size: 2,
+            minimum_roll_transitions: 3,
+            minimum_hand_lock_ratio: 0.6,
+            minimum_lane_transitions: 3,
         }
     }
 }
@@ -42,6 +50,7 @@ impl Config {
             ("minimum_jack_ratio", self.minimum_jack_ratio),
             ("minimum_chord_ratio", self.minimum_chord_ratio),
             ("minimum_confidence", self.minimum_confidence),
+            ("minimum_hand_lock_ratio", self.minimum_hand_lock_ratio),
         ] {
             if !value.is_finite() || (name != "minimum_stream_nps" && !(0.0..=1.0).contains(&value))
             {
@@ -71,6 +80,10 @@ pub struct WindowFeatures {
     pub hand_alternation_ratio: f64,
     pub repeated_lane_ratio: f64,
     pub notes_per_second: f64,
+    pub jump_events: usize,
+    pub roll_transitions: usize,
+    pub hand_lock_ratio: f64,
+    pub lane_transitions: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -240,6 +253,42 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, String
                 "hold_interaction_count",
                 feature.hold_interactions as f64,
                 config.minimum_hold_interactions as f64,
+            ));
+        }
+        if feature.jump_events >= config.minimum_jump_size {
+            labels.push(label(
+                "jump",
+                feature.jump_events as f64,
+                "simultaneous_jump_notes",
+                config.minimum_jump_size as f64,
+                config.minimum_jump_size as f64,
+            ));
+        }
+        if feature.roll_transitions >= config.minimum_roll_transitions {
+            labels.push(label(
+                "roll",
+                feature.roll_transitions as f64,
+                "rapid_lane_transitions",
+                feature.roll_transitions as f64,
+                config.minimum_roll_transitions as f64,
+            ));
+        }
+        if feature.hand_lock_ratio >= config.minimum_hand_lock_ratio {
+            labels.push(label(
+                "hand-lock",
+                feature.hand_lock_ratio,
+                "same_hand_transition_ratio",
+                feature.hand_lock_ratio,
+                config.minimum_hand_lock_ratio,
+            ));
+        }
+        if feature.lane_transitions >= config.minimum_lane_transitions {
+            labels.push(label(
+                "lane-transition",
+                feature.lane_transitions as f64,
+                "lane_transition_count",
+                feature.lane_transitions as f64,
+                config.minimum_lane_transitions as f64,
             ));
         }
         if labels.is_empty() {
@@ -412,6 +461,29 @@ fn extract_windows(events: &[HitObject], keys: u8, width: i64) -> Vec<WindowFeat
             .windows(2)
             .filter(|pair| pair[0].column == pair[1].column)
             .count();
+        let mut jump_events = 0;
+        let mut group_start = 0;
+        while group_start < slice.len() {
+            let mut group_end = group_start + 1;
+            while group_end < slice.len() && slice[group_end].time == slice[group_start].time {
+                group_end += 1;
+            }
+            if group_end - group_start >= 2 {
+                jump_events += 1;
+            }
+            group_start = group_end;
+        }
+        let roll_transitions = slice
+            .windows(2)
+            .filter(|pair| pair[0].column != pair[1].column && pair[1].time - pair[0].time <= 180)
+            .count();
+        let hand_lock_transitions = slice
+            .windows(2)
+            .filter(|pair| {
+                pair[0].column != pair[1].column
+                    && (pair[0].column < keys / 2) == (pair[1].column < keys / 2)
+            })
+            .count();
         let elapsed = slice
             .last()
             .unwrap()
@@ -439,6 +511,11 @@ fn extract_windows(events: &[HitObject], keys: u8, width: i64) -> Vec<WindowFeat
                 / (slice.len().saturating_sub(1).max(1) as f64),
             repeated_lane_ratio: repetitions as f64 / (slice.len().saturating_sub(1).max(1) as f64),
             notes_per_second: slice.len() as f64 * 1000.0 / elapsed as f64,
+            jump_events,
+            roll_transitions,
+            hand_lock_ratio: hand_lock_transitions as f64
+                / slice.len().saturating_sub(1).max(1) as f64,
+            lane_transitions: alternations,
         });
     }
     result
@@ -589,6 +666,42 @@ mod tests {
             .labels
             .iter()
             .any(|label| label.name == "stream" || label.name == "trill"));
+        assert!(output.segments[0]
+            .labels
+            .iter()
+            .any(|label| label.name == "jump"));
+    }
+
+    #[test]
+    fn configurable_window_features_expose_roll_hand_lock_and_lane_changes() {
+        let lanes = [0, 1, 0, 1, 2, 3, 2, 3];
+        let input = chart(
+            lanes
+                .into_iter()
+                .enumerate()
+                .map(|(i, lane)| tap(i as i64 * 100, lane))
+                .collect(),
+        );
+        let output = classify(
+            &input,
+            &Config {
+                window_ms: 800,
+                minimum_lane_transitions: 2,
+                ..Config::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(output.windows[0].roll_transitions, 7);
+        assert_eq!(output.windows[0].lane_transitions, 7);
+        assert!(output.windows[0].hand_lock_ratio > 0.0);
+        let names: Vec<_> = output.segments[0]
+            .labels
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect();
+        assert!(names.contains(&"roll"));
+        assert!(names.contains(&"hand-lock"));
+        assert!(names.contains(&"lane-transition"));
     }
 
     #[test]

@@ -45,20 +45,30 @@ fn report_case(name: &str, chart: Chart) {
 }
 
 fn main() {
-    let repetitions = 2_500;
-    report_case("jack", chart_from_lanes(&vec![0; repetitions], 100));
-    let stream: Vec<u8> = (0..repetitions).map(|index| (index % 4) as u8).collect();
-    report_case("stream", chart_from_lanes(&stream, 100));
-    let chord: Vec<u8> = (0..repetitions).map(|index| (index % 2) as u8).collect();
-    let mut chord_chart = chart_from_lanes(&chord, 100);
-    for pair in chord_chart.hit_objects.as_chunks_mut::<2>().0 {
-        pair[1].time = pair[0].time;
-        pair[1].end_time = pair[0].time;
+    for repetitions in [2_500, 25_000] {
+        report_case(
+            &format!("jack-{repetitions}"),
+            chart_from_lanes(&vec![0; repetitions], 100),
+        );
+        let stream: Vec<u8> = (0..repetitions).map(|index| (index % 4) as u8).collect();
+        report_case(
+            &format!("stream-{repetitions}"),
+            chart_from_lanes(&stream, 100),
+        );
+        let chord: Vec<u8> = (0..repetitions).map(|index| (index % 2) as u8).collect();
+        let mut chord_chart = chart_from_lanes(&chord, 100);
+        for pair in chord_chart.hit_objects.as_chunks_mut::<2>().0 {
+            pair[1].time = pair[0].time;
+            pair[1].end_time = pair[0].time;
+        }
+        chord_chart
+            .hit_objects
+            .sort_by_key(|event| (event.time, event.column));
+        report_case(&format!("chord-{repetitions}"), chord_chart);
+        let trill: Vec<u8> = (0..repetitions).map(|index| (index % 2) as u8).collect();
+        report_case(
+            &format!("trill-{repetitions}"),
+            chart_from_lanes(&trill, 100),
+        );
     }
-    chord_chart
-        .hit_objects
-        .sort_by_key(|event| (event.time, event.column));
-    report_case("chord", chord_chart);
-    let trill: Vec<u8> = (0..repetitions).map(|index| (index % 2) as u8).collect();
-    report_case("trill", chart_from_lanes(&trill, 100));
 }
