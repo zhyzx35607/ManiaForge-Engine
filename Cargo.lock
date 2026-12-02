@@ -240,6 +240,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-strain-rating"
+version = "0.1.0"
+dependencies = [
+ "mania-chart-canonicalizer",
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-timing"
 version = "0.1.0"
 dependencies = [
