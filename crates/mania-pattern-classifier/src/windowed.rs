@@ -335,7 +335,6 @@ fn extract_windows(events: &[HitObject], keys: u8, width: i64) -> Vec<WindowFeat
         for (index, event) in events.iter().enumerate().take(end).skip(cursor) {
             interaction_indices[index] = active_holds.iter().any(|hold| hold.2 != event.column);
         }
-        interaction_indices.insert(time, interactions);
         for event in &events[cursor..end] {
             if event.is_hold && event.end_time > event.time {
                 active_holds.push((event.end_time, cursor as i64, event.column));
