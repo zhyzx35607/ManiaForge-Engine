@@ -123,14 +123,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mania-difficulty-calibration"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mania-difficulty-rating"
 version = "0.1.0"
 dependencies = [
@@ -261,6 +253,14 @@ version = "0.1.0"
 dependencies = [
  "mania-parser",
  "mania-replay",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-replay-codec"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
 ]

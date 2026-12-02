@@ -237,19 +237,19 @@ fn label(events: &[HitObject], f: &Evidence, c: &Config) -> PatternKind {
         PatternKind::Tap
     } else if f.distinct_lanes == 1 && events.len() >= c.jack_min_notes {
         PatternKind::Jack
-    } else if f.lane_transitions >= c.roll_min_transitions && f.repeated_lane_ratio < 0.6 {
-        PatternKind::Roll
     } else if f.chord_events > 0 {
-        if has_bracket(events) {
+        if has_bracket(events) || (events.len() == 2 && events[0].time == events[1].time) {
             PatternKind::Bracket
         } else {
             PatternKind::ChordStream
         }
-    } else if f.hand_transitions > 0 {
-        PatternKind::HandTransition
     } else if events.len() >= 4 && is_stair(events) {
         PatternKind::Stair
-    } else if events.len() >= 2 && has_bracket(events) {
+    } else if f.lane_transitions >= c.roll_min_transitions && f.repeated_lane_ratio < 0.6 {
+        PatternKind::Roll
+    } else if f.hand_transitions > 0 {
+        PatternKind::HandTransition
+        } else if events.len() >= 2 && events.iter().any(|event| event.is_hold) {
         PatternKind::Bracket
     } else {
         PatternKind::Mixed
@@ -269,6 +269,7 @@ fn has_bracket(events: &[HitObject]) -> bool {
     events
         .windows(2)
         .any(|pair| pair[0].time == pair[1].time && pair[0].column != pair[1].column)
+        && events.len() > 2
 }
 
 /// FNV-1a 64-bit digest over canonical events. No randomized hasher or platform-endian bytes.

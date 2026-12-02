@@ -95,7 +95,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 i+=2;
             }
-            println!("{}",serde_json::to_string(&classify(&chart,&config)?)?);
+            let mut report = classify(&chart,&config)?;
+            for section in &mut report.sections {
+                for evidence in &mut section.features.feature_evidence {
+                    evidence.feature = format!("event_range[{}..{}].{}", section.event_range[0], section.event_range[1], evidence.feature);
+                }
+            }
+            println!("{}",serde_json::to_string(&report)?);
         }
         _=>return Err("usage: mania-pattern-classifier generate sparse|dense|adversarial COUNT | analyze INPUT.json | windowed CHART.json|- [--window-ms N] | classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N] | compare FINGERPRINT FINGERPRINT".into()),
     }
