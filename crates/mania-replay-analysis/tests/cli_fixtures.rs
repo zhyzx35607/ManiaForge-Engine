@@ -22,11 +22,11 @@ fn cli_reports_exact_boundary_duplicate_miss_and_extra_results() {
     assert_eq!(report["counts"]["miss"], 1);
     assert_eq!(report["accuracy"], 0.75);
     assert_eq!(report["mean_signed_error_ms"], 23.0 / 3.0);
-    assert_eq!(report["objects"][0]["error_ms"], 22);
-    assert_eq!(report["objects"][0]["judgment"], "great");
-    assert_eq!(report["objects"][1]["error_ms"], 0);
-    assert_eq!(report["objects"][2]["judgment"], "miss");
-    assert_eq!(report["objects"][3]["error_ms"], 1);
-    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
-    assert_eq!(report["diagnostics"][0]["code"], "unmatched_press");
+    assert_eq!(report["notes"][0]["error_ms"], 22);
+    assert_eq!(report["notes"][0]["judgment"], "great");
+    assert_eq!(report["notes"][1]["error_ms"], 0);
+    assert_eq!(report["notes"][2]["judgment"], "miss");
+    assert_eq!(report["notes"][3]["error_ms"], 1);
+    assert_eq!(report["extra_presses"].as_array().unwrap().len(), 1);
+    assert_eq!(report["extra_presses"][0]["time_ms"], 700);
 }
