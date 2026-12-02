@@ -6,12 +6,51 @@ use std::{
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("mania-chart-generator: {error}");
+        match error {
+            CliError::Generation(error) => {
+                let (kind, message) = match error {
+                    mania_chart_generator::GenerationError::InvalidSpec(message) => {
+                        ("invalid_spec", message)
+                    }
+                    mania_chart_generator::GenerationError::Infeasible(message) => {
+                        ("infeasible", message)
+                    }
+                    mania_chart_generator::GenerationError::InvalidChart(message) => {
+                        ("invalid_chart", message)
+                    }
+                };
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "schema_version": 1,
+                        "diagnostic": { "kind": kind, "message": message }
+                    })
+                );
+            }
+            CliError::Other(error) => eprintln!("mania-chart-generator: {error}"),
+        }
         std::process::exit(2);
     }
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+enum CliError {
+    Generation(mania_chart_generator::GenerationError),
+    Other(Box<dyn std::error::Error>),
+}
+
+impl From<std::io::Error> for CliError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Other(Box::new(error))
+    }
+}
+
+impl From<serde_json::Error> for CliError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Other(Box::new(error))
+    }
+}
+
+fn run() -> Result<(), CliError> {
     let input = match env::args().nth(1).as_deref() {
         Some("-") | None => {
             let mut value = String::new();
@@ -25,22 +64,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let output = if value.get("onsets").is_some() {
         let request: EvidenceRequest = serde_json::from_value(value)?;
         if request.schema_version != 1 {
-            return Err("request schema_version must be 1".into());
+            return Err(std::io::Error::other("request schema_version must be 1").into());
         }
-        serde_json::to_string_pretty(&generate_candidates(&request)?)?
+        serde_json::to_string_pretty(&generate_candidates(&request).map_err(CliError::Generation)?)?
     } else {
         let request: GenerationRequest = serde_json::from_value(value)?;
         if request.schema_version != 1 {
-            return Err("request schema_version must be 1".into());
+            return Err(std::io::Error::other("request schema_version must be 1").into());
         }
-        let generated = generate(&request)?;
+        let generated = generate(&request).map_err(CliError::Generation)?;
         if env::args().any(|arg| arg == "--osu") {
             let canonical = mania_chart_convert::CanonicalChart::from_chart(
                 generated.chart.clone(),
                 mania_chart_convert::Format::Json,
                 Vec::new(),
             );
-            mania_chart_convert::export(&canonical, mania_chart_convert::Format::Osu)?
+            mania_chart_convert::export(&canonical, mania_chart_convert::Format::Osu)
+                .map_err(|error| CliError::Other(Box::new(error)))?
         } else {
             serde_json::to_string_pretty(&generated)?
         }
