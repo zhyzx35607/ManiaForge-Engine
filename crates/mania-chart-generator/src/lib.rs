@@ -99,6 +99,8 @@ pub struct ConstraintReport {
 pub struct ConstraintViolation {
     pub kind: String,
     pub event_index: usize,
+    pub span_start_ms: i64,
+    pub span_end_ms: i64,
     pub message: String,
 }
 
@@ -447,6 +449,8 @@ pub fn inspect_constraints_with_transition(
             report.violations.push(ConstraintViolation {
                 kind: "bounds".into(),
                 event_index,
+                span_start_ms: event.time,
+                span_end_ms: event.end_time,
                 message: "event lane or timing is outside bounds".into(),
             });
             continue;
@@ -456,6 +460,8 @@ pub fn inspect_constraints_with_transition(
             report.violations.push(ConstraintViolation {
                 kind: "collision".into(),
                 event_index,
+                span_start_ms: event.time,
+                span_end_ms: event.end_time,
                 message: "note begins before the previous hold ends in this lane".into(),
             });
         }
@@ -464,6 +470,8 @@ pub fn inspect_constraints_with_transition(
                 report.violations.push(ConstraintViolation {
                     kind: "spacing".into(),
                     event_index,
+                    span_start_ms: last,
+                    span_end_ms: event.time,
                     message: "minimum lane spacing violated".into(),
                 });
             }
@@ -473,6 +481,8 @@ pub fn inspect_constraints_with_transition(
                 report.violations.push(ConstraintViolation {
                     kind: "hand_transition".into(),
                     event_index,
+                    span_start_ms: event.time,
+                    span_end_ms: event.time,
                     message: "lane transition exceeds configured hand reach".into(),
                 });
             }
@@ -486,6 +496,8 @@ pub fn inspect_constraints_with_transition(
                 report.violations.push(ConstraintViolation {
                     kind: "density".into(),
                     event_index,
+                    span_start_ms: event.time,
+                    span_end_ms: event.time,
                     message: "per-beat note-density maximum exceeded".into(),
                 });
             }
@@ -526,6 +538,53 @@ pub struct GenerationSpec {
     pub max_chord_size: u8,
     pub density_per_beat: DensityConstraint,
     pub motifs: Vec<Motif>,
+    /// Target density in notes per beat; zero uses the midpoint of the density bounds.
+    #[serde(default)]
+    pub target_density: f64,
+    #[serde(default)]
+    pub difficulty: DifficultyProfile,
+    #[serde(default)]
+    pub policies: PatternPolicies,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct DifficultyProfile {
+    pub level: f64,
+    pub minimum_lane_spacing_ms: u32,
+    pub maximum_lane_repetitions: u8,
+}
+impl Default for DifficultyProfile {
+    fn default() -> Self {
+        Self {
+            level: 5.0,
+            minimum_lane_spacing_ms: 0,
+            maximum_lane_repetitions: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PatternPolicies {
+    pub chord_probability: f64,
+    pub jack_probability: f64,
+    pub hand_alternation: bool,
+    pub hold_probability: f64,
+    pub hold_duration_beats: f64,
+    pub maximum_hand_transition: Option<u8>,
+}
+impl Default for PatternPolicies {
+    fn default() -> Self {
+        Self {
+            chord_probability: 0.0,
+            jack_probability: 0.0,
+            hand_alternation: false,
+            hold_probability: 0.0,
+            hold_duration_beats: 1.0,
+            maximum_hand_transition: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -592,6 +651,37 @@ impl GenerationSpec {
                 "duration and subdivisions must be positive".into(),
             ));
         }
+        if self.duration_beats > 100_000 || self.subdivisions_per_beat > 256 {
+            return Err(GenerationError::InvalidSpec(
+                "duration is limited to 100000 beats and 256 subdivisions".into(),
+            ));
+        }
+        if !self.difficulty.level.is_finite()
+            || !(0.0..=10.0).contains(&self.difficulty.level)
+            || !self.target_density.is_finite()
+            || self.target_density < 0.0
+            || !probability(self.policies.chord_probability)
+            || !probability(self.policies.jack_probability)
+            || !probability(self.policies.hold_probability)
+            || !self.policies.hold_duration_beats.is_finite()
+            || !(0.0..=self.duration_beats as f64).contains(&self.policies.hold_duration_beats)
+            || self
+                .policies
+                .maximum_hand_transition
+                .is_some_and(|v| v >= self.key_count)
+        {
+            return Err(GenerationError::InvalidSpec(
+                "difficulty, target density, or pattern policy is outside bounds".into(),
+            ));
+        }
+        if self.target_density > 0.0
+            && (self.target_density < self.density_per_beat.min as f64
+                || self.target_density > self.density_per_beat.max as f64)
+        {
+            return Err(GenerationError::InvalidSpec(
+                "target density must lie inside configured density bounds".into(),
+            ));
+        }
         if self.max_chord_size == 0 || self.max_chord_size > self.key_count {
             return Err(GenerationError::InvalidSpec(
                 "max_chord_size must fit the key count".into(),
@@ -632,6 +722,10 @@ impl GenerationSpec {
     }
 }
 
+fn probability(value: f64) -> bool {
+    value.is_finite() && (0.0..=1.0).contains(&value)
+}
+
 pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, GenerationError> {
     request.spec.validate()?;
     let spec = &request.spec;
@@ -642,12 +736,20 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
     let mut loads = vec![0usize; usize::from(spec.key_count)];
     let mut lane_at_time = HashSet::new();
     let mut beat_counts = vec![0usize; spec.duration_beats as usize];
+    let density_target = if spec.target_density > 0.0 {
+        spec.target_density.ceil() as usize
+    } else {
+        spec.density_per_beat.min
+    };
+    let mut lane_end = vec![i64::MIN; usize::from(spec.key_count)];
+    let mut lane_last = vec![i64::MIN; usize::from(spec.key_count)];
+    let mut last_lane: Option<u8> = None;
+    let beat_end = spec
+        .start_ms
+        .saturating_add((f64::from(spec.duration_beats) * beat_ms).round() as i64);
     let mut motif_cycles = 0;
 
-    while beat_counts
-        .iter()
-        .any(|&count| count < spec.density_per_beat.min)
-    {
+    while beat_counts.iter().any(|&count| count < density_target) {
         let motif = &spec.motifs[rng.index(spec.motifs.len())];
         motif_cycles += 1;
         let mut placed_in_cycle = false;
@@ -669,7 +771,48 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
                 }
                 let mut lanes = (0..spec.key_count).collect::<Vec<_>>();
                 lanes.sort_by_key(|lane| (loads[usize::from(*lane)], rng.next()));
-                let chosen = lanes.into_iter().take(chord).collect::<Vec<_>>();
+                let mut eligible = lanes.into_iter().filter(|lane| {
+                    let lane_index = usize::from(*lane);
+                    !lane_at_time.contains(&(time, *lane))
+                        && time >= lane_end[lane_index]
+                        && (lane_last[lane_index] == i64::MIN
+                            || time.saturating_sub(lane_last[lane_index])
+                                >= i64::from(spec.difficulty.minimum_lane_spacing_ms))
+                        && (!spec.policies.hand_alternation
+                            || last_lane.is_none_or(|previous| previous % 2 != *lane % 2))
+                        && spec.policies.maximum_hand_transition.is_none_or(|limit| {
+                            last_lane.is_none_or(|previous| previous.abs_diff(*lane) <= limit)
+                        })
+                });
+                let mut chosen = Vec::new();
+                if last_lane.is_some_and(|_| {
+                    rng.next() as f64 / (u64::MAX as f64) < spec.policies.jack_probability
+                }) {
+                    if let Some(lane) = eligible.find(|lane| Some(*lane) == last_lane) {
+                        chosen.push(lane);
+                    }
+                }
+                for lane in eligible {
+                    if chosen.len() == chord {
+                        break;
+                    }
+                    if !chosen.contains(&lane) {
+                        chosen.push(lane);
+                    }
+                }
+                if chosen.len() != chord {
+                    continue;
+                }
+                let make_hold = spec.policies.hold_probability > 0.0
+                    && rng.next() as f64 / (u64::MAX as f64) < spec.policies.hold_probability;
+                let hold_end = if make_hold {
+                    time.saturating_add((spec.policies.hold_duration_beats * beat_ms).round() as i64).min(beat_end)
+                } else {
+                    time
+                };
+                if make_hold && hold_end <= time {
+                    continue;
+                }
                 if chosen
                     .iter()
                     .any(|lane| lane_at_time.contains(&(time, *lane)))
@@ -681,10 +824,13 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
                     loads[usize::from(lane)] += 1;
                     events.push(HitObject {
                         time,
-                        end_time: time,
+                        end_time: if make_hold { hold_end } else { time },
                         column: lane,
-                        is_hold: false,
+                        is_hold: make_hold,
                     });
+                    lane_last[usize::from(lane)] = time;
+                    lane_end[usize::from(lane)] = if make_hold { hold_end } else { time };
+                    last_lane = Some(lane);
                 }
                 beat_counts[beat as usize] += chord;
                 placed_in_cycle = true;
@@ -693,17 +839,17 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
         if !placed_in_cycle {
             return Err(GenerationError::Infeasible(format!(
                 "motifs cannot satisfy minimum density {} in every beat; blocked at beat {}",
-                spec.density_per_beat.min,
+                density_target,
                 beat_counts
                     .iter()
-                    .position(|count| *count < spec.density_per_beat.min)
+                    .position(|count| *count < density_target)
                     .unwrap_or(0)
             )));
         }
         if motif_cycles
             > spec
                 .duration_beats
-                .saturating_mul(spec.density_per_beat.min.max(1).min(u32::MAX as usize) as u32)
+                .saturating_mul(density_target.max(1).min(u32::MAX as usize) as u32)
                 .saturating_mul(4)
         {
             return Err(GenerationError::Infeasible(
@@ -751,12 +897,16 @@ pub fn validate_chart(chart: &Chart, spec: &GenerationSpec) -> Result<(), Genera
             "chart key count differs from specification".into(),
         ));
     }
+    spec.validate()?;
     let end_ms = spec
         .start_ms
         .saturating_add((60_000.0 / spec.bpm * f64::from(spec.duration_beats)).round() as i64);
     let mut seen = HashSet::new();
     let mut counts = vec![0usize; spec.duration_beats as usize];
     let mut previous = None;
+    let mut lane_end = vec![i64::MIN; usize::from(chart.keys)];
+    let mut lane_last = vec![i64::MIN; usize::from(chart.keys)];
+    let mut previous_lane: Option<u8> = None;
     for event in &chart.hit_objects {
         if event.column >= chart.keys {
             return Err(GenerationError::InvalidChart(format!(
@@ -764,7 +914,11 @@ pub fn validate_chart(chart: &Chart, spec: &GenerationSpec) -> Result<(), Genera
                 event.column
             )));
         }
-        if event.time < spec.start_ms || event.time >= end_ms || event.end_time < event.time {
+        if event.time < spec.start_ms
+            || event.time >= end_ms
+            || event.end_time < event.time
+            || (!event.is_hold && event.end_time != event.time)
+        {
             return Err(GenerationError::InvalidChart(
                 "event timing is outside chart bounds or reversed".into(),
             ));
@@ -777,6 +931,53 @@ pub fn validate_chart(chart: &Chart, spec: &GenerationSpec) -> Result<(), Genera
             }
         }
         previous = Some(event.time);
+        let lane = usize::from(event.column);
+        if event.time < lane_end[lane] {
+            return Err(GenerationError::InvalidChart(format!(
+                "lane {} event at {} overlaps the previous hold ending at {}",
+                event.column, event.time, lane_end[lane]
+            )));
+        }
+        if event.time.saturating_sub(lane_last[lane])
+            < i64::from(spec.difficulty.minimum_lane_spacing_ms)
+        {
+            return Err(GenerationError::InvalidChart(format!(
+                "lane {} violates minimum spacing at {}",
+                event.column, event.time
+            )));
+        }
+        if spec.policies.hand_alternation
+            && previous_lane
+                .is_some_and(|last| last % 2 == event.column % 2 && last != event.column)
+        {
+            return Err(GenerationError::InvalidChart(format!(
+                "hand alternation violated at event {}",
+                event.time
+            )));
+        }
+        if spec.policies.maximum_hand_transition.is_some_and(|limit| {
+            previous_lane.is_some_and(|last| last.abs_diff(event.column) > limit)
+        }) {
+            return Err(GenerationError::InvalidChart(format!(
+                "hand transition exceeded at event {}",
+                event.time
+            )));
+        }
+        lane_last[lane] = event.time;
+        lane_end[lane] = if event.is_hold {
+            event.end_time
+        } else {
+            event.time
+        };
+        previous_lane = Some(event.column);
+        if event.is_hold
+            && (event.end_time <= event.time || (event.end_time as f64) > end_ms as f64)
+        {
+            return Err(GenerationError::InvalidChart(format!(
+                "hold at {} extends outside chart bounds",
+                event.time
+            )));
+        }
         if !seen.insert((event.time, event.column)) {
             return Err(GenerationError::InvalidChart(
                 "duplicate event in the same lane and time".into(),
@@ -790,10 +991,12 @@ pub fn validate_chart(chart: &Chart, spec: &GenerationSpec) -> Result<(), Genera
             ));
         }
     }
-    if counts
-        .iter()
-        .any(|count| *count < spec.density_per_beat.min)
-    {
+    let density_target = if spec.target_density > 0.0 {
+        spec.target_density.ceil() as usize
+    } else {
+        spec.density_per_beat.min
+    };
+    if counts.iter().any(|count| *count < density_target) {
         return Err(GenerationError::InvalidChart(
             "per-beat note-density minimum not met".into(),
         ));
@@ -842,6 +1045,9 @@ mod tests {
                 subdivisions_per_beat: 4,
                 max_chord_size: 2,
                 density_per_beat: DensityConstraint { min: 1, max: 3 },
+                target_density: 0.0,
+                difficulty: DifficultyProfile::default(),
+                policies: PatternPolicies::default(),
                 motifs: vec![Motif {
                     name: "pulse".into(),
                     steps: vec![MotifStep {
@@ -876,6 +1082,65 @@ mod tests {
             generate(&request),
             Err(GenerationError::Infeasible(_))
         ));
+    }
+
+    #[test]
+    fn profiles_place_holds_and_enforce_lane_constraints() {
+        let mut request = request();
+        request.spec.difficulty.minimum_lane_spacing_ms = 250;
+        request.spec.policies.hold_probability = 1.0;
+        request.spec.policies.hold_duration_beats = 1.0;
+        let first = generate(&request).unwrap();
+        let second = generate(&request).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&first).unwrap(),
+            serde_json::to_vec(&second).unwrap()
+        );
+        assert!(first.chart.hit_objects.iter().any(|event| event.is_hold));
+        validate_chart(&first.chart, &request.spec).unwrap();
+    }
+
+    #[test]
+    fn rejects_impossible_profile_and_reports_conflict_span() {
+        let mut request = request();
+        request.spec.policies.maximum_hand_transition = Some(0);
+        request.spec.difficulty.minimum_lane_spacing_ms = 10_000;
+        assert!(matches!(
+            generate(&request),
+            Err(GenerationError::Infeasible(_))
+        ));
+        let chart = mania_parser::Chart {
+            keys: 4,
+            timing_points: vec![mania_parser::TimingPoint {
+                time: 0.0,
+                beat_length: 500.0,
+                uninherited: true,
+            }],
+            hit_objects: vec![
+                mania_parser::HitObject {
+                    time: 0,
+                    end_time: 500,
+                    column: 0,
+                    is_hold: true,
+                },
+                mania_parser::HitObject {
+                    time: 250,
+                    end_time: 250,
+                    column: 0,
+                    is_hold: false,
+                },
+            ],
+            ..Default::default()
+        };
+        let report = inspect_constraints_with_transition(&chart, 0.0, 1000.0, 4, 0, None, 4);
+        assert_eq!(report.violations[0].kind, "collision");
+        assert_eq!(
+            (
+                report.violations[0].span_start_ms,
+                report.violations[0].span_end_ms
+            ),
+            (250, 250)
+        );
     }
 
     #[test]

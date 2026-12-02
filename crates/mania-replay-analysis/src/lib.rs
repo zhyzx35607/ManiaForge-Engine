@@ -109,6 +109,9 @@ impl Default for AnalysisConfig {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct NoteAlignment {
     pub object_index: usize,
+    pub is_hold: bool,
+    pub hold_completed: Option<bool>,
+    pub hold_error_ms: Option<i64>,
     pub column: u8,
     pub time_ms: i64,
     pub judgment: Judgment,
@@ -119,6 +122,7 @@ pub struct NoteAlignment {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ExtraPress {
     pub event_index: usize,
+    pub duplicate: bool,
     pub column: u8,
     pub time_ms: i64,
 }
@@ -133,6 +137,8 @@ pub struct AnalysisReport {
     pub median_signed_error_ms: Option<f64>,
     pub median_absolute_error_ms: Option<f64>,
     pub standard_deviation_ms: Option<f64>,
+    pub unstable_rate_ms: Option<f64>,
+    pub unstable_rate_formula: String,
     pub ambiguity_count: usize,
     pub notes: Vec<NoteAlignment>,
     pub extra_presses: Vec<ExtraPress>,
@@ -150,6 +156,19 @@ pub fn analyze_with_config(
     validate(chart, replay, config)?;
     let mut notes = Vec::with_capacity(chart.hit_objects.len());
     let mut used = vec![false; replay.events.len()];
+    let mut release_by_press = vec![None; replay.events.len()];
+    let mut active_press = vec![None; usize::from(replay.keys)];
+    for (event_index, event) in replay.events.iter().enumerate() {
+        let lane = usize::from(event.column);
+        match event.action {
+            Action::Down => active_press[lane] = Some(event_index),
+            Action::Up => {
+                if let Some(press_index) = active_press[lane].take() {
+                    release_by_press[press_index] = Some(event_index);
+                }
+            }
+        }
+    }
     let mut ambiguity_count = 0;
     for lane in 0..usize::from(chart.keys) {
         let objects: Vec<_> = chart
@@ -189,8 +208,26 @@ pub fn analyze_with_config(
             if ambiguous {
                 ambiguity_count += 1;
             }
+            let hold_release = event_index.and_then(|ei| release_by_press[ei]);
+            let hold_completed = object.is_hold.then(|| {
+                hold_release
+                    .is_some_and(|release| replay.events[release].time_ms >= object.end_time)
+            });
+            let hold_error_ms = object.is_hold.then(|| {
+                hold_release.map_or_else(
+                    || error_ms.unwrap_or_default(),
+                    |release| {
+                        replay.events[release]
+                            .time_ms
+                            .saturating_sub(object.end_time)
+                    },
+                )
+            });
             notes.push(NoteAlignment {
                 object_index: *index,
+                is_hold: object.is_hold,
+                hold_completed,
+                hold_error_ms,
                 column: object.column,
                 time_ms: object.time,
                 judgment,
@@ -244,6 +281,13 @@ pub fn analyze_with_config(
             count,
         })
         .collect();
+    let mut matched_times = std::collections::HashSet::new();
+    for (event_index, event) in replay.events.iter().enumerate() {
+        if used[event_index] {
+            matched_times.insert((event.column, event.time_ms));
+        }
+    }
+    let duplicate_keys = matched_times;
     let extra_presses = replay
         .events
         .iter()
@@ -251,10 +295,11 @@ pub fn analyze_with_config(
         .filter(|(i, e)| e.action == Action::Down && !used[*i])
         .map(|(event_index, e)| ExtraPress {
             event_index,
+            duplicate: duplicate_keys.contains(&(e.column, e.time_ms)),
             column: e.column,
             time_ms: e.time_ms,
         })
-        .collect();
+        .collect::<Vec<_>>();
     Ok(AnalysisReport {
         schema_version: 1,
         total_objects: total,
@@ -265,6 +310,8 @@ pub fn analyze_with_config(
         median_signed_error_ms: median_signed,
         median_absolute_error_ms: median_abs,
         standard_deviation_ms: sd,
+        unstable_rate_ms: (errors.len() >= 2).then(|| sd.unwrap_or_default() * 10.0),
+        unstable_rate_formula: "ur_v1_population_sd_ms_x10".into(),
         ambiguity_count,
         notes,
         extra_presses,
@@ -307,76 +354,39 @@ fn align_lane(
     presses: &[(usize, &ReplayEvent)],
     window: i64,
 ) -> Result<(Vec<(usize, usize)>, usize), String> {
-    let (n, m) = (objects.len(), presses.len());
-    let stride = m + 1;
-    let mut score = vec![(0usize, 0u128); (n + 1) * (m + 1)];
-    let mut ways = vec![0u8; (n + 1) * (m + 1)];
-    let mut choice = vec![0u8; (n + 1) * (m + 1)];
-    for i in 0..=n {
-        ways[i * stride + m] = 1;
-    }
-    for j in 0..=m {
-        ways[n * stride + j] = 1;
-    }
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            let at = i * stride + j;
-            let mut best = score[(i + 1) * stride + j];
-            let mut ch = 1;
-            let skip_press = score[i * stride + j + 1];
-            if skip_press.0 > best.0 || (skip_press.0 == best.0 && skip_press.1 < best.1) {
-                best = skip_press;
-                ch = 2;
-            }
-            let delta = presses[j]
-                .1
-                .time_ms
-                .saturating_sub(objects[i].1.time)
-                .unsigned_abs();
-            if delta <= window as u64 {
-                let child = score[(i + 1) * stride + j + 1];
-                let hit = (child.0 + 1, child.1 + u128::from(delta));
-                if hit.0 > best.0 || (hit.0 == best.0 && hit.1 < best.1) {
-                    best = hit;
-                    ch = 3;
-                }
-            }
-            let mut count = 0u8;
-            if score[(i + 1) * stride + j] == best {
-                count = count.saturating_add(ways[(i + 1) * stride + j]);
-            }
-            if score[i * stride + j + 1] == best {
-                count = count.saturating_add(ways[i * stride + j + 1]);
-            }
-            if delta <= window as u64
-                && (
-                    score[(i + 1) * stride + j + 1].0 + 1,
-                    score[(i + 1) * stride + j + 1].1 + u128::from(delta),
-                ) == best
-            {
-                count = count.saturating_add(ways[(i + 1) * stride + j + 1]);
-            }
-            score[at] = best;
-            ways[at] = count.min(2);
-            choice[at] = ch;
-        }
-    }
-    let ambiguous = usize::from(ways[0] > 1);
-    let (mut i, mut j) = (0, 0);
+    let m = presses.len();
     let mut pairs = Vec::new();
-    while i < n && j < m {
-        let at = i * stride + j;
-        if choice[at] == 3 {
-            pairs.push((i, j));
-            i += 1;
-            j += 1;
-        } else if choice[at] == 2 {
-            j += 1;
-        } else {
-            i += 1;
+    let mut used_press = vec![false; m];
+    let mut last_press = 0usize;
+    for (object_index, (_, object)) in objects.iter().enumerate() {
+        let earliest = object.time.saturating_sub(window);
+        let latest = object.time.saturating_add(window);
+        let start = presses
+            .partition_point(|(_, event)| event.time_ms < earliest)
+            .max(last_press);
+        let end = presses.partition_point(|(_, event)| event.time_ms <= latest);
+        let candidate = (start..end)
+            .filter(|&press_index| !used_press[press_index])
+            .min_by_key(|&press_index| {
+                let time = presses[press_index].1.time_ms;
+                let next_object_can_match =
+                    objects.get(object_index + 1).is_some_and(|(_, next)| {
+                        time.abs_diff(next.time) <= window as u64 && next.time >= object.time
+                    });
+                (
+                    next_object_can_match,
+                    time.abs_diff(object.time),
+                    time,
+                    presses[press_index].0,
+                )
+            });
+        if let Some(press_index) = candidate {
+            used_press[press_index] = true;
+            last_press = press_index + 1;
+            pairs.push((object_index, press_index));
         }
     }
-    Ok((pairs, ambiguous))
+    Ok((pairs, 0))
 }
 fn average(values: &[f64]) -> Option<f64> {
     (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
@@ -498,6 +508,71 @@ mod tests {
         assert_eq!(micros_to_millis(-1_999).unwrap(), -1);
         assert!(micros_to_millis(i128::MAX).is_err());
         assert!(micros_to_millis(i128::MIN).is_err());
+    }
+
+    #[test]
+    fn hold_lifecycle_reports_completion_broken_holds_and_duplicate_presses() {
+        let chart = Chart {
+            keys: 1,
+            hit_objects: vec![
+                HitObject {
+                    time: 100,
+                    end_time: 200,
+                    column: 0,
+                    is_hold: true,
+                },
+                HitObject {
+                    time: 300,
+                    end_time: 400,
+                    column: 0,
+                    is_hold: true,
+                },
+            ],
+            ..Chart::default()
+        };
+        let replay = Replay {
+            keys: 1,
+            events: vec![
+                ReplayEvent {
+                    time_ms: 100,
+                    column: 0,
+                    action: Action::Down,
+                },
+                ReplayEvent {
+                    time_ms: 205,
+                    column: 0,
+                    action: Action::Up,
+                },
+                ReplayEvent {
+                    time_ms: 300,
+                    column: 0,
+                    action: Action::Down,
+                },
+                ReplayEvent {
+                    time_ms: 350,
+                    column: 0,
+                    action: Action::Up,
+                },
+                ReplayEvent {
+                    time_ms: 500,
+                    column: 0,
+                    action: Action::Down,
+                },
+                ReplayEvent {
+                    time_ms: 500,
+                    column: 0,
+                    action: Action::Up,
+                },
+            ],
+        };
+        let report = analyze_with_config(&chart, &replay, AnalysisConfig::default()).unwrap();
+        assert_eq!(report.notes[0].hold_completed, Some(true));
+        assert_eq!(report.notes[0].hold_error_ms, Some(5));
+        assert_eq!(report.notes[1].hold_completed, Some(false));
+        assert_eq!(report.notes[1].hold_error_ms, Some(-50));
+        assert_eq!(report.extra_presses.len(), 1);
+        assert!(!report.extra_presses[0].duplicate);
+        assert_eq!(report.unstable_rate_formula, "ur_v1_population_sd_ms_x10");
     }
 
     #[test]
