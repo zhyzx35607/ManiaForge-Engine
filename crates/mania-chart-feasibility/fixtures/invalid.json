@@ -1,0 +1,1 @@
+{"chart":{"lane_count":2,"events":[{"time_ms":0,"lane":1,"end_time_ms":300},{"time_ms":100,"lane":1,"end_time_ms":400},{"time_ms":100,"lane":1},{"time_ms":200,"lane":8}],"timing_points_ms":[0,100,-2]},"profile":{"max_lanes":4,"max_simultaneous_events":2,"max_events_per_window":3,"density_window_ms":1000,"max_hold_overlap_per_lane":1,"timing_tolerance_ms":1}}

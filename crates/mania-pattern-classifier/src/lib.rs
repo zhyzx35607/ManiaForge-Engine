@@ -1,5 +1,6 @@
 use mania_parser::{Chart, HitObject};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub mod fixtures;
 /// Bounded temporal feature extraction and rule-based pattern classification.
@@ -20,6 +21,7 @@ pub enum PatternKind {
     Jack,
     ChordStream,
     HandTransition,
+    HoldTransition,
     Bracket,
     Stair,
     Mixed,
@@ -33,6 +35,12 @@ pub struct Config {
     pub max_lane_step: u8,
     pub jack_min_notes: usize,
     pub roll_min_transitions: usize,
+    /// Optional source-lane to analysis-lane mapping. Empty preserves source lanes.
+    #[serde(default)]
+    pub lane_mapping: Vec<u8>,
+    /// Extra timing slack applied to the maximum transition gap when joining regions.
+    #[serde(default)]
+    pub timing_tolerance_ms: i64,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -43,6 +51,8 @@ impl Default for Config {
             max_lane_step: 2,
             jack_min_notes: 3,
             roll_min_transitions: 3,
+            lane_mapping: Vec::new(),
+            timing_tolerance_ms: 0,
         }
     }
 }
@@ -54,8 +64,9 @@ impl Config {
             || self.jack_min_notes < 2
             || self.roll_min_transitions == 0
             || self.max_lane_step == 0
+            || self.timing_tolerance_ms < 0
         {
-            return Err("region, transition, lane-step, and pattern thresholds must be positive (jack_min_notes >= 2)");
+            return Err("region, transition, lane-step, and pattern thresholds must be positive, and timing tolerance must be nonnegative (jack_min_notes >= 2)");
         }
         Ok(())
     }
@@ -70,6 +81,7 @@ pub struct Evidence {
     pub hand_transitions: usize,
     pub mean_spacing_ms: f64,
     pub chord_events: usize,
+    pub hold_transitions: usize,
     pub rule: String,
     pub confidence: f64,
     pub feature_evidence: Vec<FeatureEvidence>,
@@ -84,6 +96,7 @@ pub struct FeatureEvidence {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Section {
     pub event_range: [usize; 2],
+    pub source_events: Vec<HitObject>,
     pub start_time: i64,
     pub end_time: i64,
     pub kind: PatternKind,
@@ -95,6 +108,7 @@ pub struct Classification {
     pub schema_version: u8,
     pub fingerprint_semantics: String,
     pub sections: Vec<Section>,
+    pub summary: BTreeMap<String, usize>,
 }
 
 /// Segments sorted chart events into bounded regions. Simultaneous notes stay in one region.
@@ -103,6 +117,15 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, &'stat
     let events = &chart.hit_objects;
     if chart.keys == 0 || chart.keys > MAX_CHART_LANES {
         return Err("chart lane count must be in 1..=32");
+    }
+    if !config.lane_mapping.is_empty()
+        && (config.lane_mapping.len() != usize::from(chart.keys)
+            || config
+                .lane_mapping
+                .iter()
+                .any(|lane| *lane >= MAX_CHART_LANES))
+    {
+        return Err("lane_mapping must provide one valid analysis lane per chart lane");
     }
     if events.len() > MAX_CHART_EVENTS {
         return Err("chart event count exceeds 1,000,000");
@@ -119,6 +142,17 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, &'stat
     if events.windows(2).any(|pair| pair[0].time > pair[1].time) {
         return Err("hit objects must be sorted by time");
     }
+    let mapped_events: Vec<HitObject> = events
+        .iter()
+        .map(|event| {
+            let mut mapped = event.clone();
+            if !config.lane_mapping.is_empty() {
+                mapped.column = config.lane_mapping[usize::from(event.column)];
+            }
+            mapped
+        })
+        .collect();
+    let events = &mapped_events;
     let mut sections = Vec::new();
     let mut start = 0;
     while start < events.len() {
@@ -129,11 +163,16 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, &'stat
                 && (elapsed > config.max_region_ms
                     || end - start >= config.max_region_events
                     || events[end].time.saturating_sub(events[end - 1].time)
-                        > config.max_transition_ms)
+                        > config
+                            .max_transition_ms
+                            .saturating_add(config.timing_tolerance_ms))
             {
                 break;
             }
             end += 1;
+        }
+        if end - start > config.max_region_events {
+            return Err("simultaneous event group exceeds max_region_events");
         }
         let slice = &events[start..end];
         let mut features = features(slice);
@@ -159,6 +198,7 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, &'stat
         });
         sections.push(Section {
             event_range: [start, end],
+            source_events: chart.hit_objects[start..end].to_vec(),
             start_time: slice[0].time,
             end_time: slice[slice.len() - 1].time,
             kind,
@@ -167,7 +207,22 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, &'stat
         });
         start = end;
     }
-    Ok(Classification { schema_version: SCHEMA_VERSION, fingerprint_semantics: "v1: absolute offset removed; lanes ranked by first occurrence; relative millisecond gaps and hold durations retained; event ordering canonicalized by (time, normalized lane, hold)".into(), sections })
+    let mut summary = BTreeMap::new();
+    for section in &sections {
+        let name = match section.kind {
+            PatternKind::Tap => "tap",
+            PatternKind::Roll => "roll",
+            PatternKind::Jack => "jack",
+            PatternKind::ChordStream => "chord-stream",
+            PatternKind::HandTransition => "hand-transition",
+            PatternKind::HoldTransition => "hold-transition",
+            PatternKind::Bracket => "bracket",
+            PatternKind::Stair => "stair",
+            PatternKind::Mixed => "mixed",
+        };
+        *summary.entry(name.to_owned()).or_insert(0) += 1;
+    }
+    Ok(Classification { schema_version: SCHEMA_VERSION, fingerprint_semantics: "v1: absolute offset removed; lanes ranked by first occurrence; relative millisecond gaps and hold durations retained; event ordering canonicalized by (time, normalized lane, hold)".into(), sections, summary })
 }
 
 fn features(events: &[HitObject]) -> Evidence {
@@ -188,8 +243,23 @@ fn features(events: &[HitObject]) -> Evidence {
         .filter(|w| hand(w[0].column) != hand(w[1].column))
         .count();
     let chord_events = events.windows(2).filter(|w| w[0].time == w[1].time).count();
+    let hold_transitions = events
+        .iter()
+        .enumerate()
+        .map(|(i, hold)| {
+            if !hold.is_hold || hold.end_time <= hold.time {
+                return 0;
+            }
+            events
+                .iter()
+                .skip(i + 1)
+                .take_while(|event| event.time < hold.end_time)
+                .filter(|event| event.time > hold.time && event.column != hold.column)
+                .count()
+        })
+        .sum();
     let duration = events.last().unwrap().time.saturating_sub(events[0].time);
-    let rule = format!("{} events; {} distinct lanes; repeated-lane ratio {:.3}; {} lane transitions; {} hand transitions; {} chord continuations", events.len(), lanes.len(), max_lane as f64 / events.len() as f64, lane_transitions, hand_transitions, chord_events);
+    let rule = format!("{} events; {} distinct lanes; repeated-lane ratio {:.3}; {} lane transitions; {} hand transitions; {} chord continuations; {} hold transitions", events.len(), lanes.len(), max_lane as f64 / events.len() as f64, lane_transitions, hand_transitions, chord_events, hold_transitions);
     Evidence {
         event_count: events.len(),
         distinct_lanes: lanes.len(),
@@ -202,6 +272,7 @@ fn features(events: &[HitObject]) -> Evidence {
             0.0
         },
         chord_events,
+        hold_transitions,
         rule,
         confidence: 0.0,
         feature_evidence: vec![
@@ -229,6 +300,12 @@ fn features(events: &[HitObject]) -> Evidence {
                 threshold: 1.0,
                 supports_classification: chord_events > 0,
             },
+            FeatureEvidence {
+                feature: "hold_transitions".into(),
+                value: hold_transitions as f64,
+                threshold: 1.0,
+                supports_classification: hold_transitions > 0,
+            },
         ],
     }
 }
@@ -243,7 +320,9 @@ fn label(events: &[HitObject], f: &Evidence, c: &Config) -> PatternKind {
         } else {
             PatternKind::ChordStream
         }
-    } else if events.len() >= 4 && is_stair(events) {
+    } else if f.hold_transitions > 0 {
+        PatternKind::HoldTransition
+    } else if events.len() >= 4 && is_stair(events, c.max_lane_step) {
         PatternKind::Stair
     } else if f.lane_transitions >= c.roll_min_transitions && f.repeated_lane_ratio < 0.6 {
         PatternKind::Roll
@@ -256,9 +335,10 @@ fn label(events: &[HitObject], f: &Evidence, c: &Config) -> PatternKind {
     }
 }
 
-fn is_stair(events: &[HitObject]) -> bool {
+fn is_stair(events: &[HitObject], max_lane_step: u8) -> bool {
     let direction = events[1].column as i16 - events[0].column as i16;
-    direction.abs() == 1
+    direction.abs() <= i16::from(max_lane_step)
+        && direction != 0
         && events.windows(2).all(|pair| {
             pair[1].time > pair[0].time
                 && pair[1].column as i16 - pair[0].column as i16 == direction
@@ -403,5 +483,43 @@ mod tests {
             classify(&bracket, &Config::default()).unwrap().sections[0].kind,
             PatternKind::ChordStream
         );
+    }
+
+    #[test]
+    fn mapping_tolerance_hold_transitions_and_counts_are_exposed() {
+        let mut hold = note(0, 0);
+        hold.is_hold = true;
+        hold.end_time = 500;
+        let c = chart(vec![hold, note(100, 1), note(300, 1)]);
+        let config = Config {
+            timing_tolerance_ms: 50,
+            ..Config::default()
+        };
+        let report = classify(&c, &config).unwrap();
+        assert_eq!(report.sections.len(), 1);
+        assert_eq!(report.sections[0].kind, PatternKind::HoldTransition);
+        assert_eq!(report.sections[0].features.hold_transitions, 2);
+        assert_eq!(report.sections[0].source_events.len(), 3);
+        assert_eq!(report.summary.get("hold-transition"), Some(&1));
+
+        let mapped = Config {
+            lane_mapping: vec![0, 0, 1, 1],
+            ..Config::default()
+        };
+        let mapped_chart = chart(vec![note(0, 0), note(100, 1), note(200, 0)]);
+        assert_eq!(
+            classify(&mapped_chart, &mapped).unwrap().sections[0].kind,
+            PatternKind::Jack
+        );
+    }
+
+    #[test]
+    fn simultaneous_chord_cannot_exceed_segment_event_bound() {
+        let c = chart(vec![note(0, 0), note(0, 1), note(0, 2)]);
+        let config = Config {
+            max_region_events: 2,
+            ..Config::default()
+        };
+        assert!(classify(&c, &config).is_err());
     }
 }

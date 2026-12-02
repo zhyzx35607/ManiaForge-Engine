@@ -208,7 +208,6 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
     let mut beat_loads = std::collections::HashMap::<i64, usize>::new();
     let mut lane_available = vec![i64::MIN; usize::from(request.key_count)];
     let mut lane_counts = vec![0usize; usize::from(request.key_count)];
-    let mut lane_repeats = vec![0usize; usize::from(request.key_count)];
     let mut prior_lane: Option<u8> = None;
     let mut hand_load = [0usize; 2];
     let mut last_assigned_lane: Option<u8> = None;
@@ -329,11 +328,6 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
         *timestamp_loads.entry(time).or_default() += 1;
         lane_counts[usize::from(lane)] += 1;
         hand_load[usize::from(lane >= request.key_count.div_ceil(2))] += 1;
-        lane_repeats[usize::from(lane)] = if prior_lane == Some(lane) {
-            lane_repeats[usize::from(lane)] + 1
-        } else {
-            1
-        };
         prior_lane = Some(lane);
         last_run = if last_assigned_lane == Some(lane) {
             last_run + 1
@@ -377,7 +371,6 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
                     });
                     lane_counts[usize::from(chord_lane)] += 1;
                     hand_load[usize::from(chord_lane >= request.key_count.div_ceil(2))] += 1;
-                    lane_repeats[usize::from(chord_lane)] = 1;
                     provenance.push(EventProvenance {
                         onset_index: index,
                         input_time_ms: onset.time_ms,
@@ -537,17 +530,14 @@ pub fn generate_candidates(request: &EvidenceRequest) -> Result<CandidateOutput,
             })
             .count();
     }
-    let rejected_count = diagnostics.outside_timing
-        + diagnostics.off_grid
-        + diagnostics.density
-        + diagnostics.minimum_spacing
-        + diagnostics.occupied_lane
-        + diagnostics.chord_limit;
-    let rejected_count = rejected_count
-        + diagnostics.hand_transition
-        + diagnostics.lane_repetition
-        + diagnostics.hand_balance
-        + diagnostics.simultaneous_notes;
+    // Count each rejected onset once. Diagnostic categories can overlap (for
+    // example, a density-target shortfall and a rejected density candidate).
+    let accepted_onsets = provenance
+        .iter()
+        .map(|event| event.onset_index)
+        .collect::<HashSet<_>>()
+        .len();
+    let rejected_count = request.onsets.len().saturating_sub(accepted_onsets);
     let hold_count = chart
         .hit_objects
         .iter()
@@ -856,6 +846,17 @@ pub struct GenerationOutput {
     pub schema_version: u8,
     pub chart: Chart,
     pub summary: GenerationSummary,
+    #[serde(default)]
+    pub report: GenerationReport,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct GenerationReport {
+    pub realized_density: f64,
+    pub chord_events: usize,
+    pub hold_events: usize,
+    pub repeated_lane_transitions: usize,
+    pub constraint_deviations: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -992,6 +993,7 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
     let mut lane_end = vec![i64::MIN; usize::from(spec.key_count)];
     let mut lane_last = vec![i64::MIN; usize::from(spec.key_count)];
     let mut last_lane: Option<u8> = None;
+    let mut lane_run = 0usize;
     let beat_end = spec
         .start_ms
         .saturating_add((f64::from(spec.duration_beats) * beat_ms).round() as i64);
@@ -1028,6 +1030,9 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
                                 >= i64::from(spec.difficulty.minimum_lane_spacing_ms))
                         && (!spec.policies.hand_alternation
                             || last_lane.is_none_or(|previous| previous % 2 != *lane % 2))
+                        && (spec.difficulty.maximum_lane_repetitions == 0
+                            || last_lane != Some(*lane)
+                            || lane_run < usize::from(spec.difficulty.maximum_lane_repetitions))
                         && spec.policies.maximum_hand_transition.is_none_or(|limit| {
                             last_lane.is_none_or(|previous| previous.abs_diff(*lane) <= limit)
                         })
@@ -1078,6 +1083,11 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
                     });
                     lane_last[usize::from(lane)] = time;
                     lane_end[usize::from(lane)] = if make_hold { hold_end } else { time };
+                    lane_run = if last_lane == Some(lane) {
+                        lane_run + 1
+                    } else {
+                        1
+                    };
                     last_lane = Some(lane);
                 }
                 beat_counts[beat as usize] += chord;
@@ -1126,6 +1136,32 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
     };
     validate_chart(&chart, spec)?;
     let event_count = chart.hit_objects.len();
+    let chord_events = chart
+        .hit_objects
+        .windows(2)
+        .filter(|pair| pair[0].time == pair[1].time)
+        .count();
+    let hold_events = chart
+        .hit_objects
+        .iter()
+        .filter(|event| event.is_hold)
+        .count();
+    let repeated_lane_transitions = chart
+        .hit_objects
+        .windows(2)
+        .filter(|pair| pair[0].column == pair[1].column)
+        .count();
+    let mut constraint_deviations = Vec::new();
+    let target = if spec.target_density > 0.0 {
+        spec.target_density
+    } else {
+        spec.density_per_beat.min as f64
+    };
+    if (event_count as f64 / f64::from(spec.duration_beats) - target).abs() > 0.0 {
+        constraint_deviations.push(format!(
+            "realized average density differs from target {target:.3}"
+        ));
+    }
     Ok(GenerationOutput {
         schema_version: 1,
         chart,
@@ -1135,6 +1171,13 @@ pub fn generate(request: &GenerationRequest) -> Result<GenerationOutput, Generat
             motif_cycles,
             event_count,
             density_per_beat: event_count as f64 / f64::from(spec.duration_beats),
+        },
+        report: GenerationReport {
+            realized_density: event_count as f64 / f64::from(spec.duration_beats),
+            chord_events,
+            hold_events,
+            repeated_lane_transitions,
+            constraint_deviations,
         },
     })
 }
@@ -1155,6 +1198,7 @@ pub fn validate_chart(chart: &Chart, spec: &GenerationSpec) -> Result<(), Genera
     let mut lane_end = vec![i64::MIN; usize::from(chart.keys)];
     let mut lane_last = vec![i64::MIN; usize::from(chart.keys)];
     let mut previous_lane: Option<u8> = None;
+    let mut lane_run = 0usize;
     for event in &chart.hit_objects {
         if event.column >= chart.keys {
             return Err(GenerationError::InvalidChart(format!(
@@ -1179,6 +1223,19 @@ pub fn validate_chart(chart: &Chart, spec: &GenerationSpec) -> Result<(), Genera
             }
         }
         previous = Some(event.time);
+        lane_run = if previous_lane == Some(event.column) {
+            lane_run + 1
+        } else {
+            1
+        };
+        if spec.difficulty.maximum_lane_repetitions > 0
+            && lane_run > usize::from(spec.difficulty.maximum_lane_repetitions)
+        {
+            return Err(GenerationError::InvalidChart(format!(
+                "lane repetition limit exceeded at event {}",
+                event.time
+            )));
+        }
         let lane = usize::from(event.column);
         if event.time < lane_end[lane] {
             return Err(GenerationError::InvalidChart(format!(
@@ -1318,6 +1375,15 @@ mod tests {
         );
         validate_chart(&first.chart, &request.spec).unwrap();
         assert_eq!(first.summary.event_count, 4);
+        let canonical = mania_chart_convert::CanonicalChart::from_chart(
+            first.chart.clone(),
+            mania_chart_convert::Format::Json,
+            Vec::new(),
+        );
+        let osu =
+            mania_chart_convert::export(&canonical, mania_chart_convert::Format::Osu).unwrap();
+        let parsed = mania_chart_convert::import(&osu, mania_chart_convert::Format::Osu).unwrap();
+        assert_eq!(parsed.chart.hit_objects, first.chart.hit_objects);
     }
 
     #[test]
@@ -1346,6 +1412,19 @@ mod tests {
         );
         assert!(first.chart.hit_objects.iter().any(|event| event.is_hold));
         validate_chart(&first.chart, &request.spec).unwrap();
+    }
+
+    #[test]
+    fn maximum_lane_repetitions_is_enforced_during_scheduling() {
+        let mut request = request();
+        request.spec.difficulty.maximum_lane_repetitions = 1;
+        let generated = generate(&request).unwrap();
+        validate_chart(&generated.chart, &request.spec).unwrap();
+        assert!(generated
+            .chart
+            .hit_objects
+            .windows(2)
+            .all(|pair| { pair[0].column != pair[1].column }));
     }
 
     #[test]
@@ -1449,6 +1528,7 @@ mod tests {
         );
         validate_candidates(&first.chart, 0.0, 1000.0, 4).unwrap();
         assert_eq!(first.chart.hit_objects.len(), first.provenance.len());
+        assert_eq!(first.metrics.rejected_count, 2);
         assert_eq!(first.rejections.density, 2);
         assert_eq!(first.metrics.lane_utilization.iter().sum::<usize>(), 3);
         assert_eq!(first.metrics.peak_notes_per_beat, 2);
@@ -1476,6 +1556,55 @@ mod tests {
         assert_eq!(first.seed, request.seed);
         assert!(first.validation.violations.is_empty());
         assert_eq!(first.validation.hand_balance, first.metrics.hand_balance);
+    }
+
+    #[test]
+    fn committed_onset_fixture_cli_output_is_byte_stable_and_valid() {
+        let input = include_str!("../fixtures/onsets.json");
+        let request: EvidenceRequest = serde_json::from_str(input).unwrap();
+        let first = generate_candidates(&request).unwrap();
+        let second = generate_candidates(&request).unwrap();
+        let first_bytes = serde_json::to_vec_pretty(&first).unwrap();
+        let second_bytes = serde_json::to_vec_pretty(&second).unwrap();
+        assert_eq!(first_bytes, second_bytes);
+        validate_candidates(
+            &first.chart,
+            request.timing[0].start_ms,
+            request.timing[0].end_ms,
+            request.key_count,
+        )
+        .unwrap();
+        assert!(first.validation.violations.is_empty());
+        assert_eq!(first.seed, request.seed);
+        let beat_ms = 60_000.0 / request.tempo.bpm;
+        let mut beat_loads = std::collections::HashMap::<i64, usize>::new();
+        let mut timestamp_loads = std::collections::HashMap::<i64, usize>::new();
+        let mut lane_last = vec![None; usize::from(request.key_count)];
+        let mut hand_load = [0usize; 2];
+        for event in &first.chart.hit_objects {
+            *beat_loads
+                .entry((event.time as f64 / beat_ms).floor() as i64)
+                .or_default() += 1;
+            *timestamp_loads.entry(event.time).or_default() += 1;
+            let lane = usize::from(event.column);
+            if let Some(previous) = lane_last[lane] {
+                assert!(event.time - previous >= i64::from(request.minimum_spacing_ms));
+            }
+            lane_last[lane] = Some(event.end_time + i64::from(request.minimum_spacing_ms));
+            hand_load[usize::from(event.column >= request.key_count.div_ceil(2))] += 1;
+        }
+        for (beat, count) in beat_loads {
+            assert!(count <= request.density_envelope[beat as usize]);
+        }
+        let simultaneous_limit = if request.max_simultaneous_notes == 0 {
+            usize::from(request.key_count)
+        } else {
+            request.max_simultaneous_notes
+        };
+        assert!(timestamp_loads
+            .values()
+            .all(|count| *count <= simultaneous_limit));
+        assert!(hand_load[0].abs_diff(hand_load[1]) <= request.hand_balance_tolerance.unwrap());
     }
 
     #[test]

@@ -47,11 +47,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("windowed") if args.len() >= 2 => {
             let chart = read_chart(&args[1])?;
             let mut config = mania_pattern_classifier::windowed::Config::default();
+            let mut time_range_keyed = false;
             let mut i = 2;
             while i < args.len() {
+                if args[i] == "--time-range-keyed" {
+                    time_range_keyed = true;
+                    i += 1;
+                    continue;
+                }
                 let value = args.get(i + 1).ok_or("option requires a value")?;
                 match args[i].as_str() {
                     "--window-ms" => config.window_ms = value.parse()?,
+                    "--minimum-stream-nps" => config.minimum_stream_nps = value.parse()?,
+                    "--minimum-jack-ratio" => config.minimum_jack_ratio = value.parse()?,
+                    "--minimum-hand-lock-ratio" => config.minimum_hand_lock_ratio = value.parse()?,
+                    "--minimum-roll-transitions" => config.minimum_roll_transitions = value.parse()?,
+                    "--minimum-lane-transitions" => config.minimum_lane_transitions = value.parse()?,
                     _ => return Err(format!("unknown option {}", args[i]).into()),
                 }
                 i += 2;
@@ -75,7 +86,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("chart contains malformed hit objects".into());
             }
             let report = mania_pattern_classifier::windowed::classify(&chart, &config)?;
-            println!("{}", serde_json::to_string(&report)?);
+            if time_range_keyed {
+                let keyed: std::collections::BTreeMap<String, _> = report.segments.iter().map(|segment| {
+                    (format!("{}-{}", segment.start_time, segment.end_time), segment)
+                }).collect();
+                println!("{}", serde_json::to_string(&keyed)?);
+            } else {
+                println!("{}", serde_json::to_string(&report)?);
+            }
         }
         Some("compare") if args.len()==3 => {
             let equal=compare_fingerprints(&args[1],&args[2]);
@@ -91,6 +109,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "--max-region-ms"=>config.max_region_ms=value.parse()?,
                     "--max-events"=>config.max_region_events=value.parse()?,
                     "--max-transition-ms"=>config.max_transition_ms=value.parse()?,
+                    "--timing-tolerance-ms"=>config.timing_tolerance_ms=value.parse()?,
+                    "--lane-map"=>config.lane_mapping=value.split(',').map(str::parse).collect::<Result<_,_>>()?,
                     _=>return Err(format!("unknown option {}",args[i]).into()),
                 }
                 i+=2;
@@ -103,7 +123,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             println!("{}",serde_json::to_string(&report)?);
         }
-        _=>return Err("usage: mania-pattern-classifier generate sparse|dense|adversarial COUNT | analyze INPUT.json | windowed CHART.json|- [--window-ms N] | classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N] | compare FINGERPRINT FINGERPRINT".into()),
+        _=>return Err("usage: mania-pattern-classifier generate sparse|dense|adversarial COUNT | analyze INPUT.json | windowed CHART.json|- [--window-ms N] | classify FILE.osu|CHART.json|- [--max-region-ms N --max-events N --max-transition-ms N --timing-tolerance-ms N --lane-map L0,L1,...] | compare FINGERPRINT FINGERPRINT".into()),
     }
     Ok(())
 }

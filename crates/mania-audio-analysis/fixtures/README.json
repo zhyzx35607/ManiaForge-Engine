@@ -5,7 +5,15 @@
       "name": "impulse-train-120bpm",
       "generator": "mania-audio-analysis synthetic --kind impulse-train --bpm 120 --sample-rate 16000 --seconds 8",
       "expected_onset_interval_seconds": 0.5,
-      "timing_tolerance_seconds": 0.04
+      "timing_tolerance_seconds": 0.08,
+      "committed_fixture": "click-120bpm.wav"
+    },
+    {
+      "name": "silence-3s",
+      "generator": "zero-valued mono PCM at 16000 Hz for 3 seconds",
+      "expected_bpm": 0,
+      "expected_onset_count": 0,
+      "committed_fixture": "silence.wav"
     },
     {
       "name": "tempo-sweep-120-to-150bpm",

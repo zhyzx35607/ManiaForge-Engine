@@ -8,6 +8,160 @@ use serde::{Deserialize, Serialize};
 pub const SCHEMA_VERSION: u32 = 1;
 pub const ALGORITHM: &str = "maniaforge-lane-strain-v1";
 pub const PERFORMANCE_MODEL: &str = "maniaforge-experimental-performance-v1";
+pub const PP_SCHEMA_VERSION: u32 = 1;
+pub const PP_MODEL_VERSION: &str = "maniaforge-explainable-pp-v1";
+
+/// Chart-level attributes are explicit model inputs; no proprietary lookup is used.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DifficultyAttributes {
+    pub difficulty: f64,
+    pub object_count: u64,
+    pub length_bonus: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ScoreAccuracy {
+    pub accuracy: f64,
+    pub misses: u64,
+    pub max_combo: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PpModelConfig {
+    pub version: u32,
+    pub accuracy_exponent: f64,
+    pub miss_penalty: f64,
+    pub combo_penalty: f64,
+    pub rounding_digits: u32,
+}
+
+impl Default for PpModelConfig {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            accuracy_exponent: 5.0,
+            miss_penalty: 0.02,
+            combo_penalty: 0.10,
+            rounding_digits: 6,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PpBreakdown {
+    pub model: &'static str,
+    pub accuracy_component: f64,
+    pub difficulty_component: f64,
+    pub miss_multiplier: f64,
+    pub combo_multiplier: f64,
+    pub total: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ProfileEntry {
+    pub id: String,
+    pub performance: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProfileBreakdown {
+    pub entries: Vec<ProfileEntry>,
+    pub weighted_values: Vec<f64>,
+    pub total: f64,
+}
+
+pub fn calculate_pp(
+    attrs: &DifficultyAttributes,
+    score: &ScoreAccuracy,
+    config: &PpModelConfig,
+) -> Result<PpBreakdown, String> {
+    validate_pp(attrs, score, config)?;
+    let accuracy_component = score.accuracy.powf(config.accuracy_exponent);
+    let difficulty_component = attrs.difficulty.powi(2) * attrs.length_bonus;
+    let miss_multiplier = (1.0 - config.miss_penalty).powf(score.misses as f64);
+    let combo_fraction = if attrs.object_count == 0 {
+        0.0
+    } else {
+        score.max_combo as f64 / attrs.object_count as f64
+    };
+    let combo_multiplier = 1.0 - config.combo_penalty * (1.0 - combo_fraction);
+    let unit = 10_f64.powi(config.rounding_digits as i32);
+    let round = |v: f64| (v * unit).round() / unit;
+    Ok(PpBreakdown {
+        model: PP_MODEL_VERSION,
+        accuracy_component: round(accuracy_component),
+        difficulty_component: round(difficulty_component),
+        miss_multiplier: round(miss_multiplier),
+        combo_multiplier: round(combo_multiplier),
+        total: round(
+            difficulty_component * accuracy_component * miss_multiplier * combo_multiplier,
+        ),
+    })
+}
+
+fn validate_pp(
+    attrs: &DifficultyAttributes,
+    score: &ScoreAccuracy,
+    config: &PpModelConfig,
+) -> Result<(), String> {
+    if config.version != 1 {
+        return Err("unsupported performance model version".into());
+    }
+    if config.rounding_digits > 12
+        || !config.accuracy_exponent.is_finite()
+        || config.accuracy_exponent <= 0.0
+        || !config.miss_penalty.is_finite()
+        || !(0.0..=1.0).contains(&config.miss_penalty)
+        || !config.combo_penalty.is_finite()
+        || !(0.0..=1.0).contains(&config.combo_penalty)
+    {
+        return Err("invalid performance model configuration".into());
+    }
+    if !attrs.difficulty.is_finite()
+        || attrs.difficulty < 0.0
+        || !attrs.length_bonus.is_finite()
+        || attrs.length_bonus < 0.0
+        || score.misses > attrs.object_count
+        || score.max_combo > attrs.object_count
+        || !score.accuracy.is_finite()
+        || !(0.0..=1.0).contains(&score.accuracy)
+    {
+        return Err("invalid difficulty attributes or score accuracy".into());
+    }
+    Ok(())
+}
+
+/// Sort ties by id, then apply geometric diminishing returns with factor 0.95.
+pub fn aggregate_profile(
+    mut entries: Vec<ProfileEntry>,
+    rounding_digits: u32,
+) -> Result<ProfileBreakdown, String> {
+    if rounding_digits > 12
+        || entries
+            .iter()
+            .any(|e| !e.performance.is_finite() || e.performance < 0.0)
+    {
+        return Err("invalid profile performance or rounding precision".into());
+    }
+    entries.sort_by(|a, b| {
+        b.performance
+            .total_cmp(&a.performance)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let unit = 10_f64.powi(rounding_digits as i32);
+    let weighted_values: Vec<f64> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.performance * 0.95_f64.powi(i as i32) * unit).round() / unit)
+        .collect();
+    let total = (weighted_values.iter().sum::<f64>() * unit).round() / unit;
+    Ok(ProfileBreakdown {
+        entries,
+        weighted_values,
+        total,
+    })
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
@@ -275,5 +429,44 @@ mod tests {
             accuracy: 1.0,
         });
         assert!(input.analyze().is_err());
+    }
+
+    #[test]
+    fn pp_components_validate_and_profile_order_is_stable() {
+        let attrs = DifficultyAttributes {
+            difficulty: 4.0,
+            object_count: 100,
+            length_bonus: 1.2,
+        };
+        let perfect = ScoreAccuracy {
+            accuracy: 1.0,
+            misses: 0,
+            max_combo: 100,
+        };
+        let mut lower = perfect.clone();
+        lower.accuracy = 0.9;
+        let a = calculate_pp(&attrs, &perfect, &PpModelConfig::default()).unwrap();
+        let b = calculate_pp(&attrs, &lower, &PpModelConfig::default()).unwrap();
+        assert!(a.total > b.total);
+        assert_eq!(a.total, 19.2);
+        let profile = aggregate_profile(
+            vec![
+                ProfileEntry {
+                    id: "z".into(),
+                    performance: 10.0,
+                },
+                ProfileEntry {
+                    id: "a".into(),
+                    performance: 10.0,
+                },
+            ],
+            6,
+        )
+        .unwrap();
+        assert_eq!(profile.entries[0].id, "a");
+        assert_eq!(profile.weighted_values, vec![10.0, 9.5]);
+        let mut invalid = perfect;
+        invalid.accuracy = f64::NAN;
+        assert!(calculate_pp(&attrs, &invalid, &PpModelConfig::default()).is_err());
     }
 }

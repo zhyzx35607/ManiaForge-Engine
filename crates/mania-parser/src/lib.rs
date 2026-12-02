@@ -1,7 +1,342 @@
 use serde::{Deserialize, Serialize};
-use std::{fmt, str::FromStr};
+use std::{
+    fmt,
+    io::{self, Read},
+    str::FromStr,
+};
 
 pub const MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Resource limits for incremental parsing. Defaults match the batch input bound.
+#[derive(Clone, Debug)]
+pub struct ParserLimits {
+    pub max_input_bytes: usize,
+    pub max_sections: usize,
+    pub max_token_bytes: usize,
+    pub max_notes: usize,
+}
+impl Default for ParserLimits {
+    fn default() -> Self {
+        Self {
+            max_input_bytes: MAX_INPUT_BYTES,
+            max_sections: 256,
+            max_token_bytes: 64 * 1024,
+            max_notes: 1_000_000,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChartEvent {
+    Header {
+        version: u8,
+        section: String,
+        key: String,
+        value: String,
+        location: SourceLocation,
+    },
+    Timing {
+        point: TimingPoint,
+        location: SourceLocation,
+    },
+    Note {
+        object: HitObject,
+        location: SourceLocation,
+    },
+}
+
+/// Incremental line parser. `push` accepts arbitrary byte boundaries and only retains
+/// the current line. `finish` diagnoses an incomplete UTF-8 sequence or finalizes input.
+pub struct StreamingParser {
+    limits: ParserLimits,
+    pending: Vec<u8>,
+    offset: usize,
+    line: usize,
+    section: String,
+    sections: usize,
+    notes: usize,
+    keys: u8,
+    finished: bool,
+    diagnostics: Vec<Diagnostic>,
+}
+impl StreamingParser {
+    pub fn new(limits: ParserLimits) -> Self {
+        Self {
+            limits,
+            pending: Vec::new(),
+            offset: 0,
+            line: 1,
+            section: String::new(),
+            sections: 0,
+            notes: 0,
+            keys: 4,
+            finished: false,
+            diagnostics: Vec::new(),
+        }
+    }
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<ChartEvent> {
+        if self.finished {
+            return Vec::new();
+        }
+        if self
+            .offset
+            .saturating_add(self.pending.len())
+            .saturating_add(bytes.len())
+            > self.limits.max_input_bytes
+        {
+            self.diagnostics.push(diag(
+                DiagnosticCode::InputTooLarge,
+                "input exceeds configured byte limit",
+                self.line,
+                1,
+            ));
+            self.finished = true;
+            return Vec::new();
+        }
+        let mut events = Vec::new();
+        for &byte in bytes {
+            if byte == b'\n' {
+                let mut raw = std::mem::take(&mut self.pending);
+                if raw.last() == Some(&b'\r') {
+                    raw.pop();
+                }
+                self.parse_line(&raw, &mut events);
+                self.offset = self.offset.saturating_add(raw.len()).saturating_add(1);
+                self.line += 1;
+            } else {
+                if self.pending.len() >= self.limits.max_token_bytes {
+                    self.diagnostics.push(diag(
+                        DiagnosticCode::MalformedValue,
+                        "line exceeds configured token limit",
+                        self.line,
+                        self.limits.max_token_bytes + 1,
+                    ));
+                    self.pending.clear();
+                    // Continue discarding this line until its newline.
+                    self.pending.extend_from_slice(&[0]);
+                } else if self.pending.first() != Some(&0) {
+                    self.pending.push(byte);
+                }
+            }
+        }
+        events
+    }
+    pub fn push_with<F: FnMut(ChartEvent)>(&mut self, bytes: &[u8], mut emit: F) {
+        for event in self.push(bytes) {
+            emit(event);
+        }
+    }
+    fn parse_line(&mut self, bytes: &[u8], events: &mut Vec<ChartEvent>) {
+        if bytes.first() == Some(&0) {
+            return;
+        }
+        let Ok(raw) = std::str::from_utf8(bytes) else {
+            self.diagnostics.push(diag(
+                DiagnosticCode::MalformedValue,
+                "invalid UTF-8 in input",
+                self.line,
+                1,
+            ));
+            return;
+        };
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("//") {
+            return;
+        }
+        let location = SourceLocation {
+            line: self.line,
+            column: 1,
+        };
+        if let Some(v) = line
+            .strip_prefix("osu file format v")
+            .and_then(|v| v.parse::<u8>().ok())
+        {
+            events.push(ChartEvent::Header {
+                version: v,
+                section: String::new(),
+                key: "format_version".into(),
+                value: v.to_string(),
+                location,
+            });
+            return;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            self.sections += 1;
+            if self.sections > self.limits.max_sections {
+                self.diagnostics.push(diag(
+                    DiagnosticCode::MalformedValue,
+                    "section count exceeds configured limit",
+                    self.line,
+                    1,
+                ));
+                return;
+            }
+            self.section = line[1..line.len() - 1].into();
+            return;
+        }
+        if matches!(self.section.as_str(), "General" | "Difficulty" | "Metadata") {
+            if let Some((key, value)) = line.split_once(':') {
+                let key = key.trim();
+                let value = value.trim();
+                if self.section == "Difficulty" && key == "CircleSize" {
+                    if let Ok(keys) = value.parse::<u8>() {
+                        self.keys = keys;
+                    }
+                }
+                events.push(ChartEvent::Header {
+                    version: 0,
+                    section: self.section.clone(),
+                    key: key.into(),
+                    value: value.into(),
+                    location,
+                });
+            }
+        } else if self.section == "TimingPoints" {
+            if let Some(point) = parse_timing_line(line) {
+                events.push(ChartEvent::Timing { point, location });
+            } else {
+                self.diagnostics.push(diag(
+                    DiagnosticCode::MalformedValue,
+                    "malformed timing point",
+                    self.line,
+                    1,
+                ));
+            }
+        } else if self.section == "HitObjects" {
+            if self.notes >= self.limits.max_notes {
+                self.diagnostics.push(diag(
+                    DiagnosticCode::MalformedValue,
+                    "note count exceeds configured limit",
+                    self.line,
+                    1,
+                ));
+                return;
+            }
+            if let Some(object) = parse_note_line(line, self.keys) {
+                self.notes += 1;
+                events.push(ChartEvent::Note { object, location });
+            } else {
+                self.diagnostics.push(diag(
+                    DiagnosticCode::MalformedValue,
+                    "malformed hit object",
+                    self.line,
+                    1,
+                ));
+            }
+        }
+    }
+    pub fn finish(&mut self) -> Vec<ChartEvent> {
+        if self.finished {
+            return Vec::new();
+        }
+        self.finished = true;
+        let mut events = Vec::new();
+        if !self.pending.is_empty() {
+            let pending = std::mem::take(&mut self.pending);
+            self.parse_line(&pending, &mut events);
+        }
+        events
+    }
+    pub fn finish_with<F: FnMut(ChartEvent)>(&mut self, mut emit: F) {
+        for event in self.finish() {
+            emit(event);
+        }
+    }
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+    pub fn bytes_consumed(&self) -> usize {
+        self.offset + self.pending.len()
+    }
+}
+
+pub fn parse_reader<R: Read>(
+    reader: &mut R,
+    limits: ParserLimits,
+) -> io::Result<(Vec<ChartEvent>, Vec<Diagnostic>)> {
+    let mut parser = StreamingParser::new(limits);
+    let mut all = Vec::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        all.extend(parser.push(&buffer[..count]));
+        if parser.finished {
+            break;
+        }
+    }
+    all.extend(parser.finish());
+    Ok((all, parser.diagnostics().to_vec()))
+}
+
+pub fn parse_reader_with<R: Read, F: FnMut(ChartEvent)>(
+    reader: &mut R,
+    limits: ParserLimits,
+    mut emit: F,
+) -> io::Result<Vec<Diagnostic>> {
+    let mut parser = StreamingParser::new(limits);
+    let mut buffer = [0u8; 8192];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        parser.push_with(&buffer[..count], &mut emit);
+    }
+    parser.finish_with(emit);
+    Ok(parser.diagnostics().to_vec())
+}
+
+fn parse_timing_line(line: &str) -> Option<TimingPoint> {
+    let p: Vec<_> = line.split(',').map(str::trim).collect();
+    let time = p.first()?.parse::<f64>().ok().filter(|x| x.is_finite())?;
+    let beat_length = p
+        .get(1)?
+        .parse::<f64>()
+        .ok()
+        .filter(|x| x.is_finite() && *x != 0.0)?;
+    let uninherited = match p.get(6).copied() {
+        Some("0") => false,
+        Some("1") | None => true,
+        _ => return None,
+    };
+    Some(TimingPoint {
+        time,
+        beat_length,
+        uninherited,
+    })
+}
+fn parse_note_line(line: &str, keys: u8) -> Option<HitObject> {
+    let p: Vec<_> = line.split(',').map(str::trim).collect();
+    let x = p
+        .first()?
+        .parse::<f64>()
+        .ok()
+        .filter(|x| x.is_finite() && (0.0..512.0).contains(x))?;
+    let time = p.get(2)?.parse::<i64>().ok()?;
+    let ty = p.get(3)?.parse::<u16>().ok()?;
+    if ty & !(1 | 2 | 4 | 8 | 128) != 0 || ty & (2 | 8) != 0 || (ty & 1 == 0 && ty & 128 == 0) {
+        return None;
+    }
+    let is_hold = ty & 128 != 0;
+    let end_time = if is_hold {
+        p.get(5)?.split(':').next()?.parse().ok()?
+    } else {
+        time
+    };
+    if end_time < time || keys == 0 {
+        return None;
+    }
+    let column = ((x * f64::from(keys) / 512.0).floor() as u8).min(keys.saturating_sub(1));
+    Some(HitObject {
+        time,
+        end_time,
+        column,
+        is_hold,
+    })
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Metadata {
@@ -534,5 +869,42 @@ mod tests {
     fn enforces_byte_limit() {
         let r = parse_report(&"x".repeat(MAX_INPUT_BYTES + 1));
         assert_eq!(r.diagnostics[0].code, DiagnosticCode::InputTooLarge);
+    }
+    #[test]
+    fn streaming_events_are_chunk_boundary_independent() {
+        let mut reference = None;
+        for width in [1, 2, 7, 64] {
+            let mut parser = StreamingParser::new(ParserLimits::default());
+            let mut events = Vec::new();
+            for chunk in GOOD.as_bytes().chunks(width) {
+                events.extend(parser.push(chunk));
+            }
+            events.extend(parser.finish());
+            assert!(parser.diagnostics().is_empty());
+            let normalized = events
+                .into_iter()
+                .map(|event| match event {
+                    ChartEvent::Timing { point, .. } => format!(
+                        "t:{}:{}:{}",
+                        point.time, point.beat_length, point.uninherited
+                    ),
+                    ChartEvent::Note { object, .. } => format!(
+                        "n:{}:{}:{}:{}",
+                        object.time, object.end_time, object.column, object.is_hold
+                    ),
+                    ChartEvent::Header {
+                        section,
+                        key,
+                        value,
+                        ..
+                    } => format!("h:{section}:{key}:{value}"),
+                })
+                .collect::<Vec<_>>();
+            if let Some(expected) = &reference {
+                assert_eq!(&normalized, expected);
+            } else {
+                reference = Some(normalized);
+            }
+        }
     }
 }

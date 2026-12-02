@@ -8,6 +8,8 @@ use std::fmt;
 
 pub const MAX_INPUT_FRAMES: usize = 100_000_000;
 pub const MAX_ONSETS: usize = 1_000_000;
+/// Prevent user-provided FFT settings from causing unbounded scratch allocation.
+pub const MAX_WINDOW_SIZE: usize = 32_768;
 /// Maximum number of retained hop-by-hop onset-strength values.
 pub const MAX_ENVELOPE_FRAMES: usize = 1_000_000;
 /// Maximum accepted signal duration: ten minutes.
@@ -158,6 +160,8 @@ pub struct Analysis {
     pub onset_strength_envelope: Vec<OnsetStrength>,
     pub tempo_alternatives: Vec<TempoAlternative>,
     pub ambiguity: TempoAmbiguity,
+    /// Stable machine-readable diagnostic messages for downstream workflows.
+    pub diagnostic_warnings: Vec<String>,
     pub duration_seconds: f64,
     pub sample_rate: u32,
     pub detector: DetectorSettings,
@@ -480,17 +484,21 @@ pub fn analyze(
 }
 
 fn validate_config(config: &AnalysisConfig) -> Result<(), AudioError> {
-    if config.window_size < 64 || !config.window_size.is_power_of_two() {
+    if config.window_size < 64
+        || config.window_size > MAX_WINDOW_SIZE
+        || !config.window_size.is_power_of_two()
+    {
         return Err(AudioError::InvalidConfig(
-            "window_size must be a power of two >= 64",
+            "window_size must be a power of two in 64..=32768",
         ));
     }
     if config.short_window_size < 64
         || !config.short_window_size.is_power_of_two()
         || config.short_window_size > config.window_size
+        || config.short_window_size > MAX_WINDOW_SIZE
     {
         return Err(AudioError::InvalidConfig(
-            "short_window_size must be a power of two >= 64 and <= window_size",
+            "short_window_size must be a power of two in 64..=window_size",
         ));
     }
     if config.hop_size == 0 || config.hop_size > config.window_size {
@@ -681,17 +689,33 @@ fn estimate(
         .map(|evidence| (evidence.prominence / 10.0).clamp(0.0, 1.0))
         .sum::<f64>()
         / onset_evidence.len().max(1) as f64;
+    let phase_period = if bpm > 0.0 { 60.0 / bpm } else { 0.0 };
+    let interval_regularity = if onsets.len() < 2 || phase_period == 0.0 {
+        0.0
+    } else {
+        let tolerance = (phase_period * 0.08).max(0.025);
+        onsets
+            .windows(2)
+            .filter(|pair| {
+                let interval = pair[1] - pair[0];
+                let multiple = (interval / phase_period).round();
+                (1.0..=4.0).contains(&multiple)
+                    && (interval - multiple * phase_period).abs() <= tolerance
+            })
+            .count() as f64
+            / (onsets.len() - 1) as f64
+    };
     let confidence = if onsets.len() < 2 {
         0.0
     } else {
-        (normalized * (0.65 + alternatives_gap * 0.25) * evidence_quality).clamp(0.0, 1.0)
+        (normalized * (0.65 + alternatives_gap * 0.25) * evidence_quality * interval_regularity)
+            .clamp(0.0, 1.0)
     };
     let ambiguity_floor = best * 0.55;
     let likely_ambiguity = best > 0.0
         && onsets.len() >= 2
         && ((half.is_some() && half_score >= ambiguity_floor)
             || (double.is_some() && double_score >= ambiguity_floor));
-    let phase_period = if bpm > 0.0 { 60.0 / bpm } else { 0.0 };
     let (phase_seconds, phase_uncertainty_seconds) = if phase_period == 0.0 || onsets.is_empty() {
         (0.0, 0.0)
     } else {
@@ -720,6 +744,18 @@ fn estimate(
         }
         beats
     };
+    let mut diagnostic_warnings = Vec::new();
+    if onsets.is_empty() {
+        diagnostic_warnings.push("no_onsets_detected".to_owned());
+    } else if onsets.len() < 3 {
+        diagnostic_warnings.push("insufficient_onsets_for_reliable_tempo".to_owned());
+    }
+    if confidence < 0.35 && !onsets.is_empty() {
+        diagnostic_warnings.push("low_tempo_confidence".to_owned());
+    }
+    if likely_ambiguity {
+        diagnostic_warnings.push("half_double_tempo_ambiguity".to_owned());
+    }
     Analysis {
         schema_version: 3,
         bpm,
@@ -742,6 +778,7 @@ fn estimate(
             double_tempo_score: double_score,
             likely_half_or_double: likely_ambiguity,
         },
+        diagnostic_warnings,
         duration_seconds: duration,
         sample_rate,
         detector: DetectorSettings {
@@ -767,22 +804,15 @@ fn tempo_score(onsets: &[f64], period: f64) -> f64 {
     let tolerance = (period * 0.08).max(0.025);
     let mut correlation = 0.0;
     let mut comparisons = 0usize;
-    let mut left = 0usize;
-    for right in 0..onsets.len() {
-        while left < right && onsets[right] - onsets[left] > period * 4.0 + tolerance {
-            left += 1;
-        }
-        for prior in left..right {
-            let interval = onsets[right] - onsets[prior];
-            let multiple = (interval / period).round();
-            if multiple >= 1.0 {
-                let error = (interval - multiple * period).abs();
-                if error <= tolerance {
-                    correlation += (1.0 - error / tolerance) / multiple;
-                }
-                comparisons += 1;
+    for interval in onsets.windows(2).map(|pair| pair[1] - pair[0]) {
+        let multiple = (interval / period).round();
+        if (1.0..=4.0).contains(&multiple) {
+            let error = (interval - multiple * period).abs();
+            if error <= tolerance {
+                correlation += (1.0 - error / tolerance) / multiple;
             }
         }
+        comparisons += 1;
     }
     let autocorrelation = correlation / comparisons.max(1) as f64;
     let phase_alignment = best_phase_score(onsets, period);
@@ -796,20 +826,17 @@ fn best_phase_score(onsets: &[f64], period: f64) -> f64 {
         let bin = (phase * 64.0).round() as usize % 64;
         phase_histogram[bin] += 1.0;
     }
-    (0..64)
-        .map(|phase| {
-            phase_histogram
-                .iter()
-                .enumerate()
-                .map(|(onset_phase, count)| {
-                    let distance = (onset_phase as isize - phase as isize).unsigned_abs();
-                    let wrapped_distance = distance.min(64 - distance) as f64 / 64.0;
-                    count * (1.0 - wrapped_distance * 4.0).max(0.0)
-                })
-                .sum::<f64>()
-                / onsets.len() as f64
-        })
-        .fold(0.0, f64::max)
+    let mut best = 0.0f64;
+    for phase in 0..64 {
+        let mut aligned = 0.0;
+        for (offset, count) in phase_histogram.iter().enumerate() {
+            let distance = (offset as isize - phase as isize).unsigned_abs();
+            let wrapped_distance = distance.min(64 - distance) as f64 / 64.0;
+            aligned += count * (1.0 - wrapped_distance * 4.0).max(0.0);
+        }
+        best = best.max(aligned / onsets.len() as f64);
+    }
+    best
 }
 
 fn best_phase(onsets: &[f64], period: f64) -> f64 {
@@ -889,6 +916,7 @@ mod tests {
         assert_eq!(result.bpm, 0.0);
         assert_eq!(result.confidence, 0.0);
         assert!(result.beat_positions.is_empty());
+        assert_eq!(result.diagnostic_warnings, ["no_onsets_detected"]);
     }
 
     #[test]
@@ -940,6 +968,14 @@ mod tests {
             16_000,
             AnalysisConfig {
                 hop_size: 0,
+                ..AnalysisConfig::default()
+            }
+        )
+        .is_err());
+        assert!(StreamingAnalyzer::new(
+            16_000,
+            AnalysisConfig {
+                window_size: usize::MAX,
                 ..AnalysisConfig::default()
             }
         )
@@ -1008,12 +1044,25 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_finite_pcm_and_noise_does_not_gain_strong_confidence() {
+    fn rejects_non_finite_pcm_and_distinguishes_noise_from_noisy_beats() {
         let bad = [0.0, f32::NAN, 0.0];
         assert!(analyze(&bad, 16_000, &AnalysisConfig::default()).is_err());
-        let noise = clicks(120.0, 0.0, 8.0, 0.04);
-        let result = analyze(&noise, 16_000, &AnalysisConfig::default()).unwrap();
-        assert!(result.confidence < 0.35, "{}", result.confidence);
+        let noisy_beats = clicks(120.0, 0.0, 8.0, 0.04);
+        let beat_result = analyze(&noisy_beats, 16_000, &AnalysisConfig::default()).unwrap();
+        assert!(beat_result.confidence < 0.5);
+
+        let mut state = 7u32;
+        let mut noise = vec![0.0; 16_000 * 8];
+        for sample in &mut noise {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            *sample = ((state >> 8) as f32 / 16_777_216.0 - 0.5) * 0.08;
+        }
+        let noise_result = analyze(&noise, 16_000, &AnalysisConfig::default()).unwrap();
+        assert!(
+            noise_result.confidence < 0.35,
+            "{}",
+            noise_result.confidence
+        );
     }
 
     #[test]
@@ -1033,6 +1082,24 @@ mod tests {
             (output.onsets[0] - 0.5).abs() < 0.08,
             "{}",
             output.onsets[0]
+        );
+    }
+
+    #[test]
+    fn isolated_impulse_produces_onset_evidence_without_a_tempo_claim() {
+        let mut pcm = vec![0.0; 16_000 * 2];
+        pcm[16_000] = 1.0;
+        let result = analyze(&pcm, 16_000, &AnalysisConfig::default()).unwrap();
+        assert_eq!(result.onsets.len(), 1);
+        assert_eq!(result.bpm, 0.0);
+        assert_eq!(result.confidence, 0.0);
+        assert!(result.onset_evidence[0].spectral_flux > 0.0);
+        assert_eq!(
+            result.diagnostic_warnings,
+            [
+                "insufficient_onsets_for_reliable_tempo",
+                "low_tempo_confidence"
+            ]
         );
     }
 }

@@ -6,9 +6,41 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("analyze") if args.len() == 3 => analyze_file(&args[2]),
+        Some("pp") if args.len() == 3 => pp_file(&args[2]),
         Some("benchmark") if args.len() == 2 => benchmark(),
         _ => {
-            eprintln!("usage: mania-performance <analyze INPUT.json|benchmark>");
+            eprintln!("usage: mania-performance <analyze INPUT.json|pp INPUT.json|benchmark>");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PpRequest {
+    schema_version: u32,
+    difficulty: mania_performance::DifficultyAttributes,
+    score: mania_performance::ScoreAccuracy,
+    #[serde(default)]
+    model: mania_performance::PpModelConfig,
+}
+
+fn pp_file(path: &str) -> ExitCode {
+    let result = fs::read(path)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| serde_json::from_slice::<PpRequest>(&bytes).map_err(|e| e.to_string()))
+        .and_then(|r| {
+            if r.schema_version != mania_performance::PP_SCHEMA_VERSION {
+                return Err("unsupported schema_version".into());
+            }
+            mania_performance::calculate_pp(&r.difficulty, &r.score, &r.model)
+        });
+    match result {
+        Ok(result) => {
+            println!("{}", serde_json::to_string(&serde_json::json!({"schema_version":mania_performance::PP_SCHEMA_VERSION,"ok":true,"result":result})).unwrap());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            println!("{}", serde_json::to_string(&serde_json::json!({"schema_version":mania_performance::PP_SCHEMA_VERSION,"ok":false,"error":error})).unwrap());
             ExitCode::FAILURE
         }
     }
