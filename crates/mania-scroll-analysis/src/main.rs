@@ -1,14 +1,6 @@
 use mania_parser::{Chart, HitObject, Metadata, TimingPoint};
-use mania_scroll_analysis::{Analysis, DensityConfig, MAX_JSON_BYTES};
-use serde::Deserialize;
+use mania_scroll_analysis::{Analysis, ScrollChartInput, MAX_JSON_BYTES};
 use std::{env, fs, time::Instant};
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Input {
-    chart: Chart,
-    density: DensityConfig,
-}
 
 fn main() {
     if let Err(error) = run() {
@@ -55,16 +47,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("JSON input exceeds byte limit".into());
             }
             let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-            let (chart, density) = if value.get("chart").is_some() {
-                let input: Input = serde_json::from_value(value)?;
-                (input.chart, input.density)
+            let analysis = if value.get("chart").is_some() {
+                let input: ScrollChartInput = serde_json::from_value(value)?;
+                Analysis::build_with_pauses_and_density(
+                    &input.chart,
+                    input.density,
+                    &input.pause_events,
+                )?
             } else {
-                (
-                    serde_json::from_value::<Chart>(value)?,
-                    DensityConfig::default(),
-                )
+                Analysis::build(&serde_json::from_value::<Chart>(value)?)?
             };
-            let analysis = Analysis::build_with_density(&chart, density)?;
             println!("{}", serde_json::to_string_pretty(&analysis)?);
         }
         _ => {

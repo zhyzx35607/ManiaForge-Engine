@@ -13,6 +13,8 @@ const MICROS_PER_SECOND: f64 = 1_000_000.0;
 pub const MAX_TIMING_POINTS: usize = 100_000;
 pub const MAX_HIT_OBJECTS: usize = 1_000_000;
 pub const MAX_DENSITY_WINDOWS: usize = 100_000;
+pub const MAX_PAUSE_EVENTS: usize = 100_000;
+pub const MAX_PAUSE_DURATION_MS: i64 = 86_400_000;
 pub const MAX_JSON_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -42,6 +44,22 @@ impl std::error::Error for AnalysisError {}
 #[serde(transparent)]
 pub struct TimeMicros(pub i64);
 
+/// A bounded interval with no scroll movement. Pause intervals use integer chart milliseconds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PauseEvent {
+    pub time_ms: i64,
+    pub duration_ms: i64,
+}
+
+/// JSON input wrapper for scroll analysis. `pause_events` may be omitted or empty.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ScrollChartInput {
+    pub chart: Chart,
+    pub density: DensityConfig,
+    pub pause_events: Vec<PauseEvent>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Region {
     pub start_time_ms: f64,
@@ -62,7 +80,7 @@ pub struct ObjectAnalysis {
     pub start_scroll: f64,
     pub end_scroll: f64,
     pub effective_velocity: f64,
-    /// Equivalent travel time at the object's onset velocity, in seconds.
+    /// Scroll travel time at onset velocity, plus pause time intersecting the object, in seconds.
     pub effective_travel_time_seconds: f64,
     pub region_index: usize,
     pub is_hold: bool,
@@ -108,6 +126,7 @@ pub struct Analysis {
     /// Window-aligned visual summaries with chart-time and object evidence spans.
     pub sections: Vec<VisualSection>,
     pub diagnostics: Vec<Diagnostic>,
+    pub pause_events: Vec<PauseEvent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -144,6 +163,21 @@ impl Analysis {
         chart: &Chart,
         density_config: DensityConfig,
     ) -> Result<Self, AnalysisError> {
+        Self::build_with_pauses_and_density(chart, density_config, &[])
+    }
+
+    pub fn build_with_pauses(
+        chart: &Chart,
+        pause_events: &[PauseEvent],
+    ) -> Result<Self, AnalysisError> {
+        Self::build_with_pauses_and_density(chart, DensityConfig::default(), pause_events)
+    }
+
+    pub fn build_with_pauses_and_density(
+        chart: &Chart,
+        density_config: DensityConfig,
+        pause_events: &[PauseEvent],
+    ) -> Result<Self, AnalysisError> {
         let mut errors = Vec::new();
         if chart.timing_points.len() > MAX_TIMING_POINTS
             || chart.hit_objects.len() > MAX_HIT_OBJECTS
@@ -153,6 +187,46 @@ impl Analysis {
                 None,
                 "Chart exceeds timing-point or hit-object limits",
             )]));
+        }
+        if pause_events.len() > MAX_PAUSE_EVENTS {
+            return Err(AnalysisError(vec![diag(
+                "resource-limit",
+                None,
+                "Chart exceeds pause-event limit",
+            )]));
+        }
+        let mut pauses = Vec::with_capacity(pause_events.len());
+        for (index, pause) in pause_events.iter().enumerate() {
+            if pause.duration_ms <= 0
+                || pause.duration_ms > MAX_PAUSE_DURATION_MS
+                || pause.time_ms.checked_add(pause.duration_ms).is_none()
+            {
+                errors.push(diag("invalid-pause", Some(index), "Pause duration must be positive, at most 24 hours, and have a representable end time"));
+            } else {
+                pauses.push(*pause);
+            }
+        }
+        pauses.sort_by_key(|pause| pause.time_ms);
+        let mut merged: Vec<PauseEvent> = Vec::with_capacity(pauses.len());
+        for pause in pauses {
+            if let Some(last) = merged.last_mut() {
+                let last_end = last.time_ms + last.duration_ms;
+                let pause_end = pause.time_ms + pause.duration_ms;
+                if pause.time_ms <= last_end {
+                    let duration = i128::from(last_end.max(pause_end)) - i128::from(last.time_ms);
+                    if duration > i128::from(MAX_PAUSE_DURATION_MS) {
+                        errors.push(diag(
+                            "invalid-pause",
+                            None,
+                            "Merged pause intervals may not exceed 24 hours",
+                        ));
+                    } else {
+                        last.duration_ms = duration as i64;
+                    }
+                    continue;
+                }
+            }
+            merged.push(pause);
         }
         if density_config.window_ms == 0 || density_config.step_ms == 0 {
             errors.push(diag(
@@ -254,14 +328,16 @@ impl Analysis {
         let mut scroll = 0.0;
         while index < events.len() {
             let time = events[index].time;
-            let elapsed = time.0.checked_sub(previous_time.0).ok_or_else(|| {
+            time.0.checked_sub(previous_time.0).ok_or_else(|| {
                 AnalysisError(vec![diag(
                     "time-overflow",
                     None,
                     "Timing interval exceeds representable duration",
                 )])
             })?;
-            scroll += elapsed as f64 / MICROS_PER_SECOND * previous_velocity;
+            scroll += active_elapsed_micros(&merged, previous_time.0, time.0) as f64
+                / MICROS_PER_SECOND
+                * previous_velocity;
             let start_scroll = scroll;
             let mut end = index + 1;
             while end < events.len() && events[end].time == time {
@@ -331,11 +407,20 @@ impl Analysis {
                 ));
                 continue;
             }
-            let start_scroll = time_to_scroll(&regions, object.time as f64)?;
-            let end_scroll = time_to_scroll(&regions, object.end_time as f64)?;
+            let start_scroll = time_to_scroll(&regions, &merged, object.time as f64)?;
+            let end_scroll = time_to_scroll(&regions, &merged, object.end_time as f64)?;
             let region_index = region_at(&regions, object.time as f64);
-            let travel_distance = end_scroll - start_scroll;
-            let effective_travel_time_seconds = travel_distance / regions[region_index].velocity;
+            let pause_overlap_ms: i64 = merged
+                .iter()
+                .map(|pause| {
+                    (object.end_time.min(pause.time_ms + pause.duration_ms)
+                        - object.time.max(pause.time_ms))
+                    .max(0)
+                })
+                .sum();
+            let effective_travel_time_seconds = (end_scroll - start_scroll)
+                / regions[region_index].velocity
+                + pause_overlap_ms as f64 / 1_000.0;
             objects.push(ObjectAnalysis {
                 object_index,
                 time_ms: object.time,
@@ -355,6 +440,15 @@ impl Analysis {
                     "Object hold spans one or more timing or velocity region boundaries",
                 ));
             }
+            if merged.iter().any(|pause| {
+                pause.time_ms < object.end_time && pause.time_ms + pause.duration_ms > object.time
+            }) {
+                diagnostics.push(diag(
+                    "object-spans-pause",
+                    Some(object_index),
+                    "Object spans one or more pause intervals",
+                ));
+            }
         }
         diagnostics.sort_by(|a, b| a.point_index.cmp(&b.point_index).then(a.code.cmp(b.code)));
         let density_windows = density_windows(&chart.hit_objects, density_config)?;
@@ -370,8 +464,8 @@ impl Analysis {
             .map(|window| {
                 let start = window.start_time_ms as f64;
                 let end = window.end_time_ms as f64;
-                let start_scroll = time_to_scroll(&regions, start).unwrap_or(0.0);
-                let end_scroll = time_to_scroll(&regions, end).unwrap_or(start_scroll);
+                let start_scroll = time_to_scroll(&regions, &merged, start).unwrap_or(0.0);
+                let end_scroll = time_to_scroll(&regions, &merged, end).unwrap_or(start_scroll);
                 let lower = ordered_objects
                     .partition_point(|(time, _)| i128::from(*time) < window.start_time_ms);
                 let upper = ordered_objects
@@ -386,7 +480,13 @@ impl Analysis {
                     .map(|index| ordered_objects[index].1);
                 let crosses_scroll_change = regions
                     .iter()
-                    .any(|region| region.start_time_ms > start && region.start_time_ms < end);
+                    .any(|region| region.start_time_ms > start && region.start_time_ms < end)
+                    || merged.iter().any(|pause| {
+                        let pause_start = pause.time_ms as f64;
+                        let pause_end = (pause.time_ms + pause.duration_ms) as f64;
+                        (pause_start > start && pause_start < end)
+                            || (pause_end > start && pause_end < end)
+                    });
                 VisualSection {
                     start_time_ms: window.start_time_ms,
                     end_time_ms: window.end_time_ms,
@@ -408,24 +508,36 @@ impl Analysis {
             density_windows,
             sections,
             diagnostics,
+            pause_events: merged,
         })
     }
 
     pub fn time_to_scroll(&self, time_ms: f64) -> Option<f64> {
-        time_to_scroll(&self.regions, time_ms).ok()
+        time_to_scroll(&self.regions, &self.pause_events, time_ms).ok()
     }
 
     pub fn scroll_to_time(&self, scroll: f64) -> Option<f64> {
         if !scroll.is_finite() {
             return None;
         }
-        let index = self
+        let lower = self
             .regions
-            .partition_point(|region| region.start_scroll <= scroll)
-            .saturating_sub(1);
+            .partition_point(|region| region.start_scroll < scroll);
+        let index = if self
+            .regions
+            .get(lower)
+            .is_some_and(|region| region.start_scroll == scroll)
+        {
+            lower
+        } else {
+            lower.saturating_sub(1)
+        };
         let region = self.regions.get(index)?;
-        let time =
-            region.start_time_ms + (scroll - region.start_scroll) / region.velocity * 1_000.0;
+        let time = add_active_duration(
+            &self.pause_events,
+            region.start_time_ms,
+            (scroll - region.start_scroll) / region.velocity * 1_000.0,
+        );
         time.is_finite().then_some(time)
     }
 }
@@ -455,7 +567,66 @@ fn region_at(regions: &[Region], time_ms: f64) -> usize {
         .saturating_sub(1)
 }
 
-fn time_to_scroll(regions: &[Region], time_ms: f64) -> Result<f64, AnalysisError> {
+fn active_elapsed_micros(pauses: &[PauseEvent], start: i64, end: i64) -> i64 {
+    if end <= start {
+        return 0;
+    }
+    let paused_micros: i128 = pauses
+        .iter()
+        .map(|pause| {
+            let pause_start = i128::from(pause.time_ms) * 1_000;
+            let pause_end = i128::from(pause.time_ms + pause.duration_ms) * 1_000;
+            (i128::from(end).min(pause_end) - i128::from(start).max(pause_start)).max(0)
+        })
+        .sum();
+    (i128::from(end - start) - paused_micros).max(0) as i64
+}
+
+fn active_elapsed_ms(pauses: &[PauseEvent], start: f64, end: f64) -> f64 {
+    if end < start {
+        return -active_elapsed_ms(pauses, end, start);
+    }
+    if end == start {
+        return 0.0;
+    }
+    let paused: f64 = pauses
+        .iter()
+        .map(|pause| {
+            let pause_start = pause.time_ms as f64;
+            let pause_end = (pause.time_ms + pause.duration_ms) as f64;
+            (end.min(pause_end) - start.max(pause_start)).max(0.0)
+        })
+        .sum();
+    (end - start - paused).max(0.0)
+}
+
+fn add_active_duration(pauses: &[PauseEvent], start: f64, duration_ms: f64) -> f64 {
+    let mut time = start;
+    let mut remaining = duration_ms.max(0.0);
+    for pause in pauses {
+        let pause_start = pause.time_ms as f64;
+        let pause_end = (pause.time_ms + pause.duration_ms) as f64;
+        if pause_end <= time {
+            continue;
+        }
+        let active = (pause_start - time).max(0.0);
+        if remaining <= active {
+            return time + remaining;
+        }
+        remaining -= active;
+        time = time.max(pause_start);
+        if time < pause_end {
+            time = pause_end;
+        }
+    }
+    time + remaining
+}
+
+fn time_to_scroll(
+    regions: &[Region],
+    pauses: &[PauseEvent],
+    time_ms: f64,
+) -> Result<f64, AnalysisError> {
     if !time_ms.is_finite() {
         return Err(AnalysisError(vec![diag(
             "invalid-object-time",
@@ -471,7 +642,8 @@ fn time_to_scroll(regions: &[Region], time_ms: f64) -> Result<f64, AnalysisError
             "No velocity region is available for object time",
         )])
     })?;
-    let scroll = region.start_scroll + (time_ms - region.start_time_ms) / 1_000.0 * region.velocity;
+    let scroll = region.start_scroll
+        + active_elapsed_ms(pauses, region.start_time_ms, time_ms) / 1_000.0 * region.velocity;
     if scroll.is_finite() {
         Ok(scroll)
     } else {
@@ -757,6 +929,65 @@ mod tests {
         assert_eq!(
             serde_json::to_vec(&analysis).unwrap(),
             serde_json::to_vec(&repeated).unwrap()
+        );
+    }
+
+    #[test]
+    fn pauses_freeze_scroll_and_inverse_queries_choose_the_plateau_start() {
+        let analysis = Analysis::build_with_pauses(
+            &chart(vec![tempo(0.0, 500.0)], vec![note(500, 2_500, true)]),
+            &[
+                PauseEvent {
+                    time_ms: 1_000,
+                    duration_ms: 1_000,
+                },
+                PauseEvent {
+                    time_ms: 1_500,
+                    duration_ms: 1_000,
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            analysis.pause_events,
+            vec![PauseEvent {
+                time_ms: 1_000,
+                duration_ms: 1_500
+            }]
+        );
+        assert_eq!(analysis.time_to_scroll(1_000.0), Some(2.0));
+        assert_eq!(analysis.time_to_scroll(1_750.0), Some(2.0));
+        assert_eq!(analysis.time_to_scroll(3_000.0), Some(3.0));
+        assert_eq!(analysis.scroll_to_time(2.0), Some(1_000.0));
+        assert_eq!(analysis.scroll_to_time(3.0), Some(3_000.0));
+        assert_eq!(analysis.objects[0].effective_travel_time_seconds, 2.0);
+        assert!(analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "object-spans-pause"));
+        assert!(analysis.sections[0].crosses_scroll_change);
+    }
+
+    #[test]
+    fn rejects_unbounded_pause_events_and_documents_input_wrapper_deserialization() {
+        let invalid = Analysis::build_with_pauses(
+            &chart(vec![tempo(0.0, 500.0)], vec![]),
+            &[PauseEvent {
+                time_ms: 0,
+                duration_ms: MAX_PAUSE_DURATION_MS + 1,
+            }],
+        )
+        .unwrap_err();
+        assert!(invalid.0.iter().any(|d| d.code == "invalid-pause"));
+        let input: ScrollChartInput = serde_json::from_str(
+            r#"{"chart":{"timing_points":[],"hit_objects":[]},"pause_events":[{"time_ms":10,"duration_ms":20}]}"#,
+        ).unwrap();
+        assert_eq!(
+            input.pause_events,
+            vec![PauseEvent {
+                time_ms: 10,
+                duration_ms: 20
+            }]
         );
     }
 
