@@ -202,6 +202,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-scroll-analysis"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-timing"
 version = "0.1.0"
 dependencies = [
