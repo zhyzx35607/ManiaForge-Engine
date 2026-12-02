@@ -5,6 +5,13 @@ use std::fmt;
 
 pub const MAX_JSON_BYTES: usize = 16 * 1024 * 1024;
 
+/// Convert a microsecond timestamp to the analyzer's millisecond time base.
+/// Conversion truncates toward zero and rejects values outside the `i64` range.
+pub fn micros_to_millis(micros: i128) -> Result<i64, BoundedParseError> {
+    i64::try_from(micros / 1_000)
+        .map_err(|_| BoundedParseError("timestamp is outside the millisecond range".into()))
+}
+
 #[derive(Debug)]
 pub struct BoundedParseError(pub String);
 
@@ -209,5 +216,54 @@ mod tests {
         assert_eq!(report.objects[0].hold_completed, Some(false));
         assert_eq!(report.objects[1].judgment, Judgment::Great);
         assert_eq!(report.diagnostics.len(), 0);
+    }
+
+    #[test]
+    fn checked_time_conversion_rejects_unrepresentable_milliseconds() {
+        assert_eq!(micros_to_millis(1_999).unwrap(), 1);
+        assert_eq!(micros_to_millis(-1_999).unwrap(), -1);
+        assert!(micros_to_millis(i128::MAX).is_err());
+        assert!(micros_to_millis(i128::MIN).is_err());
+    }
+
+    #[test]
+    fn overlapping_windows_are_resolved_in_chart_order_and_reported() {
+        let chart = Chart {
+            keys: 1,
+            hit_objects: vec![
+                HitObject {
+                    time: 100,
+                    end_time: 100,
+                    column: 0,
+                    is_hold: false,
+                },
+                HitObject {
+                    time: 130,
+                    end_time: 130,
+                    column: 0,
+                    is_hold: false,
+                },
+            ],
+            ..Chart::default()
+        };
+        let replay = Replay {
+            keys: 1,
+            events: vec![
+                ReplayEvent {
+                    time_ms: 115,
+                    column: 0,
+                    action: Action::Down,
+                },
+                ReplayEvent {
+                    time_ms: 115,
+                    column: 0,
+                    action: Action::Up,
+                },
+            ],
+        };
+        let report = analyze(&chart, &replay, HitWindows::default()).unwrap();
+        assert_eq!(report.objects[0].error_ms, Some(15));
+        assert_eq!(report.objects[1].judgment, Judgment::Miss);
+        assert_eq!(report.diagnostics[0].code, "ambiguous_match");
     }
 }

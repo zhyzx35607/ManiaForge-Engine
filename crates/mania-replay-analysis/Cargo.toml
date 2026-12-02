@@ -14,3 +14,7 @@ mania-replay = { path = "../mania-replay" }
 serde.workspace = true
 serde_json.workspace = true
 
+[[bench]]
+name = "dense_analysis"
+harness = false
+
