@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "algorithm": "maniaforge-difficulty-lab-v1",
+  "chart": {
+    "title": "Synthetic",
+    "artist": "Factory",
+    "creator": "ManiaForge",
+    "version": "4K",
+    "source": "Generated",
+    "keys": 4,
+    "event_count": 2,
+    "duration_ms": 900,
+    "hold_count": 1
+  },
+  "profile": {
+    "name": "balanced",
+    "weights": {
+      "stream": 1.0,
+      "jump": 1.0,
+      "chord": 1.0,
+      "stamina": 1.0,
+      "density": 1.0
+    }
+  },
+  "timing": {
+    "source": "mania-beatgrid inspect",
+    "assumption": "Chart timestamps are milliseconds; exact beat positions come from the Rust beat-grid. Red timing points set BPM. Inherited SV changes are ignored by this rating model.",
+    "tempo_segments": [
+      {
+        "start_ms": 0.0,
+        "bpm": 120.0
+      }
+    ],
+    "beat_grid_events": 2
+  },
+  "summary": {
+    "overall_level": "Beginner",
+    "overall_rating": 1.181361593556297,
+    "event_count": 2,
+    "section_ms": 400,
+    "decay_ms": 1000.0,
+    "model_note": "Local explainable estimate; not an official game rating. Each skill uses 2 × ln(1 + measured intensity / reference intensity) × profile weight; overall rating is the Euclidean norm of skill scores.",
+    "reference_intensity": {
+      "stream": 8.0,
+      "jump": 1.0,
+      "chord": 0.75,
+      "stamina": 5.0,
+      "density": 10.0
+    }
+  },
+  "skills": {
+    "stream": {
+      "score": 0.3255581733122158,
+      "raw_peak": 1.414213562373095,
+      "peak": {
+        "start_ms": 0,
+        "end_ms": 400,
+        "score": 0.3255581733122158,
+        "raw_peak": 1.414213562373095,
+        "reason": "lane strain 1.41 over 2 events",
+        "event_indices": [
+          0,
+          1
+        ]
+      }
+    },
+    "jump": {
+      "score": 0.42327888073857334,
+      "raw_peak": 0.2357022603955158,
+      "peak": {
+        "start_ms": 0,
+        "end_ms": 400,
+        "score": 0.42327888073857334,
+        "raw_peak": 0.2357022603955158,
+        "reason": "lane-change coordination 0.24 over 2 events",
+        "event_indices": [
+          0,
+          1
+        ]
+      }
+    },
+    "chord": {
+      "score": 0.0,
+      "raw_peak": 0.0,
+      "peak": {
+        "start_ms": 0,
+        "end_ms": 400,
+        "score": 0.0,
+        "raw_peak": 0.0,
+        "reason": "simultaneous-note strain 0.00 over 2 events",
+        "event_indices": [
+          0,
+          1
+        ]
+      }
+    },
+    "stamina": {
+      "score": 0.6729444732424259,
+      "raw_peak": 2.0,
+      "peak": {
+        "start_ms": 0,
+        "end_ms": 400,
+        "score": 0.6729444732424259,
+        "raw_peak": 2.0,
+        "reason": "2 events and 0.00 hold-lane seconds in the preceding 1.00 s",
+        "event_indices": [
+          0,
+          1
+        ]
+      }
+    },
+    "density": {
+      "score": 0.8109302162163288,
+      "raw_peak": 5.0,
+      "peak": {
+        "start_ms": 0,
+        "end_ms": 400,
+        "score": 0.8109302162163288,
+        "raw_peak": 5.0,
+        "reason": "5.00 events/s in a 400 ms section",
+        "event_indices": [
+          0,
+          1
+        ]
+      }
+    }
+  },
+  "sections": [
+    {
+      "start_ms": 0,
+      "end_ms": 400,
+      "start_beat": 0.2,
+      "end_beat": 1.8,
+      "event_count": 2,
+      "score": 1.181361593556297,
+      "dominant_skill": "density",
+      "skills": {
+        "stream": 0.3255581733122158,
+        "jump": 0.42327888073857334,
+        "chord": 0.0,
+        "stamina": 0.6729444732424259,
+        "density": 0.8109302162163288
+      }
+    }
+  ],
+  "peaks": [
+    {
+      "skill": "stream",
+      "start_ms": 0,
+      "end_ms": 400,
+      "score": 0.3255581733122158,
+      "raw_peak": 1.414213562373095,
+      "reason": "lane strain 1.41 over 2 events",
+      "event_indices": [
+        0,
+        1
+      ]
+    },
+    {
+      "skill": "jump",
+      "start_ms": 0,
+      "end_ms": 400,
+      "score": 0.42327888073857334,
+      "raw_peak": 0.2357022603955158,
+      "reason": "lane-change coordination 0.24 over 2 events",
+      "event_indices": [
+        0,
+        1
+      ]
+    },
+    {
+      "skill": "stamina",
+      "start_ms": 0,
+      "end_ms": 400,
+      "score": 0.6729444732424259,
+      "raw_peak": 2.0,
+      "reason": "2 events and 0.00 hold-lane seconds in the preceding 1.00 s",
+      "event_indices": [
+        0,
+        1
+      ]
+    },
+    {
+      "skill": "density",
+      "start_ms": 0,
+      "end_ms": 400,
+      "score": 0.8109302162163288,
+      "raw_peak": 5.0,
+      "reason": "5.00 events/s in a 400 ms section",
+      "event_indices": [
+        0,
+        1
+      ]
+    }
+  ]
+}

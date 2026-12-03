@@ -26,8 +26,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map(|pair| pair[1].parse::<i64>())
         .transpose()?
         .unwrap_or(400);
+    let decay_ms = args
+        .windows(2)
+        .find(|pair| pair[0] == "--decay-ms")
+        .map(|pair| pair[1].parse::<f64>())
+        .transpose()?
+        .unwrap_or(1000.0);
     let config = EngineConfig {
         section_ms,
+        decay_ms,
         ..EngineConfig::default()
     };
     let report = analyze_events(&events_from_chart(&chart)?, &config)?;
