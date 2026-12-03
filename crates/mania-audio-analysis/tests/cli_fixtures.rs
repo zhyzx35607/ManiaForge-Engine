@@ -21,6 +21,9 @@ fn committed_click_and_silence_fixtures_have_deterministic_json() {
     assert_eq!(first.stdout, second.stdout);
     let result: Value = serde_json::from_slice(&first.stdout).unwrap();
     assert!((result["bpm"].as_f64().unwrap() - 120.0).abs() <= 1.0);
+    assert_eq!(result["input"]["source"], "wav");
+    assert_eq!(result["input"]["channel_count"], 1);
+    assert_eq!(result["input"]["frame_count"], 128_000);
     let onsets = result["onsets"].as_array().unwrap();
     assert!(onsets.len() >= 14);
     assert!((onsets[0].as_f64().unwrap() - 0.5).abs() <= 0.08);
@@ -32,6 +35,42 @@ fn committed_click_and_silence_fixtures_have_deterministic_json() {
     assert_eq!(result["bpm"], 0.0);
     assert_eq!(result["confidence"], 0.0);
     assert!(result["onsets"].as_array().unwrap().is_empty());
+    assert!(result["diagnostic_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| warning == "no_onsets_detected"));
+}
+
+#[test]
+fn synthetic_cli_reports_tempo_at_supported_sample_rates() {
+    for rate in [8_000, 16_000, 44_100, 48_000] {
+        let rate_argument = rate.to_string();
+        let output = run(&[
+            "synthetic",
+            "--kind",
+            "click",
+            "--bpm",
+            "120",
+            "--sample-rate",
+            &rate_argument,
+            "--seconds",
+            "8",
+        ]);
+        assert!(
+            output.status.success(),
+            "{rate} Hz: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(
+            (result["bpm"].as_f64().unwrap() - 120.0).abs() <= 1.0,
+            "{rate} Hz estimated {} BPM",
+            result["bpm"]
+        );
+        assert_eq!(result["sample_rate"], rate);
+        assert_eq!(result["input"]["source"], "synthetic");
+    }
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! only two FFT frames plus bounded onset history while processing chunks.
 
 use serde::Serialize;
-use std::fmt;
+use std::{collections::VecDeque, fmt};
 
 pub const MAX_INPUT_FRAMES: usize = 100_000_000;
 pub const MAX_ONSETS: usize = 1_000_000;
@@ -18,11 +18,30 @@ pub const MAX_DURATION_SECONDS: u32 = 600;
 pub const MIN_SAMPLE_RATE: u32 = 8_000;
 pub const MAX_SAMPLE_RATE: u32 = 192_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum Downmix {
     Average,
     Left,
     Right,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InputSource {
+    Pcm,
+    PcmJson,
+    Wav,
+    RawF32Le,
+    Synthetic,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct InputDiagnostics {
+    pub source: InputSource,
+    pub channel_count: u8,
+    pub downmix: Option<Downmix>,
+    pub frame_count: u64,
 }
 
 /// Explicit interleaved PCM with a declared channel layout.
@@ -95,7 +114,10 @@ impl<'a> PcmInput<'a> {
             }
         }
         analyzer.push(&mono);
-        analyzer.finish()
+        let mut result = analyzer.finish()?;
+        result.input.channel_count = channels as u8;
+        result.input.downmix = (self.layout == ChannelLayout::Stereo).then_some(self.downmix);
+        Ok(result)
     }
 }
 
@@ -143,6 +165,7 @@ impl Default for AnalysisConfig {
 #[derive(Clone, Debug, Serialize)]
 pub struct Analysis {
     pub schema_version: u32,
+    pub input: InputDiagnostics,
     pub bpm: f64,
     /// Estimated beat-grid phase in seconds, measured from the start of PCM.
     pub phase_seconds: f64,
@@ -230,7 +253,12 @@ impl fmt::Display for AudioError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidConfig(message) => write!(f, "invalid analysis configuration: {message}"),
-            Self::InvalidSampleRate => write!(f, "sample rate must be greater than zero"),
+            Self::InvalidSampleRate => {
+                write!(
+                    f,
+                    "sample rate must be in {MIN_SAMPLE_RATE}..={MAX_SAMPLE_RATE} Hz"
+                )
+            }
         }
     }
 }
@@ -253,7 +281,7 @@ pub struct StreamingAnalyzer {
     short_fft_imag: Vec<f32>,
     fft_real: Vec<f32>,
     fft_imag: Vec<f32>,
-    flux_history: Vec<f32>,
+    flux_history: VecDeque<f32>,
     frame_count: u64,
     onsets: Vec<f64>,
     onset_evidence: Vec<OnsetEvidence>,
@@ -295,7 +323,7 @@ impl StreamingAnalyzer {
             short_fft_imag: vec![0.0; config.short_window_size],
             fft_real: vec![0.0; config.window_size],
             fft_imag: vec![0.0; config.window_size],
-            flux_history: Vec::with_capacity(config.threshold_history + 3),
+            flux_history: VecDeque::with_capacity(config.threshold_history + 3),
             frame_count: 0,
             onsets: Vec::new(),
             onset_evidence: Vec::new(),
@@ -376,12 +404,14 @@ impl StreamingAnalyzer {
                 / self.sample_rate as f64,
             strength: flux as f64,
         });
-        self.flux_history.push(flux);
+        self.flux_history.push_back(flux);
         if self.flux_history.len() >= 3 {
             let length = self.flux_history.len();
             let candidate = self.flux_history[length - 2];
-            let baseline = self.flux_history[..length - 2]
+            let baseline = self
+                .flux_history
                 .iter()
+                .take(length - 2)
                 .rev()
                 .take(self.config.threshold_history)
                 .copied()
@@ -424,7 +454,7 @@ impl StreamingAnalyzer {
                 }
             }
             if self.flux_history.len() > self.config.threshold_history + 2 {
-                self.flux_history.remove(0);
+                self.flux_history.pop_front();
             }
         }
     }
@@ -445,6 +475,12 @@ impl StreamingAnalyzer {
             self.total_samples,
             self.sample_rate,
             &self.config,
+            InputDiagnostics {
+                source: InputSource::Pcm,
+                channel_count: 1,
+                downmix: None,
+                frame_count: self.total_samples,
+            },
         ))
     }
 
@@ -620,17 +656,31 @@ fn estimate(
     total_samples: u64,
     sample_rate: u32,
     config: &AnalysisConfig,
+    input: InputDiagnostics,
 ) -> Analysis {
     let duration = total_samples as f64 / sample_rate as f64;
+    let tempo_envelope = downsample_tempo_envelope(&onset_strength_envelope);
+    let tempo_intervals = downsample_tempo_intervals(&onsets);
+    let tempo_frame_rate = sample_rate as f64 / (config.hop_size * tempo_envelope.stride) as f64;
     let mut scored_candidates = Vec::new();
     let mut bpm = 0.0;
     let mut best = 0.0;
+    let has_tempo_evidence = onsets.len() >= 2;
     for step in 0..=((config.max_bpm - config.min_bpm) * 4.0) as usize {
         let tempo = config.min_bpm + step as f64 * 0.25;
         if tempo > config.max_bpm {
             break;
         }
-        let score = tempo_score(&onsets, 60.0 / tempo);
+        let score = if has_tempo_evidence {
+            rank_tempo_candidate(
+                &tempo_envelope.centered_values,
+                tempo_frame_rate,
+                &tempo_intervals,
+                60.0 / tempo,
+            )
+        } else {
+            0.0
+        };
         scored_candidates.push(TempoAlternative {
             bpm: tempo,
             score,
@@ -659,8 +709,22 @@ fn estimate(
     let double = bpm * 2.0;
     let half = (half >= config.min_bpm && half <= config.max_bpm).then_some(half);
     let double = (double >= config.min_bpm && double <= config.max_bpm).then_some(double);
-    let half_score = half.map_or(0.0, |tempo| tempo_score(&onsets, 60.0 / tempo));
-    let double_score = double.map_or(0.0, |tempo| tempo_score(&onsets, 60.0 / tempo));
+    let half_score = half.map_or(0.0, |tempo| {
+        rank_tempo_candidate(
+            &tempo_envelope.centered_values,
+            tempo_frame_rate,
+            &tempo_intervals,
+            60.0 / tempo,
+        )
+    });
+    let double_score = double.map_or(0.0, |tempo| {
+        rank_tempo_candidate(
+            &tempo_envelope.centered_values,
+            tempo_frame_rate,
+            &tempo_intervals,
+            60.0 / tempo,
+        )
+    });
     for alternative in [
         (half, half_score, TempoKind::HalfTime),
         (double, double_score, TempoKind::DoubleTime),
@@ -757,7 +821,8 @@ fn estimate(
         diagnostic_warnings.push("half_double_tempo_ambiguity".to_owned());
     }
     Analysis {
-        schema_version: 3,
+        schema_version: 4,
+        input,
         bpm,
         phase_seconds,
         phase_uncertainty_seconds,
@@ -795,16 +860,97 @@ fn estimate(
     }
 }
 
-/// Scores a candidate beat period by normalized onset-interval autocorrelation
-/// over integer beat multiples, blended with circular phase concentration.
-fn tempo_score(onsets: &[f64], period: f64) -> f64 {
-    if onsets.len() < 2 {
+const MAX_TEMPO_ENVELOPE_FRAMES: usize = 16_384;
+const MAX_TEMPO_INTERVALS: usize = 16_384;
+
+struct TempoEnvelope {
+    centered_values: Vec<f64>,
+    stride: usize,
+}
+
+fn downsample_tempo_envelope(envelope: &[OnsetStrength]) -> TempoEnvelope {
+    let stride = envelope.len().div_ceil(MAX_TEMPO_ENVELOPE_FRAMES).max(1);
+    let mut values: Vec<f64> = envelope
+        .chunks(stride)
+        .map(|chunk| chunk.iter().map(|frame| frame.strength).fold(0.0, f64::max))
+        .collect();
+    let mean = values.iter().sum::<f64>() / values.len().max(1) as f64;
+    for value in &mut values {
+        *value -= mean;
+    }
+    TempoEnvelope {
+        centered_values: values,
+        stride,
+    }
+}
+
+fn downsample_tempo_intervals(onsets: &[f64]) -> Vec<f64> {
+    let interval_count = onsets.len().saturating_sub(1);
+    let stride = interval_count.div_ceil(MAX_TEMPO_INTERVALS).max(1);
+    onsets
+        .windows(2)
+        .step_by(stride)
+        .map(|pair| pair[1] - pair[0])
+        .collect()
+}
+
+/// Scores a candidate beat period with normalized autocorrelation of spectral flux.
+fn tempo_score(envelope: &[f64], frames_per_second: f64, period: f64) -> f64 {
+    if envelope.len() < 2 {
+        return 0.0;
+    }
+    let lag = period * frames_per_second;
+    if !lag.is_finite() || lag < 1.0 || lag >= envelope.len() as f64 {
+        return 0.0;
+    }
+    let integer_lag = lag.floor() as usize;
+    let fractional_lag = lag - integer_lag as f64;
+    let interpolated = fractional_lag > 0.0;
+    let pairs = envelope.len() - integer_lag - usize::from(interpolated);
+    if pairs == 0 {
+        return 0.0;
+    }
+    let mut dot = 0.0;
+    let mut left_energy = 0.0;
+    let mut right_energy = 0.0;
+    for index in 0..pairs {
+        let left = envelope[index];
+        let right = if interpolated {
+            envelope[index + integer_lag] * (1.0 - fractional_lag)
+                + envelope[index + integer_lag + 1] * fractional_lag
+        } else {
+            envelope[index + integer_lag]
+        };
+        dot += left * right;
+        left_energy += left * left;
+        right_energy += right * right;
+    }
+    if left_energy == 0.0 || right_energy == 0.0 {
+        return 0.0;
+    }
+    let coverage = pairs as f64 / envelope.len() as f64;
+    (dot / (left_energy * right_energy).sqrt() * coverage.sqrt()).clamp(0.0, 1.0)
+}
+
+fn rank_tempo_candidate(
+    envelope: &[f64],
+    frames_per_second: f64,
+    intervals: &[f64],
+    period: f64,
+) -> f64 {
+    let flux_autocorrelation = tempo_score(envelope, frames_per_second, period);
+    let interval_consistency = onset_interval_score(intervals, period);
+    (flux_autocorrelation * 0.75 + interval_consistency * 0.25).clamp(0.0, 1.0)
+}
+
+fn onset_interval_score(intervals: &[f64], period: f64) -> f64 {
+    if intervals.is_empty() {
         return 0.0;
     }
     let tolerance = (period * 0.08).max(0.025);
     let mut correlation = 0.0;
     let mut comparisons = 0usize;
-    for interval in onsets.windows(2).map(|pair| pair[1] - pair[0]) {
+    for interval in intervals {
         let multiple = (interval / period).round();
         if (1.0..=4.0).contains(&multiple) {
             let error = (interval - multiple * period).abs();
@@ -814,29 +960,7 @@ fn tempo_score(onsets: &[f64], period: f64) -> f64 {
         }
         comparisons += 1;
     }
-    let autocorrelation = correlation / comparisons.max(1) as f64;
-    let phase_alignment = best_phase_score(onsets, period);
-    (autocorrelation * 0.65 + phase_alignment * 0.35).clamp(0.0, 1.0)
-}
-
-fn best_phase_score(onsets: &[f64], period: f64) -> f64 {
-    let mut phase_histogram = [0.0; 64];
-    for onset in onsets {
-        let phase = onset.rem_euclid(period) / period;
-        let bin = (phase * 64.0).round() as usize % 64;
-        phase_histogram[bin] += 1.0;
-    }
-    let mut best = 0.0f64;
-    for phase in 0..64 {
-        let mut aligned = 0.0;
-        for (offset, count) in phase_histogram.iter().enumerate() {
-            let distance = (offset as isize - phase as isize).unsigned_abs();
-            let wrapped_distance = distance.min(64 - distance) as f64 / 64.0;
-            aligned += count * (1.0 - wrapped_distance * 4.0).max(0.0);
-        }
-        best = best.max(aligned / onsets.len() as f64);
-    }
-    best
+    (correlation / comparisons.max(1) as f64).clamp(0.0, 1.0)
 }
 
 fn best_phase(onsets: &[f64], period: f64) -> f64 {
@@ -911,6 +1035,20 @@ mod tests {
     }
 
     #[test]
+    fn envelope_autocorrelation_ranks_the_beat_period_with_a_missing_click() {
+        let mut envelope = vec![0.0; 320];
+        for frame in [20, 60, 100, 180, 220, 260] {
+            envelope[frame] = 1.0;
+        }
+        let mean = envelope.iter().sum::<f64>() / envelope.len() as f64;
+        envelope.iter_mut().for_each(|value| *value -= mean);
+
+        let beat_score = tempo_score(&envelope, 100.0, 0.4);
+        let half_tempo_score = tempo_score(&envelope, 100.0, 0.8);
+        assert!(beat_score > half_tempo_score);
+    }
+
+    #[test]
     fn silence_is_reported_without_fabricated_tempo() {
         let result = analyze(&vec![0.0; 16_000 * 3], 16_000, &AnalysisConfig::default()).unwrap();
         assert_eq!(result.bpm, 0.0);
@@ -955,7 +1093,7 @@ mod tests {
         )
         .unwrap();
         let json = serde_json::to_value(result).unwrap();
-        assert_eq!(json["schema_version"], 3);
+        assert_eq!(json["schema_version"], 4);
         assert!(json["phase_uncertainty_seconds"].as_f64().is_some());
         assert!(json["detector"]["window_size"].as_u64().is_some());
         assert!(json["onset_evidence"].as_array().unwrap().len() > 2);
@@ -1024,6 +1162,9 @@ mod tests {
             .unwrap();
         assert_eq!(average.duration_seconds, left.duration_seconds);
         assert_eq!(left.duration_seconds, right.duration_seconds);
+        assert_eq!(average.input.channel_count, 2);
+        assert_eq!(average.input.downmix, Some(Downmix::Average));
+        assert_eq!(average.input.frame_count, 2);
         let partial = [0.0, 1.0, 0.0];
         assert!(PcmInput {
             samples: &partial,
