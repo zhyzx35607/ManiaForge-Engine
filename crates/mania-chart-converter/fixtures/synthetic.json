@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "version": 14,
+  "keys": 4,
+  "lane_geometry": {
+    "lanes": 4,
+    "min_x": 0,
+    "max_x": 512
+  },
+  "metadata": {
+    "title": "Synthetic",
+    "artist": "Factory",
+    "creator": "ManiaForge",
+    "version": "4K",
+    "source": "Generated"
+  },
+  "timing_points": [
+    {
+      "time": 0.0,
+      "beat_length": 500.0,
+      "uninherited": true
+    },
+    {
+      "time": 1000.0,
+      "beat_length": -50.0,
+      "uninherited": false
+    }
+  ],
+  "hit_objects": [
+    {
+      "time": 100,
+      "end_time": 100,
+      "column": 0,
+      "is_hold": false
+    },
+    {
+      "time": 200,
+      "end_time": 900,
+      "column": 1,
+      "is_hold": true
+    }
+  ],
+  "extensions": {}
+}

@@ -9,6 +9,7 @@ name = "mania-chart-convert"
 path = "src/main.rs"
 
 [dependencies]
+mania-chart-converter = { path = "../mania-chart-converter" }
 mania-parser.workspace = true
 serde.workspace = true
 serde_json.workspace = true

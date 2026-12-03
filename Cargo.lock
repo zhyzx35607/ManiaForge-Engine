@@ -72,6 +72,16 @@ dependencies = [
 name = "mania-chart-convert"
 version = "0.1.0"
 dependencies = [
+ "mania-chart-converter",
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-chart-converter"
+version = "0.1.0"
+dependencies = [
  "mania-parser",
  "serde",
  "serde_json",
@@ -88,19 +98,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-chart-parser"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-chart-similarity"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
  "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mania-chart-parser"
-version = "0.1.0"
-dependencies = [
- "mania-parser",
  "serde_json",
 ]
 
