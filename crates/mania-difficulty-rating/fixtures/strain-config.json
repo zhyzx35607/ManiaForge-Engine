@@ -1,0 +1,9 @@
+{
+  "section_ms": 250,
+  "decay_ms": 650.0,
+  "density_weight": 0.5,
+  "hand_transition_weight": 1.25,
+  "chord_weight": 1.5,
+  "hold_weight": 0.75,
+  "aggregation_power": 2.0
+}
