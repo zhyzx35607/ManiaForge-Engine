@@ -1,0 +1,7 @@
+{
+  "keys": 1,
+  "events": [
+    {"time_ms": 108, "column": 0, "action": "down"},
+    {"time_ms": 108, "column": 0, "action": "up"}
+  ]
+}

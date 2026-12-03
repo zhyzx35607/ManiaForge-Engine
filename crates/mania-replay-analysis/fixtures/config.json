@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "windows": {"great_ms": 2, "good_ms": 10, "ok_ms": 20},
+  "histogram_bin_width_ms": 5
+}

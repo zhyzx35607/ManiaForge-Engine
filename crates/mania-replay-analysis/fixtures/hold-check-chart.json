@@ -1,0 +1,7 @@
+{
+  "keys": 2,
+  "objects": [
+    {"time_ms": 100, "column": 0, "end_time_ms": 200},
+    {"time_ms": 300, "column": 1, "end_time_ms": 400}
+  ]
+}

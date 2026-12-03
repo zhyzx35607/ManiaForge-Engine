@@ -138,16 +138,35 @@ pub struct AnalysisReport {
     pub median_absolute_error_ms: Option<f64>,
     pub standard_deviation_ms: Option<f64>,
     pub unstable_rate_ms: Option<f64>,
+    #[serde(default)]
+    pub unstable_rate_sample_count: usize,
+    #[serde(default = "minimum_unstable_rate_samples")]
+    pub unstable_rate_min_samples: usize,
+    #[serde(default)]
     pub unstable_rate_formula: String,
+    #[serde(default)]
+    pub timing_sample_count: usize,
+    #[serde(default)]
+    pub timing_excluded_miss_count: usize,
+    #[serde(default)]
+    pub timing_excluded_extra_press_count: usize,
+    #[serde(default)]
+    pub timing_excluded_hold_tail_count: usize,
     pub ambiguity_count: usize,
     pub notes: Vec<NoteAlignment>,
     pub extra_presses: Vec<ExtraPress>,
     pub hit_error_histogram: Vec<HistogramBin>,
 }
 
-/// Aligns notes and down events per lane using an order-preserving dynamic
-/// program. The objective first maximizes matches, then minimizes total absolute
-/// timing error; tie paths are deterministic and marked as ambiguous.
+fn minimum_unstable_rate_samples() -> usize {
+    2
+}
+
+/// Aligns notes and down events per lane in chart order. Each note takes the
+/// nearest remaining press inside its inclusive hit window. Equal-distance
+/// choices prefer the earlier event. A one-step lookahead reserves a press for
+/// the next note when it is the next note's only available candidate.
+/// Ambiguous note and press candidates are reported explicitly.
 pub fn analyze_with_config(
     chart: &Chart,
     replay: &Replay,
@@ -186,8 +205,7 @@ pub fn analyze_with_config(
         if objects.len().max(presses.len()) > MAX_ALIGNMENT_ITEMS_PER_LANE {
             return Err(format!("lane {lane} exceeds alignment item limit"));
         }
-        let (pairs, amb) = align_lane(&objects, &presses, config.windows.ok_ms)?;
-        ambiguity_count += amb;
+        let pairs = align_lane(&objects, &presses, config.windows.ok_ms);
         let mut matched = vec![None; objects.len()];
         for (oi, pi) in pairs {
             matched[oi] = Some(pi);
@@ -203,23 +221,20 @@ pub fn analyze_with_config(
                 Some(v) if v <= config.windows.good_ms as u64 => Judgment::Good,
                 Some(_) => Judgment::Ok,
             };
-            let ambiguous = event_index.is_some()
-                && candidate_count(object, &presses, config.windows.ok_ms) > 1;
+            let ambiguous = candidate_count(object, &presses, config.windows.ok_ms) > 1
+                || object_candidate_count(&objects, position, config.windows.ok_ms) > 1;
+            ambiguity_count += usize::from(ambiguous);
             let hold_release = event_index.and_then(|ei| release_by_press[ei]);
             let hold_completed = object.is_hold.then(|| {
                 hold_release
                     .is_some_and(|release| replay.events[release].time_ms >= object.end_time)
             });
-            let hold_error_ms = object.is_hold.then(|| {
-                hold_release.map_or_else(
-                    || error_ms.unwrap_or_default(),
-                    |release| {
-                        replay.events[release]
-                            .time_ms
-                            .saturating_sub(object.end_time)
-                    },
-                )
-            });
+            let hold_error_ms = if object.is_hold {
+                hold_release
+                    .and_then(|release| replay.events[release].time_ms.checked_sub(object.end_time))
+            } else {
+                None
+            };
             notes.push(NoteAlignment {
                 object_index: *index,
                 is_hold: object.is_hold,
@@ -236,7 +251,7 @@ pub fn analyze_with_config(
     }
     notes.sort_by_key(|n| n.object_index);
     let mut counts = JudgmentCounts::default();
-    let mut errors = Vec::new();
+    let mut error_values = Vec::new();
     for note in &notes {
         match note.judgment {
             Judgment::Great => counts.great += 1,
@@ -245,9 +260,10 @@ pub fn analyze_with_config(
             Judgment::Miss => counts.miss += 1,
         };
         if let Some(e) = note.error_ms {
-            errors.push(e as f64);
+            error_values.push(e);
         }
     }
+    let errors: Vec<_> = error_values.iter().map(|&error| error as f64).collect();
     let total = notes.len();
     let accuracy = if total == 0 {
         1.0
@@ -263,40 +279,53 @@ pub fn analyze_with_config(
     let sd = mean.map(|m| {
         (errors.iter().map(|e| (e - m).powi(2)).sum::<f64>() / errors.len() as f64).sqrt()
     });
-    let width = i64::from(config.histogram_bin_width_ms);
+    let width = i128::from(config.histogram_bin_width_ms);
     let mut bins = BTreeMap::<i64, usize>::new();
-    for e in &errors {
-        *bins
-            .entry((*e as i64).div_euclid(width) * width)
-            .or_default() += 1;
+    for &error in &error_values {
+        let lower = (i128::from(error).div_euclid(width) * width).max(i128::from(i64::MIN)) as i64;
+        *bins.entry(lower).or_default() += 1;
     }
     let hit_error_histogram = bins
         .into_iter()
         .map(|(lower_ms, count)| HistogramBin {
             lower_ms,
-            upper_ms: lower_ms.saturating_add(width),
+            upper_ms: lower_ms.saturating_add(config.histogram_bin_width_ms as i64),
             count,
         })
         .collect();
-    let mut matched_times = std::collections::HashSet::new();
-    for (event_index, event) in replay.events.iter().enumerate() {
-        if used[event_index] {
-            matched_times.insert((event.column, event.time_ms));
+    let mut matched_note_times = vec![Vec::new(); usize::from(chart.keys)];
+    for note in &notes {
+        if note.matched_event_index.is_some() {
+            matched_note_times[usize::from(note.column)].push(note.time_ms);
         }
     }
-    let duplicate_keys = matched_times;
     let extra_presses = replay
         .events
         .iter()
         .enumerate()
         .filter(|(i, e)| e.action == Action::Down && !used[*i])
-        .map(|(event_index, e)| ExtraPress {
-            event_index,
-            duplicate: duplicate_keys.contains(&(e.column, e.time_ms)),
-            column: e.column,
-            time_ms: e.time_ms,
+        .map(|(event_index, e)| {
+            let lane_notes = &matched_note_times[usize::from(e.column)];
+            let earliest = e.time_ms.saturating_sub(config.windows.ok_ms);
+            let latest = e.time_ms.saturating_add(config.windows.ok_ms);
+            let first = lane_notes.partition_point(|&time| time < earliest);
+            let end = lane_notes.partition_point(|&time| time <= latest);
+            ExtraPress {
+                event_index,
+                duplicate: first < end,
+                column: e.column,
+                time_ms: e.time_ms,
+            }
         })
         .collect::<Vec<_>>();
+    let timing_sample_count = errors.len();
+    let timing_excluded_miss_count = counts.miss;
+    let timing_excluded_extra_press_count = extra_presses.len();
+    let timing_excluded_hold_tail_count = chart
+        .hit_objects
+        .iter()
+        .filter(|object| object.is_hold)
+        .count();
     Ok(AnalysisReport {
         schema_version: 1,
         total_objects: total,
@@ -307,8 +336,14 @@ pub fn analyze_with_config(
         median_signed_error_ms: median_signed,
         median_absolute_error_ms: median_abs,
         standard_deviation_ms: sd,
-        unstable_rate_ms: (errors.len() >= 2).then(|| sd.unwrap_or_default() * 10.0),
-        unstable_rate_formula: "ur_v1_population_sd_ms_x10".into(),
+        unstable_rate_ms: (timing_sample_count >= 2).then(|| sd.unwrap_or_default() * 10.0),
+        unstable_rate_sample_count: timing_sample_count,
+        unstable_rate_min_samples: 2,
+        unstable_rate_formula: "ur_v1_population_sd_ms_x10_on_matched_heads".into(),
+        timing_sample_count,
+        timing_excluded_miss_count,
+        timing_excluded_extra_press_count,
+        timing_excluded_hold_tail_count,
         ambiguity_count,
         notes,
         extra_presses,
@@ -319,6 +354,12 @@ pub fn analyze_with_config(
 fn validate(chart: &Chart, replay: &Replay, c: AnalysisConfig) -> Result<(), String> {
     if chart.keys != replay.keys {
         return Err("chart and replay key counts differ".into());
+    }
+    if chart.hit_objects.len() > MAX_REPLAY_EVENTS {
+        return Err(format!("chart exceeds {MAX_REPLAY_EVENTS} object limit"));
+    }
+    if replay.events.len() > MAX_REPLAY_EVENTS {
+        return Err(format!("replay exceeds {MAX_REPLAY_EVENTS} event limit"));
     }
     replay.validate()?;
     let w = c.windows;
@@ -341,20 +382,27 @@ fn validate(chart: &Chart, replay: &Replay, c: AnalysisConfig) -> Result<(), Str
     Ok(())
 }
 fn candidate_count(o: &HitObject, presses: &[(usize, &ReplayEvent)], window: i64) -> usize {
-    presses
-        .iter()
-        .filter(|(_, e)| e.time_ms.abs_diff(o.time) <= window as u64)
-        .count()
+    let earliest = o.time.saturating_sub(window);
+    let latest = o.time.saturating_add(window);
+    let first = presses.partition_point(|(_, event)| event.time_ms < earliest);
+    let end = presses.partition_point(|(_, event)| event.time_ms <= latest);
+    end - first
+}
+
+fn object_candidate_count(objects: &[(usize, &HitObject)], position: usize, window: i64) -> usize {
+    let object = objects[position].1;
+    let earliest = object.time.saturating_sub(window);
+    let latest = object.time.saturating_add(window);
+    let first = objects.partition_point(|(_, other)| other.time < earliest);
+    let end = objects.partition_point(|(_, other)| other.time <= latest);
+    end - first
 }
 fn align_lane(
     objects: &[(usize, &HitObject)],
     presses: &[(usize, &ReplayEvent)],
     window: i64,
-) -> Result<(Vec<(usize, usize)>, usize), String> {
-    let m = presses.len();
+) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
-    let mut ambiguity_count = 0;
-    let mut used_press = vec![false; m];
     let mut last_press = 0usize;
     for (object_index, (_, object)) in objects.iter().enumerate() {
         let earliest = object.time.saturating_sub(window);
@@ -363,31 +411,75 @@ fn align_lane(
             .partition_point(|(_, event)| event.time_ms < earliest)
             .max(last_press);
         let end = presses.partition_point(|(_, event)| event.time_ms <= latest);
-        if end.saturating_sub(start) > 1 {
-            ambiguity_count += 1;
+        if start >= end {
+            continue;
         }
-        let candidate = (start..end)
-            .filter(|&press_index| !used_press[press_index])
-            .min_by_key(|&press_index| {
-                let time = presses[press_index].1.time_ms;
-                let next_object_can_match =
-                    objects.get(object_index + 1).is_some_and(|(_, next)| {
-                        time.abs_diff(next.time) <= window as u64 && next.time >= object.time
-                    });
-                (
-                    next_object_can_match,
-                    time.abs_diff(object.time),
-                    time,
-                    presses[press_index].0,
-                )
-            });
-        if let Some(press_index) = candidate {
-            used_press[press_index] = true;
-            last_press = press_index + 1;
-            pairs.push((object_index, press_index));
+
+        let nearest = nearest_press(presses, object.time, start, end);
+        let Some(press_index) = nearest else {
+            continue;
+        };
+
+        let next_object = objects.get(object_index + 1).map(|(_, next)| next);
+        let reserve_for_next = next_object.and_then(|next| {
+            let press_time = presses[press_index].1.time_ms;
+            let next_can_match = press_time.abs_diff(next.time) <= window as u64;
+            let next_press = presses.partition_point(|(_, event)| event.time_ms <= press_time);
+            let next_has_later_press = presses
+                .get(next_press)
+                .is_some_and(|(_, event)| event.time_ms.abs_diff(next.time) <= window as u64);
+            let earlier_candidate = nearest_press(presses, object.time, start, press_index);
+            let candidate_is_closer_to_next =
+                press_time.abs_diff(next.time) < press_time.abs_diff(object.time);
+            if next_can_match && !next_has_later_press {
+                Some((earlier_candidate, candidate_is_closer_to_next))
+            } else {
+                None
+            }
+        });
+        if let Some((earlier_candidate, candidate_is_closer_to_next)) = reserve_for_next {
+            if let Some(earlier_press) = earlier_candidate {
+                last_press = earlier_press + 1;
+                pairs.push((object_index, earlier_press));
+                continue;
+            }
+            if candidate_is_closer_to_next {
+                continue;
+            }
         }
+        last_press = press_index + 1;
+        pairs.push((object_index, press_index));
     }
-    Ok((pairs, ambiguity_count))
+    pairs
+}
+
+fn nearest_press(
+    presses: &[(usize, &ReplayEvent)],
+    target_time: i64,
+    start: usize,
+    end: usize,
+) -> Option<usize> {
+    if start >= end {
+        return None;
+    }
+    let after_target =
+        presses[start..end].partition_point(|(_, event)| event.time_ms < target_time) + start;
+    let before = after_target.checked_sub(1).filter(|&index| index >= start);
+    let after = (after_target < end).then_some(after_target);
+    match (before, after) {
+        (Some(before), Some(after)) => {
+            let before_error = presses[before].1.time_ms.abs_diff(target_time);
+            let after_error = presses[after].1.time_ms.abs_diff(target_time);
+            Some(if before_error <= after_error {
+                before
+            } else {
+                after
+            })
+        }
+        (Some(before), None) => Some(before),
+        (None, Some(after)) => Some(after),
+        (None, None) => None,
+    }
 }
 fn average(values: &[f64]) -> Option<f64> {
     (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
@@ -573,7 +665,10 @@ mod tests {
         assert_eq!(report.notes[1].hold_error_ms, Some(-50));
         assert_eq!(report.extra_presses.len(), 1);
         assert!(!report.extra_presses[0].duplicate);
-        assert_eq!(report.unstable_rate_formula, "ur_v1_population_sd_ms_x10");
+        assert_eq!(
+            report.unstable_rate_formula,
+            "ur_v1_population_sd_ms_x10_on_matched_heads"
+        );
     }
 
     #[test]
@@ -615,5 +710,82 @@ mod tests {
         assert_eq!(report.objects[0].error_ms, Some(15));
         assert_eq!(report.objects[1].judgment, Judgment::Miss);
         assert_eq!(report.diagnostics[0].code, "ambiguous_match");
+    }
+
+    #[test]
+    fn alignment_reserves_a_later_notes_only_press_and_keeps_maximum_matches() {
+        let report = analyze_with_config(
+            &chart(&[100, 110]),
+            &replay(&[90, 109]),
+            AnalysisConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(report.notes[0].error_ms, Some(-10));
+        assert_eq!(report.notes[1].error_ms, Some(-1));
+
+        let only_one_press = analyze_with_config(
+            &chart(&[100, 110]),
+            &replay(&[109]),
+            AnalysisConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(only_one_press.notes[0].judgment, Judgment::Miss);
+        assert_eq!(only_one_press.notes[1].error_ms, Some(-1));
+    }
+
+    #[test]
+    fn timing_population_and_duplicate_press_treatment_are_reported() {
+        let report = analyze_with_config(
+            &chart(&[100]),
+            &replay(&[90, 110]),
+            AnalysisConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(report.timing_sample_count, 1);
+        assert_eq!(report.timing_excluded_miss_count, 0);
+        assert_eq!(report.timing_excluded_extra_press_count, 1);
+        assert_eq!(report.unstable_rate_sample_count, 1);
+        assert_eq!(report.unstable_rate_min_samples, 2);
+        assert_eq!(report.unstable_rate_ms, None);
+        assert!(report.extra_presses[0].duplicate);
+    }
+
+    #[test]
+    fn missed_holds_have_no_tail_error_and_extreme_histogram_offsets_are_safe() {
+        let hold_chart = Chart {
+            keys: 1,
+            hit_objects: vec![HitObject {
+                time: 100,
+                end_time: 200,
+                column: 0,
+                is_hold: true,
+            }],
+            ..Chart::default()
+        };
+        let no_input = Replay {
+            keys: 1,
+            events: Vec::new(),
+        };
+        let missed_hold =
+            analyze_with_config(&hold_chart, &no_input, AnalysisConfig::default()).unwrap();
+        assert_eq!(missed_hold.notes[0].hold_completed, Some(false));
+        assert_eq!(missed_hold.notes[0].hold_error_ms, None);
+        assert_eq!(missed_hold.timing_excluded_miss_count, 1);
+        assert_eq!(missed_hold.timing_excluded_hold_tail_count, 1);
+
+        let edge_chart = chart(&[i64::MAX]);
+        let edge_replay = replay(&[0]);
+        let config = AnalysisConfig {
+            windows: HitWindows {
+                great_ms: 0,
+                good_ms: 0,
+                ok_ms: i64::MAX,
+            },
+            histogram_bin_width_ms: 3,
+        };
+        let edge_report = analyze_with_config(&edge_chart, &edge_replay, config).unwrap();
+        assert_eq!(edge_report.notes[0].error_ms, Some(-i64::MAX));
+        assert_eq!(edge_report.hit_error_histogram[0].lower_ms, i64::MIN);
+        assert_eq!(edge_report.hit_error_histogram[0].upper_ms, i64::MIN + 3);
     }
 }

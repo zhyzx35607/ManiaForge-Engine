@@ -10,7 +10,7 @@ fn main() {
         let mut events = Vec::with_capacity(size * 2);
         for index in 0..size {
             let time = 500 + index as i64 * 8;
-            let column = (index % 4) as u8;
+            let column = (index % 5) as u8;
             objects.push(HitObject {
                 time,
                 end_time: time,
@@ -29,11 +29,11 @@ fn main() {
             });
         }
         let chart = Chart {
-            keys: 4,
+            keys: 5,
             hit_objects: objects,
             ..Chart::default()
         };
-        let replay = Replay { keys: 4, events };
+        let replay = Replay { keys: 5, events };
 
         // Warm-up also verifies that the deterministic fixture is accepted.
         let report = analyze_with_config(&chart, &replay, AnalysisConfig::default())
