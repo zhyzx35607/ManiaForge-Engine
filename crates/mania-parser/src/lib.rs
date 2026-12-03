@@ -12,16 +12,18 @@ pub const MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
 pub struct ParserLimits {
     pub max_input_bytes: usize,
     pub max_sections: usize,
-    pub max_token_bytes: usize,
-    pub max_notes: usize,
+    pub max_line_bytes: usize,
+    pub max_diagnostics: usize,
+    pub max_events: usize,
 }
 impl Default for ParserLimits {
     fn default() -> Self {
         Self {
             max_input_bytes: MAX_INPUT_BYTES,
             max_sections: 256,
-            max_token_bytes: 64 * 1024,
-            max_notes: 1_000_000,
+            max_line_bytes: 64 * 1024,
+            max_diagnostics: 1_000,
+            max_events: 1_000_000,
         }
     }
 }
@@ -54,8 +56,12 @@ pub struct StreamingParser {
     line: usize,
     section: String,
     sections: usize,
-    notes: usize,
+    events: usize,
     keys: u8,
+    version: Option<u8>,
+    mode: Option<u8>,
+    saw_keys: bool,
+    discarding_line: bool,
     finished: bool,
     diagnostics: Vec<Diagnostic>,
 }
@@ -68,8 +74,12 @@ impl StreamingParser {
             line: 1,
             section: String::new(),
             sections: 0,
-            notes: 0,
+            events: 0,
             keys: 4,
+            version: None,
+            mode: None,
+            saw_keys: false,
+            discarding_line: false,
             finished: false,
             diagnostics: Vec::new(),
         }
@@ -78,48 +88,50 @@ impl StreamingParser {
         if self.finished {
             return Vec::new();
         }
-        if self
-            .offset
-            .saturating_add(self.pending.len())
-            .saturating_add(bytes.len())
-            > self.limits.max_input_bytes
-        {
-            self.diagnostics.push(diag(
-                DiagnosticCode::InputTooLarge,
-                "input exceeds configured byte limit",
-                self.line,
-                1,
-            ));
-            self.finished = true;
-            return Vec::new();
-        }
         let mut events = Vec::new();
         for &byte in bytes {
+            if self.offset.saturating_add(self.pending.len()) >= self.limits.max_input_bytes {
+                self.push_diagnostic(diag(
+                    DiagnosticCode::InputTooLarge,
+                    "input exceeds configured byte limit",
+                    self.line,
+                    1,
+                ));
+                self.finished = true;
+                break;
+            }
+            self.offset = self.offset.saturating_add(1);
             if byte == b'\n' {
                 let mut raw = std::mem::take(&mut self.pending);
                 if raw.last() == Some(&b'\r') {
                     raw.pop();
                 }
-                self.parse_line(&raw, &mut events);
-                self.offset = self.offset.saturating_add(raw.len()).saturating_add(1);
+                if !self.discarding_line {
+                    self.parse_line(&raw, &mut events);
+                }
+                self.discarding_line = false;
                 self.line += 1;
             } else {
-                if self.pending.len() >= self.limits.max_token_bytes {
-                    self.diagnostics.push(diag(
-                        DiagnosticCode::MalformedValue,
-                        "line exceeds configured token limit",
+                if !self.discarding_line && self.pending.len() >= self.limits.max_line_bytes {
+                    self.push_diagnostic(diag(
+                        DiagnosticCode::LineTooLong,
+                        "line exceeds configured byte limit",
                         self.line,
-                        self.limits.max_token_bytes + 1,
+                        self.limits.max_line_bytes + 1,
                     ));
                     self.pending.clear();
-                    // Continue discarding this line until its newline.
-                    self.pending.extend_from_slice(&[0]);
-                } else if self.pending.first() != Some(&0) {
+                    self.discarding_line = true;
+                } else if !self.discarding_line {
                     self.pending.push(byte);
                 }
             }
         }
         events
+    }
+    fn push_diagnostic(&mut self, diagnostic: Diagnostic) {
+        if self.diagnostics.len() < self.limits.max_diagnostics {
+            self.diagnostics.push(diagnostic);
+        }
     }
     pub fn push_with<F: FnMut(ChartEvent)>(&mut self, bytes: &[u8], mut emit: F) {
         for event in self.push(bytes) {
@@ -127,11 +139,8 @@ impl StreamingParser {
         }
     }
     fn parse_line(&mut self, bytes: &[u8], events: &mut Vec<ChartEvent>) {
-        if bytes.first() == Some(&0) {
-            return;
-        }
         let Ok(raw) = std::str::from_utf8(bytes) else {
-            self.diagnostics.push(diag(
+            self.push_diagnostic(diag(
                 DiagnosticCode::MalformedValue,
                 "invalid UTF-8 in input",
                 self.line,
@@ -151,6 +160,7 @@ impl StreamingParser {
             .strip_prefix("osu file format v")
             .and_then(|v| v.parse::<u8>().ok())
         {
+            self.version = Some(v);
             events.push(ChartEvent::Header {
                 version: v,
                 section: String::new(),
@@ -163,8 +173,8 @@ impl StreamingParser {
         if line.starts_with('[') && line.ends_with(']') {
             self.sections += 1;
             if self.sections > self.limits.max_sections {
-                self.diagnostics.push(diag(
-                    DiagnosticCode::MalformedValue,
+                self.push_diagnostic(diag(
+                    DiagnosticCode::SectionLimit,
                     "section count exceeds configured limit",
                     self.line,
                     1,
@@ -178,9 +188,13 @@ impl StreamingParser {
             if let Some((key, value)) = line.split_once(':') {
                 let key = key.trim();
                 let value = value.trim();
+                if self.section == "General" && key == "Mode" {
+                    self.mode = value.parse().ok();
+                }
                 if self.section == "Difficulty" && key == "CircleSize" {
                     if let Ok(keys) = value.parse::<u8>() {
                         self.keys = keys;
+                        self.saw_keys = true;
                     }
                 }
                 events.push(ChartEvent::Header {
@@ -190,12 +204,29 @@ impl StreamingParser {
                     value: value.into(),
                     location,
                 });
+            } else if !line.starts_with("//") {
+                self.push_diagnostic(diag(
+                    DiagnosticCode::MalformedValue,
+                    "expected key:value",
+                    self.line,
+                    1,
+                ));
             }
         } else if self.section == "TimingPoints" {
+            if self.events >= self.limits.max_events {
+                self.push_diagnostic(diag(
+                    DiagnosticCode::EventLimit,
+                    "event count exceeds configured limit",
+                    self.line,
+                    1,
+                ));
+                return;
+            }
             if let Some(point) = parse_timing_line(line) {
+                self.events += 1;
                 events.push(ChartEvent::Timing { point, location });
             } else {
-                self.diagnostics.push(diag(
+                self.push_diagnostic(diag(
                     DiagnosticCode::MalformedValue,
                     "malformed timing point",
                     self.line,
@@ -203,20 +234,20 @@ impl StreamingParser {
                 ));
             }
         } else if self.section == "HitObjects" {
-            if self.notes >= self.limits.max_notes {
-                self.diagnostics.push(diag(
-                    DiagnosticCode::MalformedValue,
-                    "note count exceeds configured limit",
+            if self.events >= self.limits.max_events {
+                self.push_diagnostic(diag(
+                    DiagnosticCode::EventLimit,
+                    "event count exceeds configured limit",
                     self.line,
                     1,
                 ));
                 return;
             }
             if let Some(object) = parse_note_line(line, self.keys) {
-                self.notes += 1;
+                self.events += 1;
                 events.push(ChartEvent::Note { object, location });
             } else {
-                self.diagnostics.push(diag(
+                self.push_diagnostic(diag(
                     DiagnosticCode::MalformedValue,
                     "malformed hit object",
                     self.line,
@@ -233,7 +264,25 @@ impl StreamingParser {
         let mut events = Vec::new();
         if !self.pending.is_empty() {
             let pending = std::mem::take(&mut self.pending);
-            self.parse_line(&pending, &mut events);
+            if !self.discarding_line {
+                self.parse_line(&pending, &mut events);
+            }
+        }
+        for (condition, message) in [
+            (self.version.is_none(), "missing osu file format version"),
+            (self.mode.is_none(), "missing General Mode field"),
+            (
+                self.mode.is_some_and(|mode| mode != 3),
+                "unsupported beatmap mode",
+            ),
+            (
+                !self.saw_keys || !(1..=18).contains(&self.keys),
+                "CircleSize must be between 1 and 18",
+            ),
+        ] {
+            if condition {
+                self.push_diagnostic(diag(DiagnosticCode::MissingRequired, message, 1, 1));
+            }
         }
         events
     }
@@ -246,7 +295,7 @@ impl StreamingParser {
         &self.diagnostics
     }
     pub fn bytes_consumed(&self) -> usize {
-        self.offset + self.pending.len()
+        self.offset
     }
 }
 
@@ -392,9 +441,21 @@ pub enum DiagnosticCode {
     InvalidRelationship,
     MissingRequired,
     InputTooLarge,
+    LineTooLong,
+    DiagnosticLimit,
+    SectionLimit,
+    EventLimit,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Warning,
+    Error,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Diagnostic {
+    pub severity: Severity,
     pub code: DiagnosticCode,
     pub message: String,
     pub location: SourceLocation,
@@ -437,11 +498,15 @@ pub fn parse(input: &str) -> Result<Chart, ParseError> {
 }
 
 pub fn parse_report(input: &str) -> ParseReport {
+    parse_report_with_limits(input, &ParserLimits::default())
+}
+
+pub fn parse_report_with_limits(input: &str, limits: &ParserLimits) -> ParseReport {
     let mut diagnostics = Vec::new();
-    if input.len() > MAX_INPUT_BYTES {
+    if input.len() > limits.max_input_bytes {
         diagnostics.push(diag(
             DiagnosticCode::InputTooLarge,
-            format!("input exceeds {MAX_INPUT_BYTES} byte limit"),
+            format!("input exceeds {} byte limit", limits.max_input_bytes),
             1,
             1,
         ));
@@ -458,6 +523,7 @@ pub fn parse_report(input: &str) -> ParseReport {
     let mut section = String::new();
     let mut mode = None;
     let mut saw_version = false;
+    let mut section_count = 0usize;
     let mut fields = std::collections::HashSet::new();
     let mut object_order = 0usize;
     let mut timing_order = 0usize;
@@ -465,6 +531,18 @@ pub fn parse_report(input: &str) -> ParseReport {
     let mut timing_rows = Vec::new();
     for (index, raw) in input.lines().enumerate() {
         let line_no = index + 1;
+        if diagnostics.len() >= limits.max_diagnostics {
+            break;
+        }
+        if raw.len() > limits.max_line_bytes {
+            diagnostics.push(diag(
+                DiagnosticCode::LineTooLong,
+                "line exceeds configured byte limit",
+                line_no,
+                limits.max_line_bytes + 1,
+            ));
+            continue;
+        }
         let line = raw.trim();
         if line.is_empty() || line.starts_with("//") {
             continue;
@@ -488,6 +566,17 @@ pub fn parse_report(input: &str) -> ParseReport {
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
+            section_count += 1;
+            if section_count > limits.max_sections {
+                diagnostics.push(diag(
+                    DiagnosticCode::SectionLimit,
+                    "section count exceeds configured limit",
+                    line_no,
+                    1,
+                ));
+                section.clear();
+                continue;
+            }
             section = line[1..line.len() - 1].to_owned();
             continue;
         }
@@ -551,6 +640,14 @@ pub fn parse_report(input: &str) -> ParseReport {
                     }
                 }
                 "TimingPoints" => {
+                    if timing_order.saturating_add(object_order) >= limits.max_events {
+                        return Err(diag(
+                            DiagnosticCode::EventLimit,
+                            "event count exceeds configured limit",
+                            line_no,
+                            1,
+                        ));
+                    }
                     let p: Vec<_> = line.split(',').map(str::trim).collect();
                     if p.len() < 2 {
                         return Err(diag(
@@ -609,6 +706,14 @@ pub fn parse_report(input: &str) -> ParseReport {
                     timing_order += 1;
                 }
                 "HitObjects" => {
+                    if timing_order.saturating_add(object_order) >= limits.max_events {
+                        return Err(diag(
+                            DiagnosticCode::EventLimit,
+                            "event count exceeds configured limit",
+                            line_no,
+                            1,
+                        ));
+                    }
                     let p: Vec<_> = line.split(',').map(str::trim).collect();
                     if p.len() < 5 {
                         return Err(diag(
@@ -727,7 +832,18 @@ pub fn parse_report(input: &str) -> ParseReport {
             diagnostics.push(error);
         }
     }
-    if !saw_version {
+    if diagnostics.len() >= limits.max_diagnostics {
+        diagnostics.truncate(limits.max_diagnostics);
+        if limits.max_diagnostics > 0 {
+            diagnostics[limits.max_diagnostics - 1] = diag(
+                DiagnosticCode::DiagnosticLimit,
+                "diagnostic count exceeds configured limit",
+                1,
+                1,
+            );
+        }
+    }
+    if !saw_version && diagnostics.len() < limits.max_diagnostics {
         diagnostics.push(diag(
             DiagnosticCode::MissingRequired,
             "missing osu file format version",
@@ -737,20 +853,28 @@ pub fn parse_report(input: &str) -> ParseReport {
     }
     match mode {
         Some(3) => {}
-        Some(m) => diagnostics.push(diag(
-            DiagnosticCode::UnsupportedMode,
-            format!("unsupported beatmap mode {m}; expected osu!mania Mode: 3"),
-            1,
-            1,
-        )),
-        None => diagnostics.push(diag(
-            DiagnosticCode::MissingRequired,
-            "missing General Mode field",
-            1,
-            1,
-        )),
+        Some(m) => {
+            if diagnostics.len() < limits.max_diagnostics {
+                diagnostics.push(diag(
+                    DiagnosticCode::UnsupportedMode,
+                    format!("unsupported beatmap mode {m}; expected osu!mania Mode: 3"),
+                    1,
+                    1,
+                ));
+            }
+        }
+        None => {
+            if diagnostics.len() < limits.max_diagnostics {
+                diagnostics.push(diag(
+                    DiagnosticCode::MissingRequired,
+                    "missing General Mode field",
+                    1,
+                    1,
+                ));
+            }
+        }
     }
-    if !(1..=18).contains(&chart.keys) {
+    if !(1..=18).contains(&chart.keys) && diagnostics.len() < limits.max_diagnostics {
         diagnostics.push(diag(
             DiagnosticCode::MissingRequired,
             "CircleSize must be between 1 and 18",
@@ -799,6 +923,13 @@ fn diag(
     column: usize,
 ) -> Diagnostic {
     Diagnostic {
+        severity: match code {
+            DiagnosticCode::MalformedValue
+            | DiagnosticCode::DuplicateField
+            | DiagnosticCode::UnsupportedObject
+            | DiagnosticCode::InvalidRelationship => Severity::Warning,
+            _ => Severity::Error,
+        },
         code,
         message: message.into(),
         location: SourceLocation { line, column },
@@ -869,6 +1000,46 @@ mod tests {
     fn enforces_byte_limit() {
         let r = parse_report(&"x".repeat(MAX_INPUT_BYTES + 1));
         assert_eq!(r.diagnostics[0].code, DiagnosticCode::InputTooLarge);
+    }
+
+    #[test]
+    fn configurable_limits_bound_lines_events_and_diagnostics() {
+        let mut limits = ParserLimits::default();
+        limits.max_line_bytes = 12;
+        limits.max_events = 1;
+        limits.max_diagnostics = 2;
+        let input = "osu file format v14\n[General]\nMode: 3\n[Difficulty]\nCircleSize:4\n[HitObjects]\n64,192,100,1,0\n192,192,200,1,0";
+        let report = parse_report_with_limits(input, &limits);
+        assert!(report.diagnostics.len() <= 2);
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::LineTooLong));
+
+        let mut streaming_limits = ParserLimits::default();
+        streaming_limits.max_events = 1;
+        streaming_limits.max_diagnostics = 1;
+        let mut parser = StreamingParser::new(streaming_limits);
+        let mut events = parser.push(input.as_bytes());
+        events.extend(parser.finish());
+        assert!(
+            events
+                .iter()
+                .filter(|event| matches!(event, ChartEvent::Note { .. }))
+                .count()
+                <= 1
+        );
+        assert!(parser.diagnostics().len() <= 1);
+    }
+
+    #[test]
+    fn report_json_is_deterministic_and_diagnostics_have_severity() {
+        let first = serde_json::to_string(&parse_report(GOOD)).unwrap();
+        let second = serde_json::to_string(&parse_report(GOOD)).unwrap();
+        assert_eq!(first, second);
+        let malformed = parse_report(&GOOD.replace("0,500,4,2,0,100,1,0", "bad timing"));
+        assert_eq!(malformed.diagnostics[0].severity, Severity::Warning);
+        assert!(malformed.diagnostics[0].location.line > 0);
     }
     #[test]
     fn streaming_events_are_chunk_boundary_independent() {

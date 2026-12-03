@@ -97,6 +97,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-chart-parser"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-chart-synth"
 version = "0.1.0"
 dependencies = [

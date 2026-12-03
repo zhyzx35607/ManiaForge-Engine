@@ -1,0 +1,16 @@
+[package]
+name = "mania-chart-parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mania-parser = { path = "../mania-parser" }
+serde_json.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "mania-chart-parser"
+path = "src/main.rs"
