@@ -23,6 +23,14 @@ python3 tools/difficulty_lab/cli.py CHART.osu --format markdown --output scoreca
 
 The format defaults to HTML, and omitting `--output` writes the selected format to standard output. The input may be an osu!mania `.osu` chart or normalized ManiaForge chart JSON.
 
+The checked-in example scorecards use the normalized chart fixture and its Rust beat-grid report. Regenerate all three formats from the repository root with:
+
+```sh
+python3 tools/difficulty_lab/cli.py crates/mania-chart-convert/fixtures/synthetic.json \
+  --beat-grid tools/difficulty_lab/fixtures/synthetic.beatgrid.json \
+  --format all --output tools/difficulty_lab/examples/synthetic
+```
+
 Select one of the built-in player profiles with `--profile`:
 
 ```sh
