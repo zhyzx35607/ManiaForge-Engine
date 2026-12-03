@@ -1,6 +1,7 @@
 use mania_parser::{Chart, HitObject};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
 
 pub mod fixtures;
 /// Bounded temporal feature extraction and rule-based pattern classification.
@@ -227,37 +228,63 @@ pub fn classify(chart: &Chart, config: &Config) -> Result<Classification, &'stat
 
 fn features(events: &[HitObject]) -> Evidence {
     let lanes = canonical_lanes(events);
-    let max_lane = events
-        .iter()
-        .map(|event| events.iter().filter(|x| x.column == event.column).count())
-        .max()
-        .unwrap_or(0);
-    let lane_transitions = events
-        .windows(2)
-        .filter(|w| w[0].column != w[1].column)
-        .count();
+    let mut lane_counts = [0usize; MAX_CHART_LANES as usize];
+    for event in events {
+        lane_counts[usize::from(event.column)] += 1;
+    }
+    let max_lane = lane_counts.iter().copied().max().unwrap_or(0);
     let midpoint = lanes.len().div_ceil(2);
     let hand = |lane: u8| lanes.iter().position(|x| *x == lane).unwrap_or(0) < midpoint;
-    let hand_transitions = events
-        .windows(2)
-        .filter(|w| hand(w[0].column) != hand(w[1].column))
-        .count();
-    let chord_events = events.windows(2).filter(|w| w[0].time == w[1].time).count();
-    let hold_transitions = events
-        .iter()
-        .enumerate()
-        .map(|(i, hold)| {
-            if !hold.is_hold || hold.end_time <= hold.time {
-                return 0;
+    let mut lane_transitions = 0;
+    let mut hand_transitions = 0;
+    let mut chord_events = 0;
+    let mut hold_transitions = 0;
+    let mut onset_count = 0;
+    let mut previous_single_lane = None;
+    let mut active_holds = BinaryHeap::<Reverse<(i64, u8)>>::new();
+    let mut active_hold_lanes = [0usize; MAX_CHART_LANES as usize];
+    let mut active_hold_count = 0usize;
+    let mut cursor = 0;
+    while cursor < events.len() {
+        let time = events[cursor].time;
+        while active_holds
+            .peek()
+            .is_some_and(|Reverse((end_time, _))| *end_time <= time)
+        {
+            if let Some(Reverse((_, lane))) = active_holds.pop() {
+                active_hold_lanes[usize::from(lane)] -= 1;
+                active_hold_count -= 1;
             }
-            events
-                .iter()
-                .skip(i + 1)
-                .take_while(|event| event.time < hold.end_time)
-                .filter(|event| event.time > hold.time && event.column != hold.column)
-                .count()
-        })
-        .sum();
+        }
+        let mut end = cursor + 1;
+        while end < events.len() && events[end].time == time {
+            end += 1;
+        }
+        let group = &events[cursor..end];
+        onset_count += 1;
+        if group.len() > 1 {
+            chord_events += group.len() - 1;
+            previous_single_lane = None;
+        } else {
+            let lane = group[0].column;
+            if let Some(previous_lane) = previous_single_lane {
+                lane_transitions += usize::from(previous_lane != lane);
+                hand_transitions += usize::from(hand(previous_lane) != hand(lane));
+            }
+            previous_single_lane = Some(lane);
+        }
+        for event in group {
+            hold_transitions += active_hold_count - active_hold_lanes[usize::from(event.column)];
+        }
+        for event in group {
+            if event.is_hold && event.end_time > event.time {
+                active_holds.push(Reverse((event.end_time, event.column)));
+                active_hold_lanes[usize::from(event.column)] += 1;
+                active_hold_count += 1;
+            }
+        }
+        cursor = end;
+    }
     let duration = events.last().unwrap().time.saturating_sub(events[0].time);
     let rule = format!("{} events; {} distinct lanes; repeated-lane ratio {:.3}; {} lane transitions; {} hand transitions; {} chord continuations; {} hold transitions", events.len(), lanes.len(), max_lane as f64 / events.len() as f64, lane_transitions, hand_transitions, chord_events, hold_transitions);
     Evidence {
@@ -266,8 +293,8 @@ fn features(events: &[HitObject]) -> Evidence {
         repeated_lane_ratio: max_lane as f64 / events.len() as f64,
         lane_transitions,
         hand_transitions,
-        mean_spacing_ms: if events.len() > 1 {
-            duration as f64 / (events.len() - 1) as f64
+        mean_spacing_ms: if onset_count > 1 {
+            duration as f64 / (onset_count - 1) as f64
         } else {
             0.0
         },
@@ -387,8 +414,11 @@ pub fn fingerprint(events: &[HitObject]) -> String {
 
 fn canonical_lanes(events: &[HitObject]) -> Vec<u8> {
     let mut lanes = Vec::new();
+    let mut seen = [false; 256];
     for event in events {
-        if !lanes.contains(&event.column) {
+        let lane = usize::from(event.column);
+        if !seen[lane] {
+            seen[lane] = true;
             lanes.push(event.column);
         }
     }
@@ -466,6 +496,22 @@ mod tests {
             classify(&c, &Config::default()).unwrap().sections[0].kind,
             PatternKind::Bracket
         );
+    }
+
+    #[test]
+    fn features_treat_chords_as_one_onset_and_count_hold_interactions_once() {
+        let mut hold = note(0, 0);
+        hold.is_hold = true;
+        hold.end_time = 200;
+        let chord = vec![note(0, 0), note(0, 2), note(0, 1), note(0, 3), note(100, 0)];
+        let chord_features = features(&chord);
+        assert_eq!(chord_features.chord_events, 3);
+        assert_eq!(chord_features.lane_transitions, 0);
+        assert_eq!(chord_features.hand_transitions, 0);
+        assert_eq!(chord_features.mean_spacing_ms, 100.0);
+
+        let hold_features = features(&[hold, note(50, 1), note(75, 0), note(200, 1)]);
+        assert_eq!(hold_features.hold_transitions, 1);
     }
 
     #[test]
