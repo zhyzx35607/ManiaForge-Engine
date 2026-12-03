@@ -41,6 +41,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 density: 2.0,
                 chord: 1.0,
                 jack: 0.5,
+                skill_components: Default::default(),
             },
             replay: mania_performance_rating::ReplayJudgements {
                 marvelous: 90,
@@ -49,7 +50,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 good: 1,
                 ok: 0,
                 miss: 0,
-            },
+            }
+            .into(),
             profile: Default::default(),
             modifiers: vec![],
         };
