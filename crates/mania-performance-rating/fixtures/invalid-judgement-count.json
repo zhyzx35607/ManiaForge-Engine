@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "chart": {
+    "object_count": 2,
+    "star_rating": 2.0,
+    "density": 1.0,
+    "chord": 0.5,
+    "jack": 0.25,
+    "skill_components": {}
+  },
+  "replay": {
+    "marvelous": 1,
+    "perfect": 0,
+    "great": 0,
+    "good": 0,
+    "ok": 0,
+    "miss": 0
+  },
+  "profile": {},
+  "modifiers": []
+}
