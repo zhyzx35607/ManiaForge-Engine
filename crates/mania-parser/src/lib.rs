@@ -1004,10 +1004,12 @@ mod tests {
 
     #[test]
     fn configurable_limits_bound_lines_events_and_diagnostics() {
-        let mut limits = ParserLimits::default();
-        limits.max_line_bytes = 12;
-        limits.max_events = 1;
-        limits.max_diagnostics = 2;
+        let limits = ParserLimits {
+            max_line_bytes: 12,
+            max_events: 1,
+            max_diagnostics: 2,
+            ..ParserLimits::default()
+        };
         let input = "osu file format v14\n[General]\nMode: 3\n[Difficulty]\nCircleSize:4\n[HitObjects]\n64,192,100,1,0\n192,192,200,1,0";
         let report = parse_report_with_limits(input, &limits);
         assert!(report.diagnostics.len() <= 2);
@@ -1016,9 +1018,11 @@ mod tests {
             .iter()
             .any(|d| d.code == DiagnosticCode::LineTooLong));
 
-        let mut streaming_limits = ParserLimits::default();
-        streaming_limits.max_events = 1;
-        streaming_limits.max_diagnostics = 1;
+        let streaming_limits = ParserLimits {
+            max_events: 1,
+            max_diagnostics: 1,
+            ..ParserLimits::default()
+        };
         let mut parser = StreamingParser::new(streaming_limits);
         let mut events = parser.push(input.as_bytes());
         events.extend(parser.finish());
