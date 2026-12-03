@@ -35,7 +35,7 @@
   },
   "summary": {
     "overall_level": "Beginner",
-    "overall_rating": 1.181361593556297,
+    "overall_rating": 1.265056823322577,
     "event_count": 2,
     "section_ms": 400,
     "decay_ms": 1000.0,
@@ -95,14 +95,14 @@
       }
     },
     "stamina": {
-      "score": 0.6729444732424259,
-      "raw_peak": 2.0,
+      "score": 0.8109302162163288,
+      "raw_peak": 2.5,
       "peak": {
         "start_ms": 0,
         "end_ms": 400,
-        "score": 0.6729444732424259,
-        "raw_peak": 2.0,
-        "reason": "2 events and 0.00 hold-lane seconds in the preceding 1.00 s",
+        "score": 0.8109302162163288,
+        "raw_peak": 2.5,
+        "reason": "2 events in the preceding 1.00 s and 0.20 hold-lane seconds in this section",
         "event_indices": [
           0,
           1
@@ -132,13 +132,13 @@
       "start_beat": 0.2,
       "end_beat": 1.8,
       "event_count": 2,
-      "score": 1.181361593556297,
-      "dominant_skill": "density",
+      "score": 1.265056823322577,
+      "dominant_skill": "stamina",
       "skills": {
         "stream": 0.3255581733122158,
         "jump": 0.42327888073857334,
         "chord": 0.0,
-        "stamina": 0.6729444732424259,
+        "stamina": 0.8109302162163288,
         "density": 0.8109302162163288
       }
     }
@@ -172,9 +172,9 @@
       "skill": "stamina",
       "start_ms": 0,
       "end_ms": 400,
-      "score": 0.6729444732424259,
-      "raw_peak": 2.0,
-      "reason": "2 events and 0.00 hold-lane seconds in the preceding 1.00 s",
+      "score": 0.8109302162163288,
+      "raw_peak": 2.5,
+      "reason": "2 events in the preceding 1.00 s and 0.20 hold-lane seconds in this section",
       "event_indices": [
         0,
         1

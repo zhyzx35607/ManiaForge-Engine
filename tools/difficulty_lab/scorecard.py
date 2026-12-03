@@ -165,6 +165,14 @@ def _strain_svg(sections, peaks):
         section_peaks = _section_peaks(section, peaks)
         peak = bool(section_peaks)
         label = f"{start}–{end} ms · score {_format_score(value)} · {section.get('event_count', 0)} events"
+        peak_details = [
+            {
+                "id": item.get("skill", "overall"),
+                "score": item.get("score", 0),
+                "event_indices": item.get("event_indices", []),
+            }
+            for item in section_peaks
+        ]
         if section_peaks:
             details = "; ".join(
                 f"{item.get('skill', 'overall')} {_format_score(item.get('score', 0))}: "
@@ -172,8 +180,12 @@ def _strain_svg(sections, peaks):
                 for item in section_peaks
             )
             label += f" · peaks: {details}"
+        peak_data = (
+            f' data-peak-details="{escape(json.dumps(peak_details, separators=(",", ":")))}"'
+            if section_peaks else ""
+        )
         rects.append(
-            f'<rect class="strain-bar{" peak" if peak else ""}" x="{x:.2f}" y="{y:.2f}" '
+            f'<rect class="strain-bar{" peak" if peak else ""}"{peak_data} x="{x:.2f}" y="{y:.2f}" '
             f'width="{width:.2f}" height="{height:.2f}" rx="2"><title>{escape(label)}</title></rect>'
         )
     return (
@@ -259,7 +271,10 @@ def render_html(report):
         event_indices = peak.get("event_indices", [])
         evidence = f"Events: {', '.join(map(str, event_indices))}. " if event_indices else ""
         peak_items.append(
-            '<li><strong>' + escape(str(peak.get("skill", "overall")).capitalize()) + '</strong>'
+            f'<li data-peak-id="{escape(str(peak.get("skill", "overall")))}" '
+            f'data-peak-score="{escape(json.dumps(peak.get("score", 0), separators=(",", ":")))}" '
+            f'data-event-indices="{escape(json.dumps(event_indices, separators=(",", ":")))}">'
+            '<strong>' + escape(str(peak.get("skill", "overall")).capitalize()) + '</strong>'
             f'<span>{escape(_interval(peak))} · score {escape(_format_score(peak.get("score", 0)))}</span>'
             f'<p>{escape(str(evidence + str(_peak_reason(peak))))}</p></li>'
         )
@@ -312,8 +327,8 @@ header{{padding:28px;margin-bottom:18px}}h1{{font-size:clamp(1.6rem,4vw,2.5rem);
 <script type="application/json" id="scorecard-data">{embedded_report}</script>
 <header><p class="subtle">ManiaForge · Difficulty analysis</p><h1>{escape(str(title))}</h1>
 <p class="subtle">Artist: {escape(str(artist))} · Creator: {escape(str(chart.get('creator', 'Unknown creator')))}{source_label} · Version: {escape(str(chart.get('version', 'Unspecified')))} · {escape(str(chart.get('keys', 'Unknown')))} keys · {escape(str(chart.get('event_count', summary.get('event_count', 'Unknown'))))} events · {escape(str(chart.get('duration_ms', 0)))} ms · {escape(str(chart.get('hold_count', 0)))} holds</p>
-<div class="summary"><div class="badge"><span>Overall level</span><strong>{escape(str(overall))}</strong></div>
-<div class="badge"><span>Difficulty rating</span><strong>{escape(_format_score(rating))}</strong></div>
+<div class="summary"><div class="badge"><span>Overall level</span><strong data-summary-field="overall_level" data-value="{escape(json.dumps(overall, ensure_ascii=False))}">{escape(str(overall))}</strong></div>
+<div class="badge"><span>Difficulty rating</span><strong data-summary-field="overall_rating" data-value="{escape(json.dumps(rating))}">{escape(_format_score(rating))}</strong></div>
 <div class="badge"><span>Profile</span><strong>{escape(str(profile.get('name', 'Default')))}</strong></div></div></header>
 <section class="panel"><h2>Skill dimensions</h2><div class="skills">{"".join(skill_cards)}</div></section>
 <section class="panel"><h2>Timing assumptions</h2><dl class="facts">{"".join(timing_rows)}</dl></section>

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "object_count": 2,
+  "tempo_boundaries_ms": [
+    {
+      "numerator": 0,
+      "denominator": 1
+    }
+  ],
+  "beat_jump_times_ms": [],
+  "events": [
+    {
+      "object_index": 0,
+      "start_ms": 100,
+      "end_ms": 100,
+      "start_beat": {
+        "numerator": 1,
+        "denominator": 5
+      },
+      "end_beat": {
+        "numerator": 1,
+        "denominator": 5
+      },
+      "is_hold": false
+    },
+    {
+      "object_index": 1,
+      "start_ms": 200,
+      "end_ms": 900,
+      "start_beat": {
+        "numerator": 2,
+        "denominator": 5
+      },
+      "end_beat": {
+        "numerator": 9,
+        "denominator": 5
+      },
+      "is_hold": true
+    }
+  ]
+}
