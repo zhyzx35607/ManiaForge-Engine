@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ManiaForge Ghost Race</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">MANIAFORGE · LOCAL PRACTICE</p>
+        <h1>Ghost Race</h1>
+        <p class="subhead">Race your own timing against a saved run or a clean target line.</p>
+      </div>
+      <span class="local-tag"><span></span> runs on this device</span>
+    </header>
+
+    <section class="setup panel" aria-label="Race setup">
+      <div class="setup-grid">
+        <label class="field">
+          <span>Chart difficulty</span>
+          <select id="chart-select" aria-label="Chart difficulty">
+            <option value="fixtures/phrase-chart.osu">Phrase Practice · Normal</option>
+            <option value="fixtures/phrase-chart-gentle.osu">Phrase Practice · Gentle</option>
+            <option value="fixtures/phrase-chart-easy.osu">Phrase Practice · Easy</option>
+          </select>
+        </label>
+        <label class="field file-field">
+          <span>Or import a Mania chart</span>
+          <input id="chart-file" type="file" accept=".osu,text/plain">
+        </label>
+        <label class="field">
+          <span>Ghost line</span>
+          <select id="ghost-select">
+            <option value="replay">Saved sample replay</option>
+            <option value="target">Perfect target line</option>
+          </select>
+        </label>
+        <label class="field file-field">
+          <span>Or import MFR1 / replay JSON</span>
+          <input id="replay-file" type="file" accept=".mfr,.mfr1,.json,text/plain,application/json">
+        </label>
+        <label class="field rate-field">
+          <span>Playback rate <output id="rate-output">1.00×</output></span>
+          <input id="rate" type="range" min="0.70" max="1.30" step="0.05" value="1">
+        </label>
+        <div class="setup-action">
+          <button id="start-button" class="primary">Start race</button>
+          <button id="pause-button" disabled>Pause</button>
+          <button id="restart-button" disabled>Restart</button>
+        </div>
+      </div>
+      <div class="chart-meta">
+        <strong id="chart-title">Loading chart…</strong>
+        <span id="chart-details">Select a chart to begin.</span>
+        <span id="ghost-status" class="status">Loading local replay…</span>
+      </div>
+      <p class="setup-note">Keys: <kbd>S</kbd> <kbd>D</kbd> <kbd>K</kbd> <kbd>L</kbd> on 4K; click a lane also works. Notes start at the first chart object. Rate changes the shared chart clock.</p>
+    </section>
+
+    <section class="race-layout" aria-label="Practice race">
+      <div class="play-panel panel">
+        <div class="play-header">
+          <div><span class="eyebrow">LIVE RACE</span><h2 id="race-state">Ready when you are</h2></div>
+          <label class="toggle"><input id="ghost-visible" type="checkbox" checked><span class="switch"></span><span>Show ghost</span></label>
+        </div>
+        <div class="stage-wrap">
+          <canvas id="stage" aria-label="Mania practice lanes"></canvas>
+          <div id="lane-buttons" class="lane-buttons" aria-label="Tap lanes"></div>
+          <div class="hit-label">HIT</div>
+        </div>
+        <div class="play-footer"><span id="progress-label">Load a chart and ghost to start.</span><span id="key-hint">S · D · K · L</span></div>
+      </div>
+      <aside class="metrics panel" aria-label="Live comparison">
+        <div class="metric-head"><div><span class="eyebrow">SCORE GAP</span><strong id="score-gap" class="big-value">—</strong></div><span id="gap-label" class="gap-label">your score − ghost</span></div>
+        <div class="stat-row"><div><span>Your score</span><strong id="player-score">0</strong></div><div><span>Ghost score</span><strong id="ghost-score">0</strong></div></div>
+        <div class="stat-row"><div><span>Combo gap</span><strong id="combo-gap">—</strong></div><div><span>Current combo</span><strong id="combo-value">0</strong></div></div>
+        <div class="stat-row"><div><span>Accuracy</span><strong id="accuracy-value">—</strong></div><div><span>Mean timing</span><strong id="mean-value">—</strong></div></div>
+        <div class="divider"></div>
+        <div class="section-title"><h3>Timing distribution</h3><span>your offset · ms</span></div>
+        <div id="histogram" class="histogram"><p class="empty">Complete notes to see your timing.</p></div>
+        <div class="divider"></div>
+        <div class="section-title"><h3>Chart sections</h3><span>your / ghost accuracy</span></div>
+        <div id="sections" class="sections"><p class="empty">Four chart sections appear during the race.</p></div>
+        <div class="export-actions">
+          <button id="export-json" disabled>Export JSON</button>
+          <button id="export-html" disabled>Export result card</button>
+        </div>
+      </aside>
+    </section>
+    <div id="notice" class="notice" role="status" aria-live="polite"></div>
+    <footer>Open source practice tooling · chart and replay files stay local · no score is submitted.</footer>
+  </main>
+</body>
+</html>

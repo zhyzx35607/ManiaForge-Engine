@@ -1,0 +1,59 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const GhostRace = require('../app.js');
+
+const root = path.resolve(__dirname, '../../..');
+const chartText = fs.readFileSync(path.join(root, 'tools/difficulty_arranger/fixtures/phrase-chart.osu'), 'utf8');
+const replayText = fs.readFileSync(path.join(__dirname, '../fixtures/phrase-perfect.json'), 'utf8');
+const chart = GhostRace.parseOsu(chartText);
+const replay = GhostRace.parseReplay(replayText, chart.origin_ms);
+
+assert.equal(chart.keys, 4);
+assert.equal(chart.objects.length, 144);
+assert.equal(chart.objects[0].time_ms, 0, 'chart notes use the first-note origin');
+assert.equal(replay.keys, 4);
+assert.equal(replay.events.length, 288);
+assert.equal(replay.events[0].time_ms, 0, 'replay is normalized to the chart origin');
+
+const offsetChart = GhostRace.parseOsu(`osu file format v14
+[General]\nMode: 3
+[Difficulty]\nCircleSize: 2
+[HitObjects]\n64,192,1000,1,0`);
+const offsetReplay = GhostRace.parseReplay(JSON.stringify({
+  keys: 2,
+  events: [
+    { time_ms: 1000, column: 0, action: 'down' },
+    { time_ms: 1001, column: 0, action: 'up' },
+  ],
+}), offsetChart.origin_ms);
+assert.equal(offsetReplay.events[0].time_ms, 0, 'absolute replay times normalize against the first chart note');
+assert.equal(GhostRace.align(offsetChart, offsetReplay).counts.great, 1);
+
+const mfr = GhostRace.parseReplay('MFR1\nkeys=4\n0,0,down\n1,0,up', chart.origin_ms);
+assert.equal(mfr.events.length, 2, 'local MFR1 replay files import');
+
+const target = GhostRace.makeTarget(chart);
+const perfect = GhostRace.align(chart, replay);
+const generated = GhostRace.align(chart, target);
+for (const result of [perfect, generated]) {
+  assert.equal(result.notes.length, chart.objects.length);
+  assert.equal(result.counts.great, chart.objects.length);
+  assert.equal(result.counts.miss, 0);
+  assert.ok(result.histogram.length > 0, 'timing distribution is available');
+  assert.ok(result.sections.length >= 2, 'chart is compared by section');
+}
+
+const shiftedReplay = {
+  ...replay,
+  events: replay.events.map((event) => ({ ...event, time_ms: event.time_ms + 12 })),
+};
+const shifted = GhostRace.align(chart, shiftedReplay);
+assert.equal(shifted.notes[0].error_ms, 12, 'timing errors stay in normalized chart milliseconds');
+assert.equal(shifted.counts.great, chart.objects.length);
+
+const card = GhostRace.resultCard(chart, shiftedReplay.events, replay.events, 1.25);
+assert.equal(card.rate, 1.25, 'rate is recorded in the result card');
+assert.ok(card.sections.length >= 2);
+assert.doesNotThrow(() => JSON.stringify(card), 'result cards are JSON-exportable');
+console.log(`ghost race smoke: ${chart.objects.length} notes, ${replay.events.length} replay events, rate ${card.rate}x`);
