@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _cargo_json(*args: str) -> Any:
-    command = ["cargo", "run", "--quiet", "--offline", *args]
+    command = ["cargo", "run", "--quiet", *args]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     if result.returncode:
         detail = result.stderr.strip() or result.stdout.strip()
@@ -34,7 +34,6 @@ def _normalized_chart(source: Path, temp_dir: Path) -> dict[str, Any]:
                 "cargo",
                 "run",
                 "--quiet",
-                "--offline",
                 "-p",
                 "mania-chart-convert",
                 "--bin",

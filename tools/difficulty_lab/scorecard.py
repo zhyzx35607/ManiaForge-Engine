@@ -152,6 +152,8 @@ def _strain_svg(sections, peaks):
         for section in sections
     ]
     maximum = max(max(values, default=0), 1e-9)
+    mid_y = 106
+    top_y = 32
     rects = []
     for section, value in zip(sections, values):
         start = section.get("start_ms", 0)
@@ -177,7 +179,13 @@ def _strain_svg(sections, peaks):
     return (
         '<svg class="strain-chart" viewBox="0 0 1000 220" role="img" '
         'aria-label="Strain by chart section; red bars mark peak sections">'
+        '<line x1="48" y1="32" x2="48" y2="180" class="axis"/>'
         '<line x1="48" y1="180" x2="972" y2="180" class="axis"/>'
+        f'<line x1="48" y1="{mid_y}" x2="972" y2="{mid_y}" class="gridline"/>'
+        f'<line x1="48" y1="{top_y}" x2="972" y2="{top_y}" class="gridline"/>'
+        f'<text x="42" y="{top_y + 4}" text-anchor="end" class="axis-label">{escape(_format_score(maximum))}</text>'
+        f'<text x="42" y="{mid_y + 4}" text-anchor="end" class="axis-label">{escape(_format_score(maximum / 2))}</text>'
+        '<text x="42" y="184" text-anchor="end" class="axis-label">0</text>'
         '<text x="48" y="207" class="axis-label">'
         f'{escape(_format_score(first))} ms</text><text x="972" y="207" text-anchor="end" class="axis-label">'
         f'{escape(_format_score(last))} ms</text>{"".join(rects)}</svg>'
@@ -297,7 +305,7 @@ header{{padding:28px;margin-bottom:18px}}h1{{font-size:clamp(1.6rem,4vw,2.5rem);
 .summary{{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}}.badge{{padding:10px 14px;background:#e8f3f6;border-radius:8px}}.badge strong{{display:block;font-size:1.2rem}}
 .panel{{padding:22px;margin-top:18px}}.skills{{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px}}.skill{{padding:15px}}.skill-heading{{display:flex;justify-content:space-between;align-items:baseline;gap:8px}}.meter{{height:8px;background:#e5edf1;border-radius:8px;margin:12px 0 8px;overflow:hidden}}.meter span{{display:block;height:100%;background:var(--blue);border-radius:8px}}
 .facts{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}}.fact dt{{font-size:.82rem;color:var(--muted)}}.fact dd{{margin:2px 0 0;font-weight:600;overflow-wrap:anywhere}}
-.strain-chart{{display:block;width:100%;height:auto;min-height:150px}}.axis{{stroke:var(--line);stroke-width:2}}.axis-label{{fill:var(--muted);font-size:12px}}.strain-bar{{fill:#398ba2;opacity:.86}}.strain-bar.peak{{fill:var(--peak);opacity:1;stroke:#8d2929;stroke-width:2}}
+.strain-chart{{display:block;width:100%;height:auto;min-height:150px}}.axis{{stroke:var(--line);stroke-width:2}}.gridline{{stroke:var(--line);stroke-width:1;stroke-dasharray:3 4}}.axis-label{{fill:var(--muted);font-size:12px}}.strain-bar{{fill:#398ba2;opacity:.86}}.strain-bar.peak{{fill:var(--peak);opacity:1;stroke:#8d2929;stroke-width:2}}
 .peak-list{{list-style:none;margin:0;padding:0;display:grid;gap:10px}}.peak-list li{{border-left:4px solid var(--peak);padding:8px 12px;background:#fff7f6}}.peak-list li span{{display:block;color:var(--muted)}}table{{border-collapse:collapse;width:100%;font-size:.94rem}}th,td{{text-align:left;padding:10px;border-bottom:1px solid var(--line)}}th{{color:var(--muted);font-weight:600}}.peak-row{{background:#fff1ef}}.peak-row td:first-child{{font-weight:700;color:#8d2929}}.empty{{color:var(--muted)}}footer{{padding:18px 4px;color:var(--muted);font-size:.86rem}}
 @media(max-width:600px){{main{{padding:16px 12px 36px}}header,.panel{{padding:18px}}table{{font-size:.84rem}}th,td{{padding:8px 5px}}}}
 </style></head><body><main>

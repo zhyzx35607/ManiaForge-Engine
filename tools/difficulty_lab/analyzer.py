@@ -36,8 +36,10 @@ def _number(value: Any, label: str) -> float:
 
 
 def validate_chart(chart: dict[str, Any]) -> list[dict[str, Any]]:
+    if not isinstance(chart, dict):
+        raise ValueError("normalized chart must be a JSON object")
     keys = chart.get("keys")
-    if not isinstance(keys, int) or not 1 <= keys <= 18:
+    if isinstance(keys, bool) or not isinstance(keys, int) or not 1 <= keys <= 18:
         raise ValueError("chart keys must be between 1 and 18")
     objects = chart.get("hit_objects")
     if not isinstance(objects, list):
@@ -52,7 +54,7 @@ def validate_chart(chart: dict[str, Any]) -> list[dict[str, Any]]:
         end_time = obj.get("end_time")
         lane = obj.get("column")
         is_hold = obj.get("is_hold")
-        if not isinstance(time, int) or not isinstance(end_time, int) or not isinstance(lane, int):
+        if any(isinstance(value, bool) or not isinstance(value, int) for value in (time, end_time, lane)):
             raise ValueError(f"hit object {index} has invalid time or lane")
         if not isinstance(is_hold, bool) or time < 0 or end_time < time or lane < 0 or lane >= keys:
             raise ValueError(f"hit object {index} has an invalid interval or lane")
@@ -81,31 +83,64 @@ def analyze(
     section_ms: int = 400,
     decay_ms: int = 1000,
 ) -> dict[str, Any]:
-    if section_ms <= 0 or not math.isfinite(decay_ms) or decay_ms <= 0:
+    if isinstance(section_ms, bool) or not isinstance(section_ms, int) or section_ms <= 0:
+        raise ValueError("section interval must be a positive integer")
+    decay_ms = _number(decay_ms, "decay interval")
+    if decay_ms <= 0:
         raise ValueError("section and decay intervals must be positive")
     objects = validate_chart(chart)
+    if not isinstance(beat_grid, dict):
+        raise ValueError("beat-grid output must be a JSON object")
     grid_events = beat_grid.get("events")
-    if not isinstance(grid_events, list) or beat_grid.get("object_count") != len(objects):
+    object_count = beat_grid.get("object_count")
+    if (
+        not isinstance(grid_events, list)
+        or isinstance(object_count, bool)
+        or not isinstance(object_count, int)
+        or object_count != len(objects)
+        or len(grid_events) != len(objects)
+    ):
         raise ValueError("beat-grid output does not match normalized chart event count")
     beat_by_index: dict[int, tuple[float, float]] = {}
     for event in grid_events:
+        if not isinstance(event, dict):
+            raise ValueError("beat-grid output contains an invalid event")
         index = event.get("object_index")
         beat = event.get("start_beat", {})
+        if not isinstance(beat, dict):
+            raise ValueError("beat-grid output contains an invalid event position")
         numerator = beat.get("numerator")
         denominator = beat.get("denominator")
         if (
-            not isinstance(index, int)
+            isinstance(index, bool)
+            or not isinstance(index, int)
+            or not 0 <= index < len(objects)
+            or index in beat_by_index
+            or isinstance(event.get("start_ms"), bool)
+            or not isinstance(event.get("start_ms"), int)
+            or isinstance(event.get("end_ms"), bool)
+            or not isinstance(event.get("end_ms"), int)
+            or not isinstance(event.get("is_hold"), bool)
+            or event.get("start_ms") != objects[index]["time"]
+            or event.get("end_ms") != objects[index]["end_time"]
+            or event.get("is_hold") != objects[index]["is_hold"]
             or not isinstance(numerator, int)
+            or isinstance(numerator, bool)
             or not isinstance(denominator, int)
+            or isinstance(denominator, bool)
             or denominator == 0
         ):
-            raise ValueError("beat-grid output contains an invalid event position")
+            raise ValueError("beat-grid event does not match the normalized chart")
         end_beat = event.get("end_beat", beat)
+        if not isinstance(end_beat, dict):
+            raise ValueError("beat-grid output contains an invalid event end position")
         end_numerator = end_beat.get("numerator")
         end_denominator = end_beat.get("denominator")
         if (
-            not isinstance(end_numerator, int)
+            isinstance(end_numerator, bool)
+            or not isinstance(end_numerator, int)
             or not isinstance(end_denominator, int)
+            or isinstance(end_denominator, bool)
             or end_denominator == 0
         ):
             raise ValueError("beat-grid output contains an invalid event end position")
@@ -113,6 +148,8 @@ def analyze(
     if set(beat_by_index) != set(range(len(objects))):
         raise ValueError("beat-grid output is missing normalized chart events")
 
+    if not isinstance(profile, dict):
+        raise ValueError("profile must be a JSON object")
     weights = profile.get("weights")
     if not isinstance(weights, dict) or set(weights) != set(SKILLS):
         raise ValueError("profile weights must define stream, jump, chord, stamina, and density")
@@ -120,10 +157,40 @@ def analyze(
     if any(weight < 0 or weight > 10 for weight in clean_weights.values()) or not any(clean_weights.values()):
         raise ValueError("profile weights must be between 0 and 10 and not all zero")
 
-    engine_sections = {section["start_ms"]: section for section in engine.get("sections", [])}
     grouped: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for obj in objects:
         grouped[(obj["time"] // section_ms) * section_ms].append(obj)
+
+    if not isinstance(engine, dict):
+        raise ValueError("Rust difficulty output must be a JSON object")
+    engine_count = engine.get("event_count")
+    if (
+        isinstance(engine_count, bool)
+        or not isinstance(engine_count, int)
+        or engine_count != len(objects)
+    ):
+        raise ValueError("Rust difficulty output does not match normalized chart event count")
+    raw_engine_sections = engine.get("sections")
+    if not isinstance(raw_engine_sections, list):
+        raise ValueError("Rust difficulty output has no section evidence")
+    engine_sections: dict[int, dict[str, Any]] = {}
+    for section in raw_engine_sections:
+        if not isinstance(section, dict):
+            raise ValueError("Rust difficulty output contains an invalid section")
+        start_ms = section.get("start_ms")
+        if (
+            isinstance(start_ms, bool)
+            or not isinstance(start_ms, int)
+            or start_ms not in grouped
+            or start_ms in engine_sections
+            or isinstance(section.get("event_count"), bool)
+            or not isinstance(section.get("event_count"), int)
+            or section.get("event_count") != len(grouped[start_ms])
+        ):
+            raise ValueError("Rust difficulty sections do not match normalized chart sections")
+        engine_sections[start_ms] = section
+    if set(engine_sections) != set(grouped):
+        raise ValueError("Rust difficulty output is missing normalized chart sections")
 
     ordered_objects = sorted(objects, key=lambda item: (item["time"], item["index"]))
     times = [obj["time"] for obj in ordered_objects]

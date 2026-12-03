@@ -39,30 +39,28 @@ class DifficultyCliSmokeTest(unittest.TestCase):
         test_temp_root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=test_temp_root) as temporary_directory:
             directory = Path(temporary_directory)
-            json_path = directory / "scorecard.json"
-            html_path = directory / "scorecard.html"
+            output_base = directory / "scorecard"
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(CLI),
+                    str(CHART),
+                    "--format",
+                    "all",
+                    "--output",
+                    str(output_base),
+                    "--profile",
+                    "stream_focus",
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
 
-            for output_format, output_path in (("json", json_path), ("html", html_path)):
-                subprocess.run(
-                    [
-                        sys.executable,
-                        str(CLI),
-                        str(CHART),
-                        "--format",
-                        output_format,
-                        "--output",
-                        str(output_path),
-                        "--profile",
-                        "stream_focus",
-                    ],
-                    cwd=ROOT,
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                )
-
-            report = json.loads(json_path.read_text(encoding="utf-8"))
-            html = html_path.read_text(encoding="utf-8")
+            report = json.loads(output_base.with_suffix(".json").read_text(encoding="utf-8"))
+            html = output_base.with_suffix(".html").read_text(encoding="utf-8")
+            markdown = output_base.with_suffix(".md").read_text(encoding="utf-8")
             payload_parser = _ScorecardPayload()
             payload_parser.feed(html)
             self.assertTrue(payload_parser.parts, "HTML should embed its report as scorecard-data")
@@ -78,6 +76,10 @@ class DifficultyCliSmokeTest(unittest.TestCase):
             self.assertGreater(report["summary"]["overall_rating"], 0)
             self.assertEqual(report["skills"]["stream"]["peak"]["event_indices"], [0, 1, 2, 3])
             self.assertEqual(report["skills"]["jump"]["peak"]["event_indices"], [4])
+            self.assertIn(report["summary"]["overall_level"], markdown)
+            self.assertIn(f'{report["summary"]["overall_rating"]:.2f}', markdown)
+            self.assertIn("Timing assumptions", markdown)
+            self.assertIn("Stream", markdown)
 
             skill_peak_ranges = {
                 (skill["peak"]["start_ms"], skill["peak"]["end_ms"])

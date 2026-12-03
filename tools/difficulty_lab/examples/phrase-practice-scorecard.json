@@ -1,0 +1,1482 @@
+{
+  "schema_version": 1,
+  "algorithm": "maniaforge-difficulty-lab-v1",
+  "chart": {
+    "title": "Phrase Practice",
+    "artist": "ManiaForge",
+    "creator": "ManiaForge",
+    "version": "Original 4K",
+    "source": "Synthetic example",
+    "keys": 4,
+    "event_count": 144,
+    "duration_ms": 31750,
+    "hold_count": 4
+  },
+  "profile": {
+    "name": "balanced",
+    "weights": {
+      "stream": 1.0,
+      "jump": 1.0,
+      "chord": 1.0,
+      "stamina": 1.0,
+      "density": 1.0
+    }
+  },
+  "timing": {
+    "source": "mania-beatgrid inspect",
+    "assumption": "Chart timestamps are milliseconds; exact beat positions come from the Rust beat-grid. Red timing points set BPM. Inherited SV changes are ignored by this rating model.",
+    "tempo_segments": [
+      {
+        "start_ms": 0.0,
+        "bpm": 120.0
+      },
+      {
+        "start_ms": 16000.0,
+        "bpm": 100.0
+      }
+    ],
+    "beat_grid_events": 144
+  },
+  "summary": {
+    "overall_level": "Easy",
+    "overall_rating": 2.6557452382575715,
+    "event_count": 144,
+    "section_ms": 400,
+    "decay_ms": 1000.0,
+    "model_note": "Local explainable estimate; not an official game rating. Each skill uses 2 × ln(1 + measured intensity / reference intensity) × profile weight; overall rating is the Euclidean norm of skill scores.",
+    "reference_intensity": {
+      "stream": 8.0,
+      "jump": 1.0,
+      "chord": 0.75,
+      "stamina": 5.0,
+      "density": 10.0
+    }
+  },
+  "skills": {
+    "stream": {
+      "score": 0.8217347395908559,
+      "raw_peak": 4.065002562585385,
+      "peak": {
+        "start_ms": 28400,
+        "end_ms": 28800,
+        "score": 0.8217347395908559,
+        "raw_peak": 4.065002562585385,
+        "reason": "lane strain 4.07 over 2 events",
+        "event_indices": [
+          129,
+          130
+        ]
+      }
+    },
+    "jump": {
+      "score": 1.5353035051815236,
+      "raw_peak": 1.1547005383792515,
+      "peak": {
+        "start_ms": 2000,
+        "end_ms": 2400,
+        "score": 1.5353035051815236,
+        "raw_peak": 1.1547005383792515,
+        "reason": "lane-change coordination 1.15 over 3 events",
+        "event_indices": [
+          9,
+          10,
+          11
+        ]
+      }
+    },
+    "chord": {
+      "score": 0.6512561288994199,
+      "raw_peak": 0.2886751345948129,
+      "peak": {
+        "start_ms": 0,
+        "end_ms": 400,
+        "score": 0.6512561288994199,
+        "raw_peak": 0.2886751345948129,
+        "reason": "simultaneous-note strain 0.29 over 3 events",
+        "event_indices": [
+          0,
+          1,
+          2
+        ]
+      }
+    },
+    "stamina": {
+      "score": 1.5309356842791428,
+      "raw_peak": 5.75,
+      "peak": {
+        "start_ms": 2400,
+        "end_ms": 2800,
+        "score": 1.5309356842791428,
+        "raw_peak": 5.75,
+        "reason": "5 events in the preceding 1.00 s and 0.30 hold-lane seconds in this section",
+        "event_indices": [
+          12,
+          13
+        ]
+      }
+    },
+    "density": {
+      "score": 1.1192315758708453,
+      "raw_peak": 7.5,
+      "peak": {
+        "start_ms": 0,
+        "end_ms": 400,
+        "score": 1.1192315758708453,
+        "raw_peak": 7.5,
+        "reason": "7.50 events/s in a 400 ms section",
+        "event_indices": [
+          0,
+          1,
+          2
+        ]
+      }
+    }
+  },
+  "sections": [
+    {
+      "start_ms": 0,
+      "end_ms": 400,
+      "start_beat": 0.0,
+      "end_beat": 0.5,
+      "event_count": 3,
+      "score": 1.8827862661470225,
+      "dominant_skill": "density",
+      "skills": {
+        "stream": 0.39196620779735913,
+        "jump": 0.9114927888166524,
+        "chord": 0.6512561288994199,
+        "stamina": 0.9400072584914712,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 400,
+      "end_ms": 800,
+      "start_beat": 1.0,
+      "end_beat": 1.5,
+      "event_count": 2,
+      "score": 1.8661014668507032,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.5534069841812945,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 800,
+      "end_ms": 1200,
+      "start_beat": 2.0,
+      "end_beat": 2.0,
+      "event_count": 1,
+      "score": 1.898056199216485,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.31569043063075214,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 1200,
+      "end_ms": 1600,
+      "start_beat": 2.5,
+      "end_beat": 3.0,
+      "event_count": 2,
+      "score": 1.7035338875348272,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.515549913649098,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 1600,
+      "end_ms": 2000,
+      "start_beat": 3.5,
+      "end_beat": 3.5,
+      "event_count": 1,
+      "score": 1.4183966930841068,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.31569043063075214,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 2000,
+      "end_ms": 2400,
+      "start_beat": 4.0,
+      "end_beat": 4.5,
+      "event_count": 3,
+      "score": 2.5499001642670893,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7390589104925656,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 2400,
+      "end_ms": 2800,
+      "start_beat": 5.0,
+      "end_beat": 6.5,
+      "event_count": 2,
+      "score": 2.052803349203527,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.784840227264801,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.5309356842791428,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 2800,
+      "end_ms": 3200,
+      "start_beat": 6.0,
+      "end_beat": 6.0,
+      "event_count": 1,
+      "score": 2.0417392191240245,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.3548277745485843,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 3200,
+      "end_ms": 3600,
+      "start_beat": 6.5,
+      "end_beat": 7.0,
+      "event_count": 2,
+      "score": 1.7548311917774644,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6144715206294852,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.2031599740689096,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 3600,
+      "end_ms": 4000,
+      "start_beat": 7.5,
+      "end_beat": 7.5,
+      "event_count": 1,
+      "score": 1.4276174139282558,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.3548277745485843,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 4000,
+      "end_ms": 4400,
+      "start_beat": 8.0,
+      "end_beat": 8.5,
+      "event_count": 3,
+      "score": 2.5638393956576957,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7858051108102733,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 4400,
+      "end_ms": 4800,
+      "start_beat": 9.0,
+      "end_beat": 9.5,
+      "event_count": 2,
+      "score": 1.9605776958962744,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8171838882431749,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 4800,
+      "end_ms": 5200,
+      "start_beat": 10.0,
+      "end_beat": 10.0,
+      "event_count": 1,
+      "score": 1.9059392625058875,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.3600660841695416,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 5200,
+      "end_ms": 5600,
+      "start_beat": 10.5,
+      "end_beat": 11.0,
+      "event_count": 2,
+      "score": 1.7374849212778027,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6185611199807204,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 5600,
+      "end_ms": 6000,
+      "start_beat": 11.5,
+      "end_beat": 11.5,
+      "event_count": 1,
+      "score": 1.4289283802658856,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.3600660841695416,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 6000,
+      "end_ms": 6400,
+      "start_beat": 12.0,
+      "end_beat": 12.5,
+      "event_count": 3,
+      "score": 2.5645069249586694,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7879803256491233,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 6400,
+      "end_ms": 6800,
+      "start_beat": 13.0,
+      "end_beat": 13.5,
+      "event_count": 2,
+      "score": 1.961145107844187,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8185442807689008,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 6800,
+      "end_ms": 7200,
+      "start_beat": 14.0,
+      "end_beat": 14.0,
+      "event_count": 1,
+      "score": 1.9060731195793024,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.36077395941291857,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 7200,
+      "end_ms": 7600,
+      "start_beat": 14.5,
+      "end_beat": 15.0,
+      "event_count": 2,
+      "score": 1.7376818090860888,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6191139451771164,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 7600,
+      "end_ms": 8000,
+      "start_beat": 15.5,
+      "end_beat": 15.5,
+      "event_count": 1,
+      "score": 1.4291069171865953,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.36077395941291857,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 8000,
+      "end_ms": 8400,
+      "start_beat": 16.0,
+      "end_beat": 16.5,
+      "event_count": 3,
+      "score": 2.5645973377776468,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7882745272970082,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 8400,
+      "end_ms": 8800,
+      "start_beat": 17.0,
+      "end_beat": 17.5,
+      "event_count": 2,
+      "score": 1.9612219289156976,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8187283188079543,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 8800,
+      "end_ms": 9200,
+      "start_beat": 18.0,
+      "end_beat": 18.0,
+      "event_count": 1,
+      "score": 1.9060912509949166,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.36086974066422856,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 9200,
+      "end_ms": 9600,
+      "start_beat": 18.5,
+      "end_beat": 19.0,
+      "event_count": 2,
+      "score": 1.737708462568479,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6191887501934917,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 9600,
+      "end_ms": 10000,
+      "start_beat": 19.5,
+      "end_beat": 19.5,
+      "event_count": 1,
+      "score": 1.4291310998950264,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.36086974066422856,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 10000,
+      "end_ms": 10400,
+      "start_beat": 20.0,
+      "end_beat": 20.5,
+      "event_count": 3,
+      "score": 2.564609575148148,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7883143398357615,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 10400,
+      "end_ms": 10800,
+      "start_beat": 21.0,
+      "end_beat": 22.5,
+      "event_count": 2,
+      "score": 2.066006837003919,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8187532243471072,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.5309356842791428,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 10800,
+      "end_ms": 11200,
+      "start_beat": 22.0,
+      "end_beat": 22.0,
+      "event_count": 1,
+      "score": 2.0428001895845322,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.36088270289461033,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 11200,
+      "end_ms": 11600,
+      "start_beat": 22.5,
+      "end_beat": 23.0,
+      "event_count": 2,
+      "score": 1.7596588755419855,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6281258602408284,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.2031599740689096,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 11600,
+      "end_ms": 12000,
+      "start_beat": 23.5,
+      "end_beat": 23.5,
+      "event_count": 1,
+      "score": 1.4291343730414645,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.36088270289461033,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 12000,
+      "end_ms": 12400,
+      "start_beat": 24.0,
+      "end_beat": 24.5,
+      "event_count": 3,
+      "score": 2.5658643998945294,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7923871175727442,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 12400,
+      "end_ms": 12800,
+      "start_beat": 25.0,
+      "end_beat": 25.5,
+      "event_count": 2,
+      "score": 1.9624782471556224,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8217332146854557,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 12800,
+      "end_ms": 13200,
+      "start_beat": 26.0,
+      "end_beat": 26.0,
+      "event_count": 1,
+      "score": 1.9060940372379642,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.3608844571352763,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 13200,
+      "end_ms": 13600,
+      "start_beat": 26.5,
+      "end_beat": 27.0,
+      "event_count": 2,
+      "score": 1.7381442533511187,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6204107131099437,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 13600,
+      "end_ms": 14000,
+      "start_beat": 27.5,
+      "end_beat": 27.5,
+      "event_count": 1,
+      "score": 1.4291348160204913,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.3608844571352763,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 14000,
+      "end_ms": 14400,
+      "start_beat": 28.0,
+      "end_beat": 28.5,
+      "event_count": 3,
+      "score": 2.564780860818471,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.788871402365344,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 14400,
+      "end_ms": 14800,
+      "start_beat": 29.0,
+      "end_beat": 29.5,
+      "event_count": 2,
+      "score": 1.9614022404927862,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.819160151965665,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 14800,
+      "end_ms": 15200,
+      "start_beat": 30.0,
+      "end_beat": 30.0,
+      "event_count": 1,
+      "score": 1.9060940821873735,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.36088469454581545,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 15200,
+      "end_ms": 15600,
+      "start_beat": 30.5,
+      "end_beat": 31.0,
+      "event_count": 2,
+      "score": 1.7377710199668812,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6193642912864817,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 15600,
+      "end_ms": 16000,
+      "start_beat": 31.5,
+      "end_beat": 31.5,
+      "event_count": 1,
+      "score": 1.4291348759713083,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.36088469454581545,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 16000,
+      "end_ms": 16400,
+      "start_beat": 32.0,
+      "end_beat": 32.416666666666664,
+      "event_count": 3,
+      "score": 2.5646344087767767,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7883951269071454,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 16400,
+      "end_ms": 16800,
+      "start_beat": 32.833333333333336,
+      "end_beat": 33.25,
+      "event_count": 2,
+      "score": 1.9612567265813532,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8188116713377347,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 16800,
+      "end_ms": 17200,
+      "start_beat": 33.666666666666664,
+      "end_beat": 33.666666666666664,
+      "event_count": 1,
+      "score": 1.906094088270616,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.3608847266758359,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 17200,
+      "end_ms": 17600,
+      "start_beat": 34.083333333333336,
+      "end_beat": 34.5,
+      "event_count": 2,
+      "score": 1.7377205355811336,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.619222631421408,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 17600,
+      "end_ms": 18000,
+      "start_beat": 34.916666666666664,
+      "end_beat": 34.916666666666664,
+      "event_count": 1,
+      "score": 1.4291348840847715,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.3608847266758359,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 18000,
+      "end_ms": 18400,
+      "start_beat": 35.333333333333336,
+      "end_beat": 35.75,
+      "event_count": 3,
+      "score": 2.5646145921222034,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7883306613187533,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 18400,
+      "end_ms": 18800,
+      "start_beat": 36.166666666666664,
+      "end_beat": 37.416666666666664,
+      "event_count": 2,
+      "score": 2.0660113075032,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.818764504948113,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.5309356842791428,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 18800,
+      "end_ms": 19200,
+      "start_beat": 37.0,
+      "end_beat": 37.0,
+      "event_count": 1,
+      "score": 2.042800547876484,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.36088473102416124,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 19200,
+      "end_ms": 19600,
+      "start_beat": 37.416666666666664,
+      "end_beat": 37.833333333333336,
+      "event_count": 2,
+      "score": 1.7596605050340826,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6281304251557934,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.2031599740689096,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 19600,
+      "end_ms": 20000,
+      "start_beat": 38.25,
+      "end_beat": 38.25,
+      "event_count": 1,
+      "score": 1.4291348851828094,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.36088473102416124,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 20000,
+      "end_ms": 20400,
+      "start_beat": 38.666666666666664,
+      "end_beat": 39.083333333333336,
+      "event_count": 3,
+      "score": 2.5658650806514185,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7923893219595011,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 20400,
+      "end_ms": 20800,
+      "start_beat": 39.5,
+      "end_beat": 39.916666666666664,
+      "event_count": 2,
+      "score": 1.9624788854537338,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8217347390794788,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 20800,
+      "end_ms": 21200,
+      "start_beat": 40.333333333333336,
+      "end_beat": 40.333333333333336,
+      "event_count": 1,
+      "score": 1.9060940892053122,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.3608847316126431,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 21200,
+      "end_ms": 21600,
+      "start_beat": 40.75,
+      "end_beat": 41.166666666666664,
+      "event_count": 2,
+      "score": 1.7381444747182515,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6204113332924036,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 21600,
+      "end_ms": 22000,
+      "start_beat": 41.583333333333336,
+      "end_beat": 41.583333333333336,
+      "event_count": 1,
+      "score": 1.4291348853314128,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.3608847316126431,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 22000,
+      "end_ms": 22400,
+      "start_beat": 42.0,
+      "end_beat": 42.416666666666664,
+      "event_count": 3,
+      "score": 2.564780952740264,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7888717012216776,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 22400,
+      "end_ms": 22800,
+      "start_beat": 42.833333333333336,
+      "end_beat": 43.25,
+      "event_count": 2,
+      "score": 1.961402326764683,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8191603585356176,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 22800,
+      "end_ms": 23200,
+      "start_beat": 43.666666666666664,
+      "end_beat": 43.666666666666664,
+      "event_count": 1,
+      "score": 1.906094089220391,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.36088473169228547,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 23200,
+      "end_ms": 23600,
+      "start_beat": 44.083333333333336,
+      "end_beat": 44.5,
+      "event_count": 2,
+      "score": 1.7377710498972068,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6193643752629877,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 23600,
+      "end_ms": 24000,
+      "start_beat": 44.916666666666664,
+      "end_beat": 44.916666666666664,
+      "event_count": 1,
+      "score": 1.4291348853515238,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.36088473169228547,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 24000,
+      "end_ms": 24400,
+      "start_beat": 45.333333333333336,
+      "end_beat": 45.75,
+      "event_count": 3,
+      "score": 2.564634421213198,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7883951673625871,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 24400,
+      "end_ms": 24800,
+      "start_beat": 46.166666666666664,
+      "end_beat": 46.583333333333336,
+      "event_count": 2,
+      "score": 1.961256738254917,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8188116992988106,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 24800,
+      "end_ms": 25200,
+      "start_beat": 47.0,
+      "end_beat": 47.0,
+      "event_count": 1,
+      "score": 1.9060940892224316,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.3608847317030639,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 25200,
+      "end_ms": 25600,
+      "start_beat": 47.416666666666664,
+      "end_beat": 47.833333333333336,
+      "event_count": 2,
+      "score": 1.7377205396312407,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6192226427871974,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 25600,
+      "end_ms": 26000,
+      "start_beat": 48.25,
+      "end_beat": 48.25,
+      "event_count": 1,
+      "score": 1.4291348853542456,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.3608847317030639,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 26000,
+      "end_ms": 26400,
+      "start_beat": 48.666666666666664,
+      "end_beat": 49.083333333333336,
+      "event_count": 3,
+      "score": 2.5646145938052194,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7883306667939786,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 26400,
+      "end_ms": 26800,
+      "start_beat": 49.5,
+      "end_beat": 50.75,
+      "event_count": 2,
+      "score": 2.0660113090028895,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8187645087323226,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.5309356842791428,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 26800,
+      "end_ms": 27200,
+      "start_beat": 50.333333333333336,
+      "end_beat": 50.333333333333336,
+      "event_count": 1,
+      "score": 2.0428005479966775,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.36088473170452257,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 27200,
+      "end_ms": 27600,
+      "start_beat": 50.75,
+      "end_beat": 51.166666666666664,
+      "event_count": 2,
+      "score": 1.7596605055807173,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.62813042668715,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.2031599740689096,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 27600,
+      "end_ms": 28000,
+      "start_beat": 51.583333333333336,
+      "end_beat": 51.583333333333336,
+      "event_count": 1,
+      "score": 1.429134885354614,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.36088473170452257,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 28000,
+      "end_ms": 28400,
+      "start_beat": 52.0,
+      "end_beat": 52.416666666666664,
+      "event_count": 3,
+      "score": 2.565865080879787,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.79238932269899,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 28400,
+      "end_ms": 28800,
+      "start_beat": 52.833333333333336,
+      "end_beat": 53.25,
+      "event_count": 2,
+      "score": 1.9624788856678592,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8217347395908559,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 28800,
+      "end_ms": 29200,
+      "start_beat": 53.666666666666664,
+      "end_beat": 53.666666666666664,
+      "event_count": 1,
+      "score": 1.9060940892227454,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.36088473170471996,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 29200,
+      "end_ms": 29600,
+      "start_beat": 54.083333333333336,
+      "end_beat": 54.5,
+      "event_count": 2,
+      "score": 1.738144474792512,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6204113335004515,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 29600,
+      "end_ms": 30000,
+      "start_beat": 54.916666666666664,
+      "end_beat": 54.916666666666664,
+      "event_count": 1,
+      "score": 1.4291348853546637,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.36088473170471996,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 30000,
+      "end_ms": 30400,
+      "start_beat": 55.333333333333336,
+      "end_beat": 55.75,
+      "event_count": 3,
+      "score": 2.5647809527711,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.7888717013219327,
+        "jump": 1.5353035051815236,
+        "chord": 0.6512561288994199,
+        "stamina": 1.3862943611198906,
+        "density": 1.1192315758708453
+      }
+    },
+    {
+      "start_ms": 30400,
+      "end_ms": 30800,
+      "start_beat": 56.166666666666664,
+      "end_beat": 56.583333333333336,
+      "event_count": 2,
+      "score": 1.961402326793624,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.8191603586049142,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.3862943611198906,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 30800,
+      "end_ms": 31200,
+      "start_beat": 57.0,
+      "end_beat": 57.0,
+      "event_count": 1,
+      "score": 1.9060940892227503,
+      "dominant_skill": "jump",
+      "skills": {
+        "stream": 0.3608847317047467,
+        "jump": 1.3862943611198906,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    },
+    {
+      "start_ms": 31200,
+      "end_ms": 31600,
+      "start_beat": 57.416666666666664,
+      "end_beat": 57.833333333333336,
+      "event_count": 2,
+      "score": 1.7377710499072472,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.6193643752911587,
+        "jump": 0.7724348019064413,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.8109302162163288
+      }
+    },
+    {
+      "start_ms": 31600,
+      "end_ms": 32000,
+      "start_beat": 58.25,
+      "end_beat": 58.25,
+      "event_count": 1,
+      "score": 1.4291348853546706,
+      "dominant_skill": "stamina",
+      "skills": {
+        "stream": 0.3608847317047467,
+        "jump": 0.5753641449035618,
+        "chord": 0.0,
+        "stamina": 1.1755733298042381,
+        "density": 0.44628710262841953
+      }
+    }
+  ],
+  "peaks": [
+    {
+      "skill": "stream",
+      "start_ms": 28400,
+      "end_ms": 28800,
+      "score": 0.8217347395908559,
+      "raw_peak": 4.065002562585385,
+      "reason": "lane strain 4.07 over 2 events",
+      "event_indices": [
+        129,
+        130
+      ]
+    },
+    {
+      "skill": "jump",
+      "start_ms": 2000,
+      "end_ms": 2400,
+      "score": 1.5353035051815236,
+      "raw_peak": 1.1547005383792515,
+      "reason": "lane-change coordination 1.15 over 3 events",
+      "event_indices": [
+        9,
+        10,
+        11
+      ]
+    },
+    {
+      "skill": "chord",
+      "start_ms": 0,
+      "end_ms": 400,
+      "score": 0.6512561288994199,
+      "raw_peak": 0.2886751345948129,
+      "reason": "simultaneous-note strain 0.29 over 3 events",
+      "event_indices": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "skill": "stamina",
+      "start_ms": 2400,
+      "end_ms": 2800,
+      "score": 1.5309356842791428,
+      "raw_peak": 5.75,
+      "reason": "5 events in the preceding 1.00 s and 0.30 hold-lane seconds in this section",
+      "event_indices": [
+        12,
+        13
+      ]
+    },
+    {
+      "skill": "density",
+      "start_ms": 0,
+      "end_ms": 400,
+      "score": 1.1192315758708453,
+      "raw_peak": 7.5,
+      "reason": "7.50 events/s in a 400 ms section",
+      "event_indices": [
+        0,
+        1,
+        2
+      ]
+    }
+  ]
+}
