@@ -14,6 +14,7 @@ mania-audio.workspace = true
 mania-timing.workspace = true
 mania-rating = { path = "../mania-rating" }
 mania-performance-rating = { path = "../mania-performance-rating" }
+maniaforge-difficulty-arranger = { path = "../../tools/difficulty_arranger" }
 hound = "3.5"
 serde.workspace = true
 serde_json.workspace = true

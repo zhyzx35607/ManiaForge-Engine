@@ -59,8 +59,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
+    if args.get(1).map(String::as_str) == Some("arrange") {
+        return maniaforge_difficulty_arranger::run(&args[2..]);
+    }
     if args.len() < 3 {
-        return Err("usage: maniaforge score --synthetic | difficulty FILE.osu [--json] | difficulty explain FILE.osu | difficulty compare FIRST.osu SECOND.osu | difficulty --synthetic NAME [--json] | inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | audio FILE.wav [--json] | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
+        return Err("usage: maniaforge score --synthetic | arrange FILE.osu --preset gentle|easy --output FILE.osu | difficulty FILE.osu [--json] | difficulty explain FILE.osu | difficulty compare FIRST.osu SECOND.osu | difficulty --synthetic NAME [--json] | inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | audio FILE.wav [--json] | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
     }
     if args[1] == "difficulty" {
         if args.get(2).map(String::as_str) == Some("explain") {

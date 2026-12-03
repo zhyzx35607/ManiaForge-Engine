@@ -1,0 +1,16 @@
+[package]
+name = "maniaforge-difficulty-arranger"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "maniaforge_difficulty_arranger"
+path = "src/lib.rs"
+
+[[bin]]
+name = "difficulty-arranger"
+path = "src/main.rs"
+
+[dependencies]
+mania-chart-converter = { path = "../../crates/mania-chart-converter" }
