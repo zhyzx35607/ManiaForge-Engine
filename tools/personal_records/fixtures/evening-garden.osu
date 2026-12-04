@@ -1,0 +1,36 @@
+osu file format v14
+
+[General]
+AudioFilename: none
+Mode: 3
+
+[Metadata]
+Title:Evening Garden
+TitleUnicode:Evening Garden
+Artist:ManiaForge Community
+ArtistUnicode:ManiaForge Community
+Creator:ManiaForge
+Version:Warmup
+Source:Original sample chart · CC0 1.0
+Tags:personal-records sample cc0-1.0
+
+[Difficulty]
+HPDrainRate:4
+CircleSize:2
+OverallDifficulty:5
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,100,1,0
+
+[HitObjects]
+64,192,1000,1,0,0:0:0:0:
+384,192,1500,1,0,0:0:0:0:
+64,192,2000,1,0,0:0:0:0:
+384,192,2500,1,0,0:0:0:0:
+64,192,3000,1,0,0:0:0:0:
+384,192,3500,1,0,0:0:0:0:
+64,192,4000,1,0,0:0:0:0:
+384,192,4500,1,0,0:0:0:0:
