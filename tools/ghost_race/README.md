@@ -11,11 +11,15 @@ python3 tools/ghost_race/serve.py
 ```
 
 Open `http://127.0.0.1:8765/`. Choose one of the bundled Phrase Practice
-difficulties or import a local osu!mania `.osu` chart. Choose the bundled
+difficulties or import a local osu!mania `.osu` chart. Choose **Edit this chart**
+to open the local four-key editor with the selected chart. Choose the bundled
 replay, import replay JSON/MFR1, or select **Perfect target**. Set the rate,
 then start and use the lane keys shown on screen (S/D/K/L for 4K). The play
 clock applies the selected rate to both chart notes and ghost events. Chart
 and replay timestamps are aligned relative to the chart's first note.
+
+The editor is served from the same local server at `/editor/`. It can export an
+edited `.osu` copy or send that copy back into Ghost Race with **Open in Player**.
 
 During a race, the page shows score and combo gaps, note-by-note timing,
 timing distribution, and four chart sections. Ghost visibility can be

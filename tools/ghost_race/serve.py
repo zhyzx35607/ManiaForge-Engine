@@ -21,8 +21,15 @@ from tools.personal_records.store import save_play  # noqa: E402
 
 class GhostRaceHandler(SimpleHTTPRequestHandler):
     def translate_path(self, path: str) -> str:
-        if urlsplit(path).path == "/sample/evening-garden.osu":
+        request_path = urlsplit(path).path
+        if request_path == "/sample/evening-garden.osu":
             return str(REPO_ROOT / "tools" / "personal_records" / "fixtures" / "evening-garden.osu")
+        if request_path in ("/editor", "/editor/"):
+            return str(REPO_ROOT / "tools" / "chart_editor" / "index.html")
+        if request_path.startswith("/editor/"):
+            asset = request_path.removeprefix("/editor/")
+            if asset in {"index.html", "styles.css", "app.js", "model.js"}:
+                return str(REPO_ROOT / "tools" / "chart_editor" / asset)
         return super().translate_path(path)
 
     def _json(self, status: int, value: dict) -> None:

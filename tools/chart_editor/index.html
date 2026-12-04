@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ManiaForge Chart Editor</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="model.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">MANIAFORGE · LOCAL TOOLS</p>
+        <h1>Chart Editor</h1>
+      </div>
+      <nav aria-label="Local tools">
+        <a href="http://127.0.0.1:8765/">Ghost Race</a>
+      </nav>
+    </header>
+
+    <section class="source panel" aria-label="Chart and audio">
+      <label class="file-field">
+        <span>Four-key chart</span>
+        <input id="chart-file" type="file" accept=".osu,text/plain">
+      </label>
+      <label class="file-field">
+        <span>Chart audio</span>
+        <input id="audio-file" type="file" accept="audio/*,.wav,.mp3,.ogg,.m4a">
+      </label>
+      <div class="chart-meta">
+        <strong id="chart-title">Choose a local .osu chart</strong>
+        <span id="chart-details">Audio is selected separately from the chart folder.</span>
+      </div>
+      <div class="top-actions">
+        <button id="undo-button" disabled>Undo</button>
+        <button id="export-button" class="primary" disabled>Export .osu</button>
+        <button id="player-button" disabled>Open in Player</button>
+      </div>
+    </section>
+
+    <section class="editor panel" aria-label="Four lane chart editor">
+      <div class="toolbar">
+        <div class="tools" role="group" aria-label="Edit tool">
+          <button id="select-tool" class="tool active" aria-pressed="true">Select</button>
+          <button id="tap-tool" class="tool" aria-pressed="false">Add tap</button>
+          <button id="hold-tool" class="tool" aria-pressed="false">Add hold</button>
+          <button id="delete-button" disabled>Delete</button>
+        </div>
+        <div class="snap-controls">
+          <label class="check"><input id="snap-toggle" type="checkbox" checked> Beat snap</label>
+          <label class="subdivision">Grid
+            <select id="subdivision-select" aria-label="Beat subdivision">
+              <option value="1">Beat</option>
+              <option value="2">1/2</option>
+              <option value="4" selected>1/4</option>
+              <option value="8">1/8</option>
+            </select>
+          </label>
+          <output id="playhead-label">0.000 s</output>
+        </div>
+      </div>
+
+      <div id="timeline-scroll" class="timeline-scroll" aria-label="Scrollable note lanes">
+        <div id="timeline-spacer" class="timeline-spacer">
+          <canvas id="timeline" aria-label="Time ruler and four note lanes"></canvas>
+        </div>
+      </div>
+      <p id="editor-status" class="status" role="status" aria-live="polite">Choose a chart to edit.</p>
+    </section>
+
+    <section class="audition panel" aria-label="Audio audition">
+      <div class="audition-heading">
+        <div>
+          <p class="eyebrow">AUDITION</p>
+          <h2>Play a section</h2>
+        </div>
+        <span id="audio-name">No audio selected</span>
+      </div>
+      <div class="section-controls">
+        <label>Start (s)<input id="section-start" type="number" min="0" step="0.01" value="0"></label>
+        <button id="set-start-button" disabled>Set at playhead</button>
+        <label>End (s)<input id="section-end" type="number" min="0" step="0.01" value="8"></label>
+        <button id="set-end-button" disabled>Set at playhead</button>
+        <button id="play-section-button" class="primary" disabled>Play section</button>
+        <button id="stop-audio-button" disabled>Stop</button>
+      </div>
+      <audio id="audio" preload="metadata"></audio>
+    </section>
+
+    <footer>Local chart and audio files stay in this browser. <a href="http://127.0.0.1:8765/">Open Ghost Race</a></footer>
+  </main>
+</body>
+</html>

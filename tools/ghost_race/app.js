@@ -68,6 +68,25 @@
     };
   }
 
+  function encodeChart(text) {
+    const bytes = new TextEncoder().encode(text);
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  }
+
+  function decodeChart(hash) {
+    const match = String(hash).match(/^#osu=([A-Za-z0-9_-]+)$/);
+    if (!match) return null;
+    const base64 = match[1].replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    return new TextDecoder().decode(bytes);
+  }
+
   function parseReplay(input, originMs = 0) {
     if (typeof input !== 'string') input = JSON.stringify(input);
     const source = input.trim();
@@ -222,7 +241,7 @@
   function mount(doc) {
     const $ = id => doc.getElementById(id);
     const els = {
-      chartSelect: $('chart-select'), chartFile: $('chart-file'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice')
+      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice')
     };
     if (!els.stage) return;
     const ctx = els.stage.getContext('2d');
@@ -234,6 +253,28 @@
     function formatScore(value) { return Math.round(value).toLocaleString(); }
     function signed(value) { return value == null ? '—' : `${value >= 0 ? '+' : ''}${Math.round(value)} ms`; }
 
+    function setChartText(text, label) {
+      const chart = parseOsu(text);
+      chart.source = label;
+      state.chart = chart;
+      state.playerEvents = [];
+      state.done = false;
+      if (els.editChart) els.editChart.href = `/editor/#osu=${encodeChart(text)}`;
+      renderMeta();
+    }
+
+    async function loadChartText(text, label) {
+      resetRace();
+      state.chart = null;
+      state.ghost = null;
+      els.start.disabled = true;
+      setStatus('Loading local chart…');
+      try {
+        setChartText(text, label);
+        await resolveGhost();
+      } catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
+    }
+
     async function loadChart(source, label) {
       resetRace();
       state.chart = null;
@@ -243,12 +284,7 @@
       try {
         const response = await fetch(source);
         if (!response.ok) throw new Error(`Could not load chart (${response.status}).`);
-        const chart = parseOsu(await response.text());
-        chart.source = label;
-        state.chart = chart;
-        state.playerEvents = [];
-        state.done = false;
-        renderMeta();
+        setChartText(await response.text(), label);
         await resolveGhost();
       } catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
     }
@@ -490,9 +526,8 @@
     els.chartSelect.addEventListener('change', () => { state.fileReplay = null; els.chartFile.value = ''; loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text); });
     els.chartFile.addEventListener('change', async () => {
       const file = els.chartFile.files[0]; if (!file) return;
-      resetRace(); state.ghost = null; els.start.disabled = true;
-      try { state.chart = parseOsu(await file.text()); state.chart.source = file.name; state.fileReplay = null; state.playerEvents = []; renderMeta(); await resolveGhost(); }
-      catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
+      state.fileReplay = null;
+      await loadChartText(await file.text(), file.name);
     });
     els.ghostSelect.addEventListener('change', () => { resetRace(); state.fileReplay = null; els.replayFile.value = ''; resolveGhost(); });
     els.replayFile.addEventListener('change', async () => {
@@ -525,10 +560,18 @@
     root.addEventListener('resize', resizeCanvas);
     els.rateOutput.value = `${Number(els.rate.value).toFixed(2)}×`;
     els.start.disabled = true; els.exportJson.disabled = true; els.exportHtml.disabled = true; els.pause.disabled = true; els.restart.disabled = true;
-    loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text);
+    let handoff = null;
+    try { handoff = decodeChart(root.location?.hash || ''); }
+    catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
+    if (handoff !== null) {
+      els.ghostSelect.value = 'target';
+      loadChartText(handoff, 'Edited chart from Chart Editor');
+    } else {
+      loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text);
+    }
     resizeCanvas();
     return { state, start, hit, draw, updateMetrics };
   }
 
-  return { parseOsu, parseReplay, makeTarget, align, chartIdentity, resultCard, mount };
+  return { parseOsu, parseReplay, makeTarget, align, chartIdentity, resultCard, encodeChart, decodeChart, mount };
 });
