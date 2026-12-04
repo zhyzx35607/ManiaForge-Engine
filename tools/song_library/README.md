@@ -13,9 +13,11 @@ Open <http://127.0.0.1:8768/>. The selected chart launches in Ghost Race at `htt
 
 Root locations are saved in the platform's local ManiaForge data directory. Set `MANIAFORGE_SONG_LIBRARY_FILE` to choose a different library settings file. Chart and audio files stay in their imported folders; the server reads them only for indexing, preview, or launch. The bundled Paper Satellites miniature chart and audio are original CC0 assets. Import only chart collections and music you have the legal right to use, and keep copyrighted files on your own device.
 
-To scan a folder from the terminal:
+To scan the bundled sample folder and save it in a separate settings file:
 
 ```sh
-python3 -m tools.song_library.cli scan CHART_FOLDER
-python3 -m tools.song_library.cli scan CHART_FOLDER --json
+python3 -m tools.song_library.cli scan tools/song_library/fixtures/paper-satellites --store /tmp/paper-satellites-library.json
+python3 -m tools.song_library.cli scan --rescan --store /tmp/paper-satellites-library.json --json
 ```
+
+Pass one or more chart-folder paths after `scan` to add roots. The CLI uses the same indexer and saved root list as the Song Library UI. Each added folder is saved, and every scan re-indexes all saved folders. Use `scan --rescan` to scan saved roots without adding folders. The settings file defaults to the platform's local ManiaForge data directory, follows `MANIAFORGE_SONG_LIBRARY_FILE` when set, and can be overridden with `--store PATH`. Add `--json` to print chart records as JSON.

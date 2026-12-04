@@ -78,15 +78,26 @@ class LibraryStore:
             }
 
     def add_root(self, path: str | Path) -> dict[str, Any]:
-        root = Path(path).expanduser().resolve()
-        if not root.is_dir():
-            raise NotADirectoryError(f"library root is not a directory: {root}")
+        self.add_roots([path])
+        return self.snapshot()
+
+    def add_roots(self, paths: list[str | Path]) -> None:
+        """Persist one or more valid roots without rescanning between additions."""
+        normalized = []
+        for path in paths:
+            root = Path(path).expanduser().resolve()
+            if not root.is_dir():
+                raise NotADirectoryError(f"library root is not a directory: {root}")
+            normalized.append(str(root))
+
         with self._lock:
             roots = self._roots()
-            if str(root) not in roots:
-                roots.append(str(root))
-                self._save_roots(roots)
-        return self.snapshot()
+            updated = list(roots)
+            for root in normalized:
+                if root not in updated:
+                    updated.append(root)
+            if updated != roots:
+                self._save_roots(updated)
 
     def remove_root(self, path: str | Path) -> dict[str, Any]:
         """Forget a root only; source charts and audio are never modified."""
