@@ -299,6 +299,27 @@ pub fn simulate(input: &SimulationInput) -> Result<SimulationResult, String> {
     })
 }
 
+/// Runs judgments with the saved engine timing offset applied to chart times.
+/// A positive offset delays expected notes, matching `TimingMap`'s convention.
+pub fn simulate_with_offset(
+    input: &SimulationInput,
+    timing_offset_ms: f64,
+) -> Result<SimulationResult, String> {
+    if !timing_offset_ms.is_finite() {
+        return Err("timing offset must be finite".into());
+    }
+    let shift_ms = timing_offset_ms.round() as i64;
+    let mut adjusted = input.clone();
+    for note in &mut adjusted.notes {
+        note.start_ms = note.start_ms.saturating_add(shift_ms);
+        note.end_ms = note.end_ms.map(|end_ms| end_ms.saturating_add(shift_ms));
+    }
+    for point in &mut adjusted.timing_points {
+        point.time_ms = point.time_ms.saturating_add(shift_ms);
+    }
+    simulate(&adjusted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +396,33 @@ mod tests {
         let mut rules = Ruleset::standard();
         rules.windows.good_ms = 1;
         assert!(rules.validate().is_err());
+    }
+
+    #[test]
+    fn positive_late_and_negative_early_taps_are_compensated_by_same_sign_offsets() {
+        for (tap_error_ms, setting_ms) in [(38, 38.0), (-38, -38.0)] {
+            let input = SimulationInput {
+                schema_version: 1,
+                lanes: 1,
+                ruleset: Ruleset::standard(),
+                notes: vec![Note {
+                    id: 1,
+                    lane: 0,
+                    start_ms: 1000,
+                    end_ms: None,
+                }],
+                timing_points: vec![],
+                events: vec![InputEvent {
+                    time_ms: 1000 + tap_error_ms,
+                    lane: 0,
+                    kind: InputKind::Press,
+                }],
+            };
+            let unadjusted = simulate(&input).unwrap();
+            let adjusted = simulate_with_offset(&input, setting_ms).unwrap();
+            assert_eq!(unadjusted.note_results[0].error_ms, Some(tap_error_ms));
+            assert_eq!(adjusted.note_results[0].error_ms, Some(0));
+            assert_eq!(adjusted.note_results[0].judgement, Judgement::Marvelous);
+        }
     }
 }

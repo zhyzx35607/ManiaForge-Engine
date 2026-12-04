@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "lanes": 1,
+  "ruleset": {
+    "id": "standard-v1",
+    "windows": {
+      "marvelous_ms": 10,
+      "perfect_ms": 22,
+      "great_ms": 45,
+      "good_ms": 90,
+      "ok_ms": 135
+    },
+    "hold_breaks_on_release": true
+  },
+  "notes": [
+    { "id": 1, "lane": 0, "start_ms": 1000, "end_ms": null }
+  ],
+  "timing_points": [],
+  "events": [
+    { "time_ms": 1038, "lane": 0, "kind": "press" }
+  ]
+}

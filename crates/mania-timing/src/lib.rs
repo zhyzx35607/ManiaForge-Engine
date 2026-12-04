@@ -1,5 +1,66 @@
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use std::{env, fmt, fs, io, path::PathBuf};
+
+/// User timing settings shared by the calibration tool and judgment runtime.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimingPreferences {
+    pub schema_version: u32,
+    /// Positive values move expected chart events later in time.
+    pub timing_offset_ms: f64,
+    /// The value replaced by the last calibration save.
+    pub previous_timing_offset_ms: f64,
+}
+
+impl Default for TimingPreferences {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            timing_offset_ms: 0.0,
+            previous_timing_offset_ms: 0.0,
+        }
+    }
+}
+
+impl TimingPreferences {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.schema_version != 1 {
+            return Err("unsupported timing preference schema_version");
+        }
+        if !self.timing_offset_ms.is_finite() || !self.previous_timing_offset_ms.is_finite() {
+            return Err("timing offsets must be finite milliseconds");
+        }
+        Ok(())
+    }
+}
+
+/// Resolves the file shared with `tools/timing_calibration/serve.py`.
+pub fn preferences_path() -> Result<PathBuf, env::VarError> {
+    if let Some(path) = env::var_os("MANIAFORGE_SETTINGS_PATH").filter(|path| !path.is_empty()) {
+        return Ok(PathBuf::from(path));
+    }
+    if let Some(root) = env::var_os("XDG_CONFIG_HOME").filter(|root| !root.is_empty()) {
+        return Ok(PathBuf::from(root).join("maniaforge/settings.json"));
+    }
+    if let Some(root) = env::var_os("APPDATA").filter(|root| !root.is_empty()) {
+        return Ok(PathBuf::from(root).join("ManiaForge/settings.json"));
+    }
+    env::var_os("HOME")
+        .filter(|root| !root.is_empty())
+        .map(|root| PathBuf::from(root).join(".config/maniaforge/settings.json"))
+        .ok_or(env::VarError::NotPresent)
+}
+
+pub fn load_preferences() -> Result<TimingPreferences, Box<dyn std::error::Error>> {
+    let path = preferences_path()?;
+    let preferences = match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => TimingPreferences::default(),
+        Err(error) => return Err(error.into()),
+    };
+    preferences.validate()?;
+    Ok(preferences)
+}
 
 /// Stable input ordering is retained for points at the same timestamp.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
