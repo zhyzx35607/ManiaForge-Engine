@@ -97,7 +97,7 @@ function nextFrameAt(timestamp) {
 async function main() {
   const raceHtml = await nativeFetch(raceBase);
   assert.ok((await raceHtml.text()).includes('Ghost Race'), 'existing play interface boots');
-  const chartResponse = await nativeFetch(`${recordsBase}/fixtures/evening-garden.osu`);
+  const chartResponse = await nativeFetch(`${raceBase}/sample/evening-garden.osu`);
   assert.equal(chartResponse.status, 200, 'sample chart is served');
 
   const GhostRace = require(path.join(root, 'tools/ghost_race/app.js'));
@@ -108,7 +108,7 @@ async function main() {
     'key-hint', 'score-gap', 'player-score', 'ghost-score', 'combo-gap', 'combo-value',
     'accuracy-value', 'mean-value', 'histogram', 'sections', 'export-json', 'export-html', 'notice',
   ]);
-  raceDoc.getElementById('chart-select').value = `${recordsBase}/fixtures/evening-garden.osu`;
+  raceDoc.getElementById('chart-select').value = `${raceBase}/sample/evening-garden.osu`;
   raceDoc.getElementById('chart-select').options = [{ text: 'Evening Garden · Warmup' }];
   raceDoc.getElementById('chart-select').selectedIndex = 0;
   raceDoc.getElementById('ghost-select').value = 'target';
@@ -157,12 +157,15 @@ async function main() {
   assert.ok((await personalHtml.text()).includes('Personal Records'), 'records interface reopens');
   const PersonalRecords = require(path.join(root, 'tools/personal_records/app.js'));
   const recordsDoc = new Document(['search', 'import-file', 'record-count', 'leaderboard-body', 'progress-heading', 'progress-content', 'export-card', 'notice']);
-  PersonalRecords.mount(recordsDoc);
+  const recordsView = PersonalRecords.mount(recordsDoc);
   await waitFor(() => recordsDoc.getElementById('record-count').textContent.includes('2 plays'), 'both finished plays to load into records');
 
   const rows = recordsDoc.getElementById('leaderboard-body').children;
   assert.equal(rows.length, 1, 'same chart, rate, and mode share one leaderboard row');
   assert.match(rows[0].children[2].innerHTML, /8,000/, 'leaderboard shows the correct personal-best score');
+  const twoRuns = await (await nativeFetch(`${recordsBase}/api/records`)).json();
+  assert.equal(recordsView.groupRecords([twoRuns[0], { ...twoRuns[0], rate: 1.25 }]).length, 2,
+    'different playback rates keep separate chart progress groups');
   const progress = recordsDoc.getElementById('progress-content');
   assert.equal(recordsDoc.getElementById('progress-heading').textContent, 'Evening Garden');
   assert.match(progress.children[1].children[2].children[1].textContent, /-30\.00 pp/, 'recent accuracy improvement reflects both runs');

@@ -20,8 +20,12 @@ and replay timestamps are aligned relative to the chart's first note.
 During a race, the page shows score and combo gaps, note-by-note timing,
 timing distribution, and four chart sections. Ghost visibility can be
 toggled without stopping its clock. Pause and restart are available at any
-time. When the race ends, export the result as JSON or a standalone HTML
-result card.
+time. Each completed run saves automatically to the local Personal Records
+store. You can also export JSON or a standalone HTML result card.
+
+The chart menu includes **Evening Garden**, a short sample chart dedicated
+under CC0 1.0. Start `python3 tools/personal_records/serve.py` in another
+terminal to open the records dashboard at `http://127.0.0.1:8766/`.
 
 The comparison score is a local practice scale (Great 1000, Good 700, OK 300,
 Miss 0 per note), intended for side-by-side runs rather than official game

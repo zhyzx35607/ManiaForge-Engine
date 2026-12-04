@@ -9,6 +9,7 @@ import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 TOOL_DIR = Path(__file__).resolve().parent
@@ -19,6 +20,11 @@ from tools.personal_records.store import save_play  # noqa: E402
 
 
 class GhostRaceHandler(SimpleHTTPRequestHandler):
+    def translate_path(self, path: str) -> str:
+        if urlsplit(path).path == "/sample/evening-garden.osu":
+            return str(REPO_ROOT / "tools" / "personal_records" / "fixtures" / "evening-garden.osu")
+        return super().translate_path(path)
+
     def _json(self, status: int, value: dict) -> None:
         encoded = json.dumps(value, ensure_ascii=False).encode("utf-8")
         self.send_response(status)

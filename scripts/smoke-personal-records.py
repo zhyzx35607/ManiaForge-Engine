@@ -56,6 +56,9 @@ def verify_records(path: Path) -> None:
     perfect, shifted, imported = plays
     assert perfect["score"] == 8_000 and perfect["accuracy"] == 1.0
     assert shifted["score"] == 5_600 and shifted["accuracy"] == 0.7
+    assert perfect["chart"]["difficulty"] == "Warmup" and perfect["rate"] == 1
+    assert perfect["score_mode"] == "maniaforge-practice-v1" and perfect["combo"] == 8
+    assert isinstance(perfect["played_at"], str) and perfect["played_at"], "completed plays include a timestamp"
     assert imported["score"] == 5_600, "the imported legacy result is retained"
     assert perfect["chart_id"] == shifted["chart_id"], "same sample chart keeps one identity"
 
@@ -69,6 +72,8 @@ def verify_records(path: Path) -> None:
     assert best_score(plays, perfect)["score"] == 8_000, "the higher score is the personal best"
     other_mode = dict(perfect, score_mode="incompatible-score-mode")
     assert best_score(plays, other_mode) is None, "incompatible score modes never share a best score"
+    other_rate = dict(perfect, rate=1.25)
+    assert best_score(plays, other_rate) is None, "different playback rates never share a best score"
 
 
 def main() -> None:

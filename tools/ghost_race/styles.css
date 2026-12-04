@@ -97,6 +97,7 @@ kbd { display: inline-block; min-width: 19px; text-align: center; color: #dce6f3
 .export-actions button { flex: 1; padding: 8px 7px; font-size: 10px; }
 .notice { min-height: 17px; margin: 8px 2px 0; color: var(--amber); font-size: 11px; }
 footer { color: #68768a; font-size: 10px; text-align: center; padding-top: 5px; }
+footer a { color: var(--cyan); margin-left: 8px; }
 @media (max-width: 1080px) {
   .setup-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .setup-action { min-height: 38px; }
