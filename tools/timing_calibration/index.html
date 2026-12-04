@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b1017">
+  <link rel="icon" href="data:,">
   <title>ManiaForge · Timing calibration</title>
   <style>
     :root {
@@ -368,7 +369,8 @@
     function contextTimeToPerformanceTime(contextTime) {
       if (typeof context.getOutputTimestamp === "function") {
         const timestamp = context.getOutputTimestamp();
-        if (timestamp && Number.isFinite(timestamp.performanceTime) && Number.isFinite(timestamp.contextTime)) {
+        if (timestamp && Number.isFinite(timestamp.performanceTime) && Number.isFinite(timestamp.contextTime)
+          && timestamp.performanceTime > 0 && timestamp.contextTime > 0) {
           return timestamp.performanceTime + (contextTime - timestamp.contextTime) * 1000;
         }
       }
