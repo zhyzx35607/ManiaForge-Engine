@@ -120,7 +120,10 @@ def _osu(path: Path, text: str) -> dict[str, Any]:
     if general.get("Mode") != "3":
         warnings.append("Unreadable chart: expected osu!mania Mode: 3.")
     try:
-        keys = int(float(difficulty_data["CircleSize"]))
+        # CircleSize is an integer in osu!mania and the engine parser rejects
+        # fractional values. Do not silently turn malformed values like 4.5
+        # into a valid four-key chart.
+        keys = int(difficulty_data["CircleSize"])
         if not 1 <= keys <= 18:
             raise ValueError
     except (KeyError, ValueError):
@@ -184,9 +187,16 @@ def _sm(path: Path, text: str) -> list[dict[str, Any]]:
     return rows
 
 
-def _json(path: Path, text: str) -> dict[str, Any]:
+def _json(path: Path, text: str) -> dict[str, Any] | None:
     try:
         chart = json.loads(text)
+    except (json.JSONDecodeError, TypeError, ValueError) as error:
+        return _unreadable(path, "json", str(error))
+    # Local replay files also use JSON and may have a schema_version and keys,
+    # but their event stream is not a chart. Do not list them as broken charts.
+    if isinstance(chart, dict) and isinstance(chart.get("events"), list) and "hit_objects" not in chart:
+        return None
+    try:
         if not isinstance(chart, dict) or chart.get("schema_version") != 1:
             raise ValueError("expected schema_version 1")
         metadata = chart.get("metadata", {})
@@ -207,7 +217,7 @@ def _json(path: Path, text: str) -> dict[str, Any]:
         artist = str(metadata.get("artist") or "")
         difficulty = str(metadata.get("version") or path.stem)
         mapper = str(metadata.get("creator") or "")
-    except (json.JSONDecodeError, TypeError, ValueError) as error:
+    except (TypeError, ValueError) as error:
         return _unreadable(path, "json", str(error))
     return _row(
         path,
@@ -231,7 +241,8 @@ def _chart_rows(path: Path) -> list[dict[str, Any]]:
         return [_osu(path, text)]
     if format_name == "sm":
         return _sm(path, text)
-    return [_json(path, text)]
+    row = _json(path, text)
+    return [row] if row is not None else []
 
 
 def scan_root(root: str | Path) -> list[dict[str, Any]]:

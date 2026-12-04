@@ -51,6 +51,18 @@ class SongLibraryIndexTests(unittest.TestCase):
             self.assertTrue(any("Missing audio:" in notice for row in initial for notice in row["warnings"]))
             self.assertTrue(all(Path(row["chart_path"]).is_file() for row in initial))
 
+            result = subprocess.run(
+                [sys.executable, "-m", "tools.song_library.cli", "scan", str(root)],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Paper Lanterns — Factory", result.stdout)
+            self.assertIn("Easy · 4K · Mapper", result.stdout)
+            self.assertIn("Hard · 4K · Mapper", result.stdout)
+            self.assertEqual(result.stdout.count("Paper Lanterns — Factory"), 1)
+
             (root / "track.wav").write_bytes(b"RIFF")
             moved = root / "renamed-hard.osu"
             hard.rename(moved)
@@ -80,6 +92,15 @@ class SongLibraryIndexTests(unittest.TestCase):
             self.assertIn("Notice: Unreadable chart:", result.stdout)
             self.assertIn("Notice: No audio filename", result.stdout)
 
+    def test_fractional_key_count_is_reported_as_unreadable(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            chart = root / "fractional-keys.osu"
+            chart.write_text(osu("Malformed").replace("CircleSize:4", "CircleSize:4.5"), encoding="utf-8")
+            row = scan_root(root)[0]
+            self.assertIsNone(row["keys"])
+            self.assertTrue(any("CircleSize must be between 1 and 18" in notice for notice in row["warnings"]))
+
     def test_supported_stepmania_and_canonical_json_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -100,8 +121,14 @@ class SongLibraryIndexTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            replay_json = root / "local-replay.json"
+            replay_json.write_text(
+                json.dumps({"schema_version": 1, "keys": 4, "events": [{"time_ms": 0, "column": 0}]}),
+                encoding="utf-8",
+            )
             rows = scan_root(root)
             self.assertEqual({row["format"] for row in rows}, {"sm", "json"})
+            self.assertEqual(len(rows), 2)
             self.assertEqual(next(row for row in rows if row["format"] == "sm")["difficulty"], "Hard")
             self.assertEqual(next(row for row in rows if row["format"] == "json")["keys"], 5)
 
