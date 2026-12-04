@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from tools.song_library.index import scan_root
+from tools.song_library.store import LibraryStore
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -131,6 +132,45 @@ class SongLibraryIndexTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertEqual(next(row for row in rows if row["format"] == "sm")["difficulty"], "Hard")
             self.assertEqual(next(row for row in rows if row["format"] == "json")["keys"], 5)
+
+    def test_library_store_rescans_missing_roots_and_removes_roots_without_deleting_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            root = base / "collection"
+            root.mkdir()
+            chart = root / "Paper Lanterns [Easy].osu"
+            audio = root / "track.wav"
+            chart.write_text(osu("Easy"), encoding="utf-8")
+            audio.write_bytes(b"RIFF")
+            other_root = base / "other-collection"
+            other_root.mkdir()
+            other_chart = other_root / "other.osu"
+            other_chart.write_text(osu("Hard"), encoding="utf-8")
+            store = LibraryStore(base / "config" / "roots.json")
+
+            store.add_root(root)
+            added = store.add_root(other_root)
+            self.assertEqual(len(added["roots"]), 2)
+            self.assertEqual(len(added["rows"]), 2)
+            self.assertTrue(next(row for row in added["rows"] if row["chart_path"] == str(chart.resolve()))["audio_exists"])
+
+            moved = base / "moved-collection"
+            root.rename(moved)
+            rescanned = store.rescan()
+            self.assertEqual(rescanned["roots"], [
+                {"path": str(root.resolve()), "exists": False},
+                {"path": str(other_root.resolve()), "exists": True},
+            ])
+            self.assertEqual([row["chart_path"] for row in rescanned["rows"]], [str(other_chart.resolve())])
+            self.assertFalse(chart.exists())
+            self.assertTrue((moved / chart.name).is_file())
+            self.assertTrue((moved / audio.name).is_file())
+
+            removed = store.remove_root(root)
+            self.assertEqual(removed["roots"], [{"path": str(other_root.resolve()), "exists": True}])
+            self.assertEqual([row["chart_path"] for row in removed["rows"]], [str(other_chart.resolve())])
+            self.assertTrue((moved / chart.name).is_file())
+            self.assertTrue((moved / audio.name).is_file())
 
 
 if __name__ == "__main__":
