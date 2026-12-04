@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Personal Records · ManiaForge</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">MANIAFORGE · LOCAL PROGRESS</p>
+        <h1>Personal Records</h1>
+        <p class="subhead">See your best runs and how your accuracy is changing, chart by chart.</p>
+      </div>
+      <span class="local-tag"><span></span> saved on this device</span>
+    </header>
+
+    <section class="toolbar panel" aria-label="Search and import records">
+      <label class="search-field">
+        <span>Find a chart</span>
+        <input id="search" type="search" placeholder="Title, artist, difficulty, or chart ID" autocomplete="off">
+      </label>
+      <label class="import-field">
+        <span>Import local results</span>
+        <input id="import-file" type="file" accept=".json,application/json,text/plain">
+      </label>
+      <p class="toolbar-note">Your plays and imports stay on this device.</p>
+    </section>
+
+    <div class="content-grid">
+      <section class="leaderboard panel" aria-labelledby="leaderboard-heading">
+        <div class="section-head">
+          <div><span class="eyebrow">YOUR CHARTS</span><h2 id="leaderboard-heading">Leaderboard</h2></div>
+          <span id="record-count" class="count">Loading…</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Chart / difficulty</th><th>Mode</th><th>Best score</th><th>Best accuracy</th><th>Plays</th></tr></thead>
+            <tbody id="leaderboard-body"><tr><td colspan="5" class="empty">Loading your records…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="progress panel" aria-labelledby="progress-heading">
+        <div class="section-head progress-head">
+          <div><span class="eyebrow">CHART PROGRESS</span><h2 id="progress-heading">Choose a chart</h2></div>
+          <button id="export-card" class="primary" disabled>Export progress card</button>
+        </div>
+        <div id="progress-content" class="progress-content">
+          <p class="empty">Select a chart from your leaderboard to see its accuracy trend and recent improvement.</p>
+        </div>
+      </section>
+    </div>
+
+    <div id="notice" class="notice" role="status" aria-live="polite"></div>
+    <footer>Open source · no account or online leaderboard · chart and result files stay local</footer>
+  </main>
+</body>
+</html>
