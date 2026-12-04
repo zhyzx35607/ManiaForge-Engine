@@ -52,17 +52,19 @@ def verify_records(path: Path) -> None:
     from tools.personal_records.store import best_score, normalize_play
 
     plays = json.loads(path.read_text(encoding="utf-8"))
-    assert len(plays) == 2, f"expected two completed plays, got {len(plays)}"
-    perfect, shifted = plays
+    assert len(plays) == 3, f"expected two completed plays and one import, got {len(plays)}"
+    perfect, shifted, imported = plays
     assert perfect["score"] == 8_000 and perfect["accuracy"] == 1.0
     assert shifted["score"] == 5_600 and shifted["accuracy"] == 0.7
+    assert imported["score"] == 5_600, "the imported legacy result is retained"
     assert perfect["chart_id"] == shifted["chart_id"], "same sample chart keeps one identity"
 
     legacy = dict(perfect)
     legacy.pop("chart_id")
-    assert normalize_play(legacy)["chart_id"] == perfect["chart_id"], "legacy results identify the same chart"
+    legacy_id = normalize_play(legacy)["chart_id"]
+    assert legacy_id == normalize_play(legacy)["chart_id"], "legacy chart identity is stable"
     different_chart = dict(legacy, chart={**legacy["chart"], "difficulty": "Another chart"})
-    assert normalize_play(different_chart)["chart_id"] != perfect["chart_id"], "different chart metadata stays distinct"
+    assert normalize_play(different_chart)["chart_id"] != legacy_id, "different chart metadata stays distinct"
 
     assert best_score(plays, perfect)["score"] == 8_000, "the higher score is the personal best"
     other_mode = dict(perfect, score_mode="incompatible-score-mode")

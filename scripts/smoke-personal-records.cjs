@@ -55,13 +55,14 @@ class Element {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
     this.listeners.get(type).push(listener);
   }
+  dispatch(type, event = {}) { for (const listener of this.listeners.get(type) || []) listener({ target: this, ...event }); }
   append(...nodes) { this.children.push(...nodes); }
   appendChild(node) { this.append(node); return node; }
   replaceChildren(...nodes) { this.children = [...nodes]; }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getBoundingClientRect() { return { width: 800, height: 500 }; }
   getContext() { return canvasContext; }
-  click() { this.onclick?.(); for (const listener of this.listeners.get('click') || []) listener({ target: this }); }
+  click() { this.onclick?.(); this.dispatch('click'); }
   remove() {}
 }
 
@@ -117,8 +118,8 @@ async function main() {
   await waitFor(() => race.state.chart && race.state.ghost, 'the sample chart and target to load');
   assert.equal(race.state.chart.objects.length, 8);
 
-  async function completeRun(offset) {
-    race.start();
+  async function completeRun(offset, expectedCount) {
+    raceDoc.getElementById('start-button').click();
     let timestamp = 0;
     let nextObject = 0;
     let steps = 0;
@@ -127,7 +128,8 @@ async function main() {
       timestamp += 50;
       while (nextObject < race.state.chart.objects.length &&
         race.state.clock >= race.state.chart.objects[nextObject].time_ms + offset) {
-        race.hit(race.state.chart.objects[nextObject].column);
+        raceDoc.getElementById('lane-buttons').children[race.state.chart.objects[nextObject].column]
+          .dispatch('pointerdown', { preventDefault() {} });
         nextObject++;
       }
     }
@@ -136,20 +138,26 @@ async function main() {
     assert.ok(race.state.completedResult, 'completion produced a result card');
     await waitFor(async () => {
       const response = await nativeFetch(`${recordsBase}/api/records`);
-      return (await response.json()).length >= completeRun.playCount;
+      return (await response.json()).length >= expectedCount;
     }, 'the finished play to persist');
   }
-  completeRun.playCount = 1;
-  await completeRun(0);
-  completeRun.playCount = 2;
-  await completeRun(50);
+  await completeRun(0, 1);
+  await completeRun(50, 2);
+
+  const result = race.state.completedResult;
+  assert.equal(GhostRace.resultCard(race.state.chart, race.state.playerEvents, race.state.ghost).chart_id, result.chart_id,
+    'the same chart has a stable identity');
+  const changedChart = { ...race.state.chart, objects: race.state.chart.objects.map((note, index) =>
+    index ? note : { ...note, time_ms: note.time_ms + 5 }) };
+  assert.notEqual(GhostRace.resultCard(changedChart, race.state.playerEvents, race.state.ghost).chart_id, result.chart_id,
+    'different note content has a distinct chart identity');
 
   fetchBase = recordsBase;
   const personalHtml = await nativeFetch(recordsBase);
   assert.ok((await personalHtml.text()).includes('Personal Records'), 'records interface reopens');
   const PersonalRecords = require(path.join(root, 'tools/personal_records/app.js'));
   const recordsDoc = new Document(['search', 'import-file', 'record-count', 'leaderboard-body', 'progress-heading', 'progress-content', 'export-card', 'notice']);
-  const recordsView = PersonalRecords.mount(recordsDoc);
+  PersonalRecords.mount(recordsDoc);
   await waitFor(() => recordsDoc.getElementById('record-count').textContent.includes('2 plays'), 'both finished plays to load into records');
 
   const rows = recordsDoc.getElementById('leaderboard-body').children;
@@ -166,6 +174,15 @@ async function main() {
   assert.match(card, /8,000/);
   assert.match(card, /Accuracy over time/);
   assert.match(card, /Personal progress saved on this device/);
+
+  const legacyResult = { ...race.state.completedResult };
+  delete legacyResult.chart_id;
+  recordsDoc.getElementById('import-file').files = [{ text: async () => JSON.stringify(legacyResult) }];
+  recordsDoc.getElementById('import-file').dispatch('change');
+  await waitFor(() => recordsDoc.getElementById('record-count').textContent.includes('3 plays') &&
+    recordsDoc.getElementById('notice').textContent.includes('Imported 1 play'), 'a compatible legacy result import');
+  const stored = await (await nativeFetch(`${recordsBase}/api/records`)).json();
+  assert.equal(stored.length, 3, 'the imported local result was saved');
   console.log('personal records smoke: two completed runs, PB 8,000, accuracy trend, standalone HTML export');
 }
 
