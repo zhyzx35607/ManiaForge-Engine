@@ -186,7 +186,10 @@
     const identity = JSON.stringify([
       String(chart.artist || ''), String(chart.title || 'Untitled Mania chart'),
       String(chart.difficulty || 'Mania'), Number(chart.keys),
-      Number(chart.objects.length), Math.round(Number(chart.duration_ms) || 0)
+      Number(chart.objects.length), Math.round(Number(chart.duration_ms) || 0),
+      chart.objects.map(object => [
+        Number(object.time_ms), Number(object.column), Number(object.end_time_ms), Boolean(object.is_hold)
+      ])
     ]);
     let hash = 2166136261;
     for (const byte of new TextEncoder().encode(identity)) hash = Math.imul(hash ^ byte, 16777619) >>> 0;
