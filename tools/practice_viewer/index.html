@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Mania Practice Viewer</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">MANIAFORGE · LOCAL PRACTICE</p>
+        <h1>Practice Viewer</h1>
+        <p id="chart-meta" class="subhead">Loading your chart…</p>
+      </div>
+      <span class="local-tag"><span></span> chart and audio stay local</span>
+    </header>
+
+    <section class="transport panel" aria-label="Playback controls">
+      <div class="transport-main">
+        <button id="play" class="primary" type="button" disabled aria-label="Play">Play</button>
+        <output id="clock" class="clock" aria-live="off">0:00.000</output>
+        <span class="duration">/ <span id="duration">—</span></span>
+        <label class="seek-field" for="seek"><span class="sr-only">Seek</span>
+          <input id="seek" type="range" min="0" max="1" step="10" value="0" disabled>
+        </label>
+      </div>
+      <div class="control-grid">
+        <label class="control rate-control" for="rate">
+          <span>Playback speed <output id="rate-value">1.00×</output></span>
+          <input id="rate" type="range" min="0.5" max="1.5" step="0.05" value="1" disabled>
+        </label>
+        <label class="control offset-control" for="offset">
+          <span>Audio offset <output id="offset-value">0 ms</output></span>
+          <input id="offset" type="range" min="-1000" max="1000" step="10" value="0" disabled>
+          <small>Positive values move the chart later against the audio.</small>
+        </label>
+        <div class="loop-control" aria-label="A/B practice loop">
+          <div class="loop-heading"><span>Practice loop</span><button id="loop" type="button" aria-pressed="false" disabled>Loop off</button></div>
+          <div class="loop-points">
+            <button id="set-a" type="button" disabled>Set A</button>
+            <output id="point-a">A —</output>
+            <button id="set-b" type="button" disabled>Set B</button>
+            <output id="point-b">B —</output>
+          </div>
+          <small>Seek to a passage, set A and B, then turn looping on.</small>
+        </div>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite">Waiting for the local player…</p>
+      <audio id="audio" preload="metadata"></audio>
+    </section>
+
+    <section class="preview panel" aria-label="Scrolling chart preview">
+      <div class="preview-head">
+        <div><span class="eyebrow">SCROLLING PREVIEW</span><h2 id="song-title">Chart preview</h2></div>
+        <span id="key-count" class="key-count">— keys</span>
+      </div>
+      <div class="stage-wrap">
+        <canvas id="stage" aria-label="Scrolling osu!mania chart lanes with taps, holds, timestamps, and playhead"></canvas>
+      </div>
+      <div class="legend"><span><i class="tap-mark"></i> Tap</span><span><i class="hold-mark"></i> Hold</span><span><i class="playhead-mark"></i> Current position</span></div>
+    </section>
+
+    <footer>Runs on this device using the chart and audio paths you provided to the launcher. No upload or external service.</footer>
+  </main>
+</body>
+</html>

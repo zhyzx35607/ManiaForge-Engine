@@ -1,0 +1,41 @@
+osu file format v14
+
+[General]
+AudioFilename: looping-daydream.wav
+AudioLeadIn: 0
+PreviewTime: -1
+Mode: 3
+
+[Metadata]
+Title: Looping Daydream
+Artist: ManiaForge Sample
+Creator: ManiaForge
+Version: 4K Practice
+
+[Difficulty]
+HPDrainRate: 5
+CircleSize: 4
+OverallDifficulty: 5
+ApproachRate: 5
+SliderMultiplier: 1.4
+SliderTickRate: 1
+
+[TimingPoints]
+0,500,4,2,1,70,1,0
+
+[HitObjects]
+64,192,500,1,0,0:0:0:0:
+192,192,750,1,0,0:0:0:0:
+320,192,1000,128,0,1800:0:0:0:0:
+448,192,1250,1,0,0:0:0:0:
+64,192,1500,1,0,0:0:0:0:
+192,192,1500,1,0,0:0:0:0:
+320,192,2000,1,0,0:0:0:0:
+448,192,2250,128,0,2850:0:0:0:0:
+192,192,3000,1,0,0:0:0:0:
+64,192,3500,128,0,4250:0:0:0:0:
+320,192,4000,1,0,0:0:0:0:
+448,192,4500,1,0,0:0:0:0:
+64,192,5000,1,0,0:0:0:0:
+320,192,5000,1,0,0:0:0:0:
+192,192,5500,1,0,0:0:0:0:
