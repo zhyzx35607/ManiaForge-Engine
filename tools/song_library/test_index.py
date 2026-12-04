@@ -107,7 +107,9 @@ class SongLibraryIndexTests(unittest.TestCase):
             root = Path(temp)
             sm = root / "song.sm"
             sm.write_text(
-                "#TITLE:Lantern Steps;\n#ARTIST:Factory;\n#MUSIC:music.ogg;\n#NOTES:dance-single:\nMapper:\nHard:\n5:\n0,0,0,0,0:\n0000\n1000\n;\n",
+                "#TITLE:Lantern Steps;\n#ARTIST:Factory;\n#MUSIC:music.ogg;\n"
+                "#NOTES:dance-single:\nMapper:\nHard:\n5:\n0,0,0,0,0:\n0000\n1000\n;\n"
+                "#NOTES:dance-single:\nMapper:\nChallenge:\n8:\n0,0,0,0,0:\n0000\n0010\n;\n",
                 encoding="utf-8",
             )
             chart_json = root / "json-chart.json"
@@ -129,8 +131,10 @@ class SongLibraryIndexTests(unittest.TestCase):
             )
             rows = scan_root(root)
             self.assertEqual({row["format"] for row in rows}, {"sm", "json"})
-            self.assertEqual(len(rows), 2)
-            self.assertEqual(next(row for row in rows if row["format"] == "sm")["difficulty"], "Hard")
+            self.assertEqual(len(rows), 3)
+            sm_rows = [row for row in rows if row["format"] == "sm"]
+            self.assertEqual([row["difficulty"] for row in sm_rows], ["Hard", "Challenge"])
+            self.assertEqual([row["chart_index"] for row in sm_rows], [1, 2])
             self.assertEqual(next(row for row in rows if row["format"] == "json")["keys"], 5)
 
     def test_library_store_rescans_missing_roots_and_removes_roots_without_deleting_files(self) -> None:
