@@ -182,7 +182,18 @@
     return replay;
   }
 
-  function resultCard(chart, playerEvents, ghostEvents, rate = 1) {
+  function chartIdentity(chart) {
+    const identity = JSON.stringify([
+      String(chart.artist || ''), String(chart.title || 'Untitled Mania chart'),
+      String(chart.difficulty || 'Mania'), Number(chart.keys),
+      Number(chart.objects.length), Math.round(Number(chart.duration_ms) || 0)
+    ]);
+    let hash = 2166136261;
+    for (const byte of new TextEncoder().encode(identity)) hash = Math.imul(hash ^ byte, 16777619) >>> 0;
+    return `chart-${hash.toString(16).padStart(8, '0')}`;
+  }
+
+  function resultCard(chart, playerEvents, ghostEvents, rate = 1, playedAt = new Date().toISOString()) {
     const playerReplay = normalizeReplayEvents(playerEvents, 0);
     const ghostReplay = normalizeReplayEvents(ghostEvents, 0);
     const player = align(chart, playerReplay);
@@ -190,8 +201,11 @@
     return {
       schema_version: 1,
       title: `${chart.title} · ${chart.difficulty}`,
+      chart_id: chartIdentity(chart),
       chart: { title: chart.title, artist: chart.artist || '', difficulty: chart.difficulty, keys: chart.keys, objects: chart.objects.length, duration_ms: chart.duration_ms },
       rate: Number(rate),
+      score_mode: 'maniaforge-practice-v1',
+      played_at: playedAt,
       player: { score: player.score, accuracy: player.accuracy, combo: player.max_combo, counts: player.counts, mean_signed_error_ms: player.mean_signed_error_ms },
       ghost: { score: ghost.score, accuracy: ghost.accuracy, combo: ghost.max_combo, counts: ghost.counts, mean_signed_error_ms: ghost.mean_signed_error_ms },
       score_gap: player.score - ghost.score,
@@ -209,7 +223,7 @@
     };
     if (!els.stage) return;
     const ctx = els.stage.getContext('2d');
-    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Set() };
+    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Set(), completedResult: null };
     let audioCtx;
 
     function notice(message = '', isError = false) { els.notice.textContent = message; els.notice.style.color = isError ? 'var(--red)' : 'var(--amber)'; }
@@ -306,6 +320,7 @@
       if (!state.chart || !state.ghost) return;
       if (!restart && state.running) return;
       state.playerEvents = [];
+      state.completedResult = null;
       els.exportJson.disabled = true; els.exportHtml.disabled = true;
       els.rate.disabled = true;
       state.clock = -APPROACH_MS;
@@ -329,7 +344,15 @@
       state.running = false; state.done = true; state.clock = state.chart.duration_ms + HIT_WINDOW;
       els.raceState.textContent = 'Race complete'; els.pause.disabled = true; els.pause.textContent = 'Pause'; els.start.disabled = false; els.rate.disabled = false;
       els.exportJson.disabled = false; els.exportHtml.disabled = false;
-      updateMetrics(); draw(); notice('Race complete. Export your comparison card or restart for another run.');
+      updateMetrics(); draw();
+      state.completedResult = resultCard(state.chart, state.playerEvents, state.ghost, Number(els.rate.value));
+      if (root.fetch) {
+        root.fetch('/api/results', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ play: state.completedResult }) })
+          .then(response => { if (!response.ok) throw new Error('record save failed'); notice('Race complete. Personal record saved; export your comparison card or restart for another run.'); })
+          .catch(() => notice('Race complete. The local record store is unavailable; you can still export your comparison card.', true));
+      } else {
+        notice('Race complete. Export your comparison card or restart for another run.');
+      }
     }
     function frame(timestamp) {
       if (!state.running || state.paused) return;
@@ -446,7 +469,7 @@
     }
     function exportResult(format) {
       if (!state.done || !state.chart || !state.ghost) return;
-      const result = resultCard(state.chart, state.playerEvents, state.ghost, Number(els.rate.value));
+      const result = state.completedResult || resultCard(state.chart, state.playerEvents, state.ghost, Number(els.rate.value));
       const json = JSON.stringify(result, null, 2);
       let blob, filename;
       if (format === 'json') { blob = new Blob([json], { type: 'application/json' }); filename = 'mania-ghost-race.json'; }
@@ -504,5 +527,5 @@
     return { state, start, hit, draw, updateMetrics };
   }
 
-  return { parseOsu, parseReplay, makeTarget, align, resultCard, mount };
+  return { parseOsu, parseReplay, makeTarget, align, chartIdentity, resultCard, mount };
 });

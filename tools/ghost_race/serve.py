@@ -1,15 +1,45 @@
 #!/usr/bin/env python3
-"""Serve the local Mania ghost-race practice app on loopback."""
+"""Serve Ghost Race and save finished plays to the local records file."""
 
 from __future__ import annotations
 
 import argparse
+import json
+import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
 TOOL_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOL_DIR.parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+from tools.personal_records.store import save_play  # noqa: E402
+
+
+class GhostRaceHandler(SimpleHTTPRequestHandler):
+    def _json(self, status: int, value: dict) -> None:
+        encoded = json.dumps(value, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def do_POST(self) -> None:
+        if self.path != "/api/results":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length))
+            play = body.get("play", body) if isinstance(body, dict) else body
+            saved = save_play(play)
+        except (ValueError, TypeError, json.JSONDecodeError) as error:
+            self._json(400, {"error": str(error)})
+            return
+        self._json(201, {"play": saved})
 
 
 def main() -> None:
@@ -18,7 +48,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765, help="HTTP port (default: 8765)")
     args = parser.parse_args()
 
-    handler = partial(SimpleHTTPRequestHandler, directory=str(TOOL_DIR))
+    handler = partial(GhostRaceHandler, directory=str(TOOL_DIR))
     server = ThreadingHTTPServer((args.host, args.port), handler)
     print(f"Mania Ghost Race ready at http://{args.host}:{server.server_port}/")
     print("Press Ctrl+C to stop.")
