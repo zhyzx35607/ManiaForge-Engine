@@ -8,6 +8,7 @@ const chartText = fs.readFileSync(path.join(root, 'tools/difficulty_arranger/fix
 const replayText = fs.readFileSync(path.join(__dirname, '../fixtures/phrase-perfect.json'), 'utf8');
 const chart = GhostRace.parseOsu(chartText);
 const replay = GhostRace.parseReplay(replayText, chart.origin_ms);
+assert.equal(GhostRace.decodeChart(`#osu=${GhostRace.encodeChart(chartText)}`), chartText, 'player handoff preserves the local chart text');
 
 const chartId = GhostRace.chartIdentity(chart);
 assert.equal(chartId, GhostRace.chartIdentity(GhostRace.parseOsu(chartText)), 'chart identity is stable when the same chart is parsed again');

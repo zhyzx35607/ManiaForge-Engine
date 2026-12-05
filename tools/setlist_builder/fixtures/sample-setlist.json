@@ -1,0 +1,19 @@
+{
+  "name": "Phrase Practice Warm-up",
+  "charts": [
+    {
+      "path": "tools/difficulty_arranger/fixtures/phrase-chart-gentle.osu",
+      "title": "Phrase Practice",
+      "artist": "ManiaForge",
+      "difficulty": "Original 4K (Gentle)",
+      "rate": 0.9
+    },
+    {
+      "path": "tools/difficulty_arranger/fixtures/phrase-chart.osu",
+      "title": "Phrase Practice",
+      "artist": "ManiaForge",
+      "difficulty": "Original 4K",
+      "rate": 1
+    }
+  ]
+}

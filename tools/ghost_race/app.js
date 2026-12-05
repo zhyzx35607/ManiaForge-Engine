@@ -272,6 +272,7 @@
       try {
         setChartText(text, label);
         await resolveGhost();
+        if (new URLSearchParams(root.location?.search || '').get('autostart') === '1') start();
       } catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
     }
 
@@ -385,6 +386,7 @@
       els.exportJson.disabled = false; els.exportHtml.disabled = false;
       updateMetrics(); draw();
       state.completedResult = resultCard(state.chart, state.playerEvents, state.ghost, Number(els.rate.value));
+      if (root.parent !== root) root.parent.postMessage({ type: 'ghost-race-chart-complete', chartId: chartIdentity(state.chart) }, root.location.origin);
       if (root.fetch) {
         root.fetch('/api/results', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ play: state.completedResult }) })
           .then(response => { if (!response.ok) throw new Error('record save failed'); notice('Race complete. Personal record saved; export your comparison card or restart for another run.'); })
@@ -558,6 +560,8 @@
       if (state.chart) { const column = laneLabels(state.chart.keys).findIndex(key => key.toUpperCase() === label); if (column >= 0) els.laneButtons.children[column]?.classList.remove('active'); }
     });
     root.addEventListener('resize', resizeCanvas);
+    const requestedRate = Number(new URLSearchParams(root.location?.search || '').get('rate'));
+    if (Number.isFinite(requestedRate) && requestedRate >= 0.5 && requestedRate <= 2) els.rate.value = String(requestedRate);
     els.rateOutput.value = `${Number(els.rate.value).toFixed(2)}×`;
     els.start.disabled = true; els.exportJson.disabled = true; els.exportHtml.disabled = true; els.pause.disabled = true; els.restart.disabled = true;
     let handoff = null;
