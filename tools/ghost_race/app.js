@@ -330,7 +330,8 @@
       els.exitLoop.disabled = !state.practice.looping;
     }
     function resetClipRange() {
-      const defaults = sectionPractice.clampRange(0, Math.min(10000, state.chart.duration_ms), state.chart.duration_ms);
+      const initialEnd = setlistMode ? state.chart.duration_ms : Math.min(10000, state.chart.duration_ms);
+      const defaults = sectionPractice.clampRange(0, initialEnd, state.chart.duration_ms);
       state.practice.startMs = defaults.start_ms;
       state.practice.endMs = defaults.end_ms;
       state.practice.playheadMs = defaults.start_ms;
@@ -343,7 +344,7 @@
       const chartId = chartIdentity(state.chart);
       const lastId = store.last[chartId];
       const saved = (store.clips[chartId] || []).find(clip => clip.id === lastId);
-      if (saved) restoreClip(saved, false);
+      if (saved && !setlistMode) restoreClip(saved, false);
       else renderSavedClips();
       els.loop.checked = state.practice.looping;
       const hasAudio = state.chart.sourceUrl && state.chart.sourceUrl.includes('loop-study.osu');
@@ -607,6 +608,7 @@
       } else if (!state.practice.looping) {
         notice('本轮完成。可重练片段或导出成绩卡。');
       }
+      if (setlistMode && (!state.practice.looping || state.practice.stopAfterRound)) notifySetlistCompletion();
       if (state.practice.looping && !state.practice.stopAfterRound) {
         els.start.disabled = true;
         notice(`第 ${state.practice.round} 轮完成，稍后开始下一轮。`);
@@ -614,6 +616,11 @@
       } else {
         els.start.disabled = false;
         state.practice.stopAfterRound = false;
+      }
+    }
+    function notifySetlistCompletion() {
+      if (setlistMode && state.done && root.parent && root.parent !== root) {
+        root.parent.postMessage({ type: 'ghost-race-chart-complete', run: setlistRun, setlistIndex }, root.location.origin);
       }
     }
     function frame(timestamp) {
@@ -830,6 +837,7 @@
         state.practice.stopAfterRound = false;
         els.start.disabled = false;
         notice('已退出循环，可重练当前片段。');
+        notifySetlistCompletion();
       } else if (state.running) {
         state.practice.stopAfterRound = true;
         notice('本轮结束后退出循环。');
@@ -879,6 +887,7 @@
       els.exitLoop.disabled = !state.practice.looping;
       if (!state.practice.looping && state.practice.timer) {
         clearTimeout(state.practice.timer); state.practice.timer = 0; els.start.disabled = false;
+        notifySetlistCompletion();
       }
       if (state.practice.looping && state.running) els.start.disabled = true;
       notice(state.practice.looping ? '循环播放已开启。' : '循环播放已关闭，本轮完成后停止。');
