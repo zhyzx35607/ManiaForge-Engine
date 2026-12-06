@@ -1,0 +1,21 @@
+osu file format v14
+
+[General]
+AudioFilename: none
+Mode: 3
+
+[Metadata]
+Title: ManiaForge Judgement Smoke
+Artist: ManiaForge
+Creator: ManiaForge contributors
+Version: Early Late Miss
+Source: Original short chart for judgement-analysis smoke
+Tags: original cc0 smoke
+
+[Difficulty]
+CircleSize: 2
+
+[HitObjects]
+64,192,1000,1,0
+320,192,2000,1,0
+64,192,3000,1,0

@@ -12,6 +12,7 @@
   const COUNTDOWN_MS = 3000;
   const SECTION_COUNT = 4;
   const CLIP_STORAGE_KEY = 'maniaforge.section-practice.v1';
+  const JUDGEMENT_ANALYSIS_KEY = 'maniaforge.judgement-analysis.v1';
   const KEY_LABELS = ['S', 'D', 'K', 'L', 'A', 'F', 'J', ';', 'Q', 'W', 'E', 'R', 'U', 'I', 'O', 'P', 'Z', 'X'];
 
   function parseOsu(text) {
@@ -369,6 +370,8 @@
       state.done = false;
       state.playerEvents = [];
       state.completedResult = null;
+      const analysisButton = doc.getElementById('judgement-analysis');
+      if (analysisButton) analysisButton.hidden = true;
       els.exportJson.disabled = true; els.exportHtml.disabled = true;
       els.rate.disabled = false;
       els.start.disabled = !state.chart || !state.ghost;
@@ -429,6 +432,7 @@
       const chart = parseOsu(text);
       chart.source = label;
       chart.sourceUrl = sourceUrl;
+      chart.sourceText = text;
       state.chart = chart;
       state.playerEvents = [];
       state.done = false;
@@ -445,6 +449,7 @@
       try {
         setChartText(text, label);
         await resolveGhost();
+        applyRequestedPracticeRange();
         if (new URLSearchParams(root.location?.search || '').get('autostart') === '1') start();
       } catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
     }
@@ -461,6 +466,7 @@
         if (String(source).includes('/section-practice/fixtures/loop-study.osu')) els.ghostSelect.value = 'target';
         setChartText(await response.text(), label, source);
         await resolveGhost();
+        applyRequestedPracticeRange();
       } catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
     }
 
@@ -473,6 +479,24 @@
       resizeCanvas();
       updateMetrics();
       draw();
+    }
+
+    function applyRequestedPracticeRange() {
+      if (!state.chart) return;
+      const params = new URLSearchParams(root.location?.search || '');
+      const startMs = Number(params.get('clipStart'));
+      const endMs = Number(params.get('clipEnd'));
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return;
+      setClipRange(startMs, endMs);
+      const positionMs = Number(params.get('position'));
+      if (Number.isFinite(positionMs)) {
+        state.practice.playheadMs = Math.max(state.practice.startMs, Math.min(state.practice.endMs, positionMs));
+        state.clock = state.practice.playheadMs;
+        renderTimeline();
+        draw();
+      }
+      els.clipName.value = '结算失误片段';
+      notice(`已定位到谱面 ${formatTime(state.practice.playheadMs)}，建议片段 ${formatTime(state.practice.startMs)}–${formatTime(state.practice.endMs)}。`);
     }
 
     async function resolveGhost() {
@@ -548,6 +572,8 @@
     function beginRound() {
       state.playerEvents = [];
       state.completedResult = null;
+      const analysisButton = doc.getElementById('judgement-analysis');
+      if (analysisButton) analysisButton.hidden = true;
       els.exportJson.disabled = true; els.exportHtml.disabled = true;
       els.rate.disabled = true;
       state.practice.round++;
@@ -598,6 +624,24 @@
       state.completedResult = resultCard(clipChart, eventsForClip(state.playerEvents), eventsForClip(state.ghost.events), Number(els.rate.value), undefined, state.timingOffsetMs);
       const hasRun = state.practice.current.total > 0;
       els.exportJson.disabled = !hasRun; els.exportHtml.disabled = !hasRun;
+      const analysisButton = doc.getElementById('judgement-analysis');
+      if (analysisButton) {
+        analysisButton.hidden = !hasRun;
+        if (hasRun) {
+          try {
+            const ledger = root.JudgementLedger;
+            if (!ledger || typeof ledger.captureRun !== 'function') throw new Error('逐键记录模块尚未载入。');
+            const alignment = align(clipChart, eventsForClip(state.playerEvents), Infinity, state.timingOffsetMs);
+            const analysis = ledger.captureRun(clipChart, alignment, state.timingOffsetMs, state.chart.sourceText || '', state.practice.startMs, state.completedResult.played_at);
+            analysis.chart.duration_ms = state.chart.duration_ms;
+            analysis.clip.end_ms = state.practice.endMs;
+            root.sessionStorage.setItem(JUDGEMENT_ANALYSIS_KEY, JSON.stringify(analysis));
+          } catch (error) {
+            analysisButton.hidden = true;
+            notice(`无法保存本局逐键分析：${error.message}`, true);
+          }
+        }
+      }
       els.retryClip.disabled = !hasRun;
       updateMetrics(); renderTimeline(); draw();
       if (root.fetch) {
@@ -891,6 +935,8 @@
     els.visible.addEventListener('change', draw);
     els.exportJson.addEventListener('click', () => exportResult('json'));
     els.exportHtml.addEventListener('click', () => exportResult('html'));
+    const analysisButton = doc.getElementById('judgement-analysis');
+    if (analysisButton) analysisButton.addEventListener('click', () => { root.location.href = '/judgement-analysis/'; });
     doc.addEventListener('keydown', event => {
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       const label = event.key.toUpperCase();

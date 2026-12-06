@@ -26,10 +26,19 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
         request_path = urlsplit(path).path
         if request_path in {"/input-calibration", "/input-calibration/", "/input-calibration/index.html"}:
             return str(REPO_ROOT / "tools" / "input_calibration" / "index.html")
+        if request_path in {"/judgement-analysis", "/judgement-analysis/", "/judgement-analysis/index.html"}:
+            return str(REPO_ROOT / "tools" / "judgement_analysis" / "index.html")
+        if request_path.startswith("/judgement-analysis/"):
+            asset = request_path.removeprefix("/judgement-analysis/")
+            if asset in {"app.js", "stats.js", "styles.css"}:
+                return str(REPO_ROOT / "tools" / "judgement_analysis" / asset)
+            return str(REPO_ROOT / "tools" / "judgement_analysis" / "index.html")
         if request_path == "/sample/evening-garden.osu":
             return str(REPO_ROOT / "tools" / "personal_records" / "fixtures" / "evening-garden.osu")
         if request_path == "/section-practice/state.js":
             return str(REPO_ROOT / "tools" / "section_practice" / "state.js")
+        if request_path == "/judgement-ledger.js":
+            return str(REPO_ROOT / "tools" / "ghost_race" / "judgement-ledger.js")
         section_sample = {
             "/section-practice/fixtures/loop-study.osu": "loop-study.osu",
             "/section-practice/fixtures/loop-study.wav": "loop-study.wav",

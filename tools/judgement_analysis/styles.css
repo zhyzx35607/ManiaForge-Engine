@@ -1,0 +1,88 @@
+:root {
+  color-scheme: dark;
+  --bg: #0c1018;
+  --panel: #141b27;
+  --panel-deep: #101722;
+  --border: #283447;
+  --text: #f1f5fb;
+  --muted: #95a2b6;
+  --cyan: #65dcf5;
+  --mint: #83edc0;
+  --amber: #ffc36d;
+  --red: #ff7894;
+  --violet: #a8a1ff;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+:where([hidden]) { display: none !important; }
+body { margin: 0; min-width: 320px; background: radial-gradient(ellipse at 78% -12%, #213044 0%, transparent 38%), var(--bg); color: var(--text); }
+a { color: inherit; }
+h1, h2, h3, p { margin: 0; }
+.shell { width: min(1100px, calc(100% - 42px)); margin: 0 auto; padding: 30px 0 22px; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 20px; }
+h1 { margin-top: 3px; font-size: clamp(27px, 4vw, 36px); letter-spacing: -.045em; }
+.subhead { margin-top: 5px; color: var(--muted); }
+.eyebrow { color: var(--cyan); font-size: 10px; font-weight: 800; letter-spacing: .17em; }
+.back-link { color: var(--cyan); border: 1px solid #35455d; border-radius: 8px; padding: 9px 13px; font-size: 12px; text-decoration: none; white-space: nowrap; }
+.back-link:hover { border-color: var(--cyan); background: #65dcf51a; }
+.panel { border: 1px solid var(--border); border-radius: 12px; background: linear-gradient(145deg, #171f2d, #121923); box-shadow: 0 14px 36px #00000022; }
+.overview { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 18px 20px; }
+.overview h2 { margin-top: 7px; font-size: 19px; }
+.muted, .axis-note { color: var(--muted); font-size: 11px; }
+.muted { margin-top: 6px; }
+.offset-card { display: grid; grid-template-columns: auto auto; align-items: center; justify-items: end; gap: 4px 12px; padding: 10px 13px; border: 1px solid #334258; border-radius: 9px; background: #101722; white-space: nowrap; }
+.offset-card span { color: var(--muted); font-size: 10px; }
+.offset-card strong { grid-column: 1; grid-row: 2; color: var(--mint); font-size: 21px; font-variant-numeric: tabular-nums; }
+.offset-card a { grid-column: 2; grid-row: 2; color: var(--cyan); font-size: 10px; text-decoration: none; }
+.lanes-panel, .errors-panel { margin-top: 14px; padding: 18px 20px; }
+.section-heading { display: flex; justify-content: space-between; align-items: end; gap: 12px; margin-bottom: 13px; }
+.section-heading h2 { margin-top: 4px; font-size: 17px; }
+.axis-note { text-align: right; }
+.lane-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.lane-card { min-width: 0; padding: 12px 13px 11px; border: 1px solid #2b394c; border-radius: 9px; background: #101722a8; }
+.lane-heading { display: flex; justify-content: space-between; align-items: baseline; }
+.lane-heading h3 { font-size: 13px; }
+.lane-total { color: #8290a4; font-size: 10px; }
+.histogram { position: relative; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: end; gap: 4px; height: 82px; padding: 8px 3px 2px; margin-top: 6px; border-bottom: 1px solid #75839a33; }
+.histogram::after { position: absolute; bottom: 0; top: 5px; left: 50%; border-left: 1px dashed #dbe8f366; content: ""; pointer-events: none; }
+.hist-bar { min-width: 3px; height: 0; border-radius: 3px 3px 0 0; background: #65c9e8; opacity: .86; }
+.hist-bar.negative { background: var(--violet); }
+.hist-bar.positive { background: var(--amber); }
+.hist-bar.zero { background: var(--mint); }
+.histogram-axis { display: flex; justify-content: space-between; color: #8290a4; font-size: 9px; padding: 3px 2px 0; }
+.lane-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin-top: 10px; }
+.count { display: flex; justify-content: space-between; gap: 4px; padding: 6px 7px; border-radius: 6px; background: #182230; color: var(--muted); font-size: 10px; }
+.count strong { color: var(--text); font-size: 11px; font-variant-numeric: tabular-nums; }
+.count.early strong { color: var(--violet); }
+.count.late strong { color: var(--amber); }
+.count.hit strong { color: var(--mint); }
+.count.miss strong { color: var(--red); }
+.error-list { display: grid; gap: 7px; padding: 0; margin: 0; list-style: none; }
+.error-item { overflow: hidden; border: 1px solid #344154; border-radius: 8px; background: #101722; }
+.error-item.is-miss { border-left: 3px solid var(--red); }
+.error-item.is-ok { border-left: 3px solid var(--amber); }
+.error-item.is-good { border-left: 3px solid var(--cyan); }
+.error-link { display: grid; grid-template-columns: minmax(0, 1fr) minmax(130px, .7fr) auto; align-items: center; gap: 12px; min-height: 52px; padding: 8px 12px; text-decoration: none; }
+.error-link:hover { background: #1b2737; }
+.error-location, .error-result { display: flex; align-items: baseline; gap: 10px; }
+.error-location strong { color: var(--cyan); font-size: 12px; font-variant-numeric: tabular-nums; }
+.error-location span, .error-result span { color: var(--muted); font-size: 10px; }
+.error-result strong { font-size: 11px; }
+.is-miss .error-result strong { color: var(--red); }
+.is-ok .error-result strong { color: var(--amber); }
+.is-good .error-result strong { color: var(--cyan); }
+.error-action { color: var(--cyan); font-size: 10px; white-space: nowrap; }
+.empty-state { border: 1px dashed #344154; border-radius: 8px; padding: 18px; color: var(--muted); text-align: center; font-size: 12px; }
+.status { min-height: 18px; margin: 9px 2px 0; color: var(--muted); font-size: 10px; }
+footer { padding-top: 5px; color: #68768a; text-align: center; font-size: 10px; }
+@media (max-width: 680px) {
+  .shell { width: calc(100% - 22px); padding-top: 18px; }
+  .topbar { align-items: flex-start; }
+  .overview { align-items: flex-start; flex-direction: column; padding: 15px; }
+  .offset-card { width: 100%; justify-items: start; }
+  .lanes-panel, .errors-panel { padding: 15px; }
+  .lane-grid { grid-template-columns: 1fr; }
+  .error-link { grid-template-columns: 1fr auto; gap: 5px 8px; padding: 9px; }
+  .error-result { grid-column: 1; }
+  .error-action { grid-column: 2; grid-row: 1 / 3; }
+}

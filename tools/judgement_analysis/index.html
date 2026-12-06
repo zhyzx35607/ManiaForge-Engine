@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>逐键偏差分析 · ManiaForge</title>
+  <link rel="stylesheet" href="/judgement-analysis/styles.css">
+  <script src="/judgement-analysis/stats.js" defer></script>
+  <script src="/judgement-analysis/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">MANIAFORGE · 本地结算</p>
+        <h1>逐键偏差分析</h1>
+        <p class="subhead">按轨道查看偏早、偏晚与漏击，选择失误继续练习。</p>
+      </div>
+      <a class="back-link" href="/">返回播放器</a>
+    </header>
+
+    <section class="overview panel" aria-label="本局信息">
+      <div>
+        <p class="eyebrow">本局谱面</p>
+        <h2 id="chart-title">正在读取结算数据…</h2>
+        <p id="chart-details" class="muted"></p>
+      </div>
+      <div class="offset-card">
+        <span>本局使用的输入偏移</span>
+        <strong id="timing-offset">—</strong>
+        <a href="/input-calibration/">查看校准设置</a>
+      </div>
+    </section>
+
+    <section class="panel lanes-panel" aria-labelledby="lanes-title">
+      <div class="section-heading">
+        <div><p class="eyebrow">逐轨道</p><h2 id="lanes-title">偏差分布</h2></div>
+        <p class="axis-note">提前 ← 毫秒 → 滞后</p>
+      </div>
+      <div id="lane-analysis" class="lane-grid"></div>
+    </section>
+
+    <section class="panel errors-panel" aria-labelledby="errors-title">
+      <div class="section-heading">
+        <div><p class="eyebrow">按谱面时间排列</p><h2 id="errors-title">偏差与失误记录</h2></div>
+        <p class="axis-note">选择记录定位时间并带入建议片段</p>
+      </div>
+      <ol id="error-list" class="error-list"></ol>
+      <p id="empty-state" class="empty-state" hidden></p>
+    </section>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <footer>本局数据仅保存在当前浏览器会话中 · 漏击没有命中偏差值</footer>
+  </main>
+</body>
+</html>

@@ -9,6 +9,7 @@ ManiaForge Engine 是一套开源的 osu!mania 谱面分析与本地练习工具
 - **小节循环练习**：在播放器时间轴标记 A/B 区间，设置速度并循环练习；每轮显示片段准确率、漏键、最高连击及与上一轮的差异。片段可按谱面保存并在下次打开时恢复。
 - **Ghost Race 本地对练**：对照已保存演奏或理想目标线练习，查看逐键时差、统计和小节表现，并导出 JSON 或独立成绩卡。
 - **输入偏移校准**：在本地播放器中跟随程序生成的节拍敲键，查看每次敲击提前或延后多少，并用中位数估算建议；可试听、手动微调、恢复默认、保存并进入原创短谱试玩。
+- **逐键判定分析**：每轮结算后可按轨道查看提前、滞后、漏击与命中分布，查看本局应用的输入偏移，并从失误记录跳到谱面时间和建议片段。分析数据只保存在浏览器会话中。
 - **配套浏览器工具**：包括谱面编辑器、个人记录看板、歌库、本地难度编排器和输入偏移校准器。它们使用 Python 标准库提供本地页面，不需要额外前端依赖。
 - **隐私与素材**：导入的谱面、回放和练习成绩默认留在本机；不要导入或分发你无权使用的谱面与音频。
 
@@ -42,6 +43,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 python3 -m unittest tools.song_library.test_index tools.setlist_builder.test_setlist_store tools.input_calibration.test_settings
 node tools/ghost_race/tests/smoke.test.cjs
+node tools/judgement_analysis/analysis.test.cjs
+node tools/ghost_race/tests/judgement-ledger.test.cjs
 node tools/input_calibration/smoke.test.cjs
 node tools/input_calibration/flow_smoke.test.cjs
 ```
@@ -57,5 +60,6 @@ node tools/input_calibration/flow_smoke.test.cjs
 - `tools/chart_editor`、`tools/personal_records`、`tools/song_library`：谱面编辑、练习记录和本地歌库。歌库可用 `python3 -m tools.song_library.cli scan CHART_FOLDER` 扫描已有曲库。
 - `tools/difficulty_arranger`、`tools/difficulty_lab`：谱面难度编排与分析报告。
 - `tools/input_calibration`：节拍输入偏移校准页与设置，通常由 Ghost Race 播放器顶部的“输入偏移校准”入口打开；也可运行 `python3 tools/input_calibration/serve.py` 启动。
+- `tools/judgement_analysis`：Ghost Race 结算后的逐轨道偏差分布与失误定位页面，通过结算页的“查看逐键偏差分析”入口打开。
 
 各工具的详细用法见其目录下的中文说明文档。所有难度、对练和成绩统计均用于本地练习与分析，不会向游戏提交成绩。
