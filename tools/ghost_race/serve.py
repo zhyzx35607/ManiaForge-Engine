@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -17,11 +18,14 @@ REPO_ROOT = TOOL_DIR.parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 from tools.personal_records.store import save_play  # noqa: E402
+from tools.input_calibration.settings import read_preferences, write_preferences  # noqa: E402
 
 
 class GhostRaceHandler(SimpleHTTPRequestHandler):
     def translate_path(self, path: str) -> str:
         request_path = urlsplit(path).path
+        if request_path in {"/input-calibration", "/input-calibration/", "/input-calibration/index.html"}:
+            return str(REPO_ROOT / "tools" / "input_calibration" / "index.html")
         if request_path == "/sample/evening-garden.osu":
             return str(REPO_ROOT / "tools" / "personal_records" / "fixtures" / "evening-garden.osu")
         if request_path == "/section-practice/state.js":
@@ -44,23 +48,64 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
         encoded = json.dumps(value, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(encoded)))
         self.end_headers()
         self.wfile.write(encoded)
 
+    def do_GET(self) -> None:
+        if urlsplit(self.path).path == "/api/settings":
+            try:
+                self._json(200, read_preferences())
+            except (OSError, ValueError, RuntimeError) as error:
+                self._json(500, {"error": f"读取本机输入设置失败：{error}"})
+            return
+        super().do_GET()
+
     def do_POST(self) -> None:
-        if self.path != "/api/results":
+        request_path = urlsplit(self.path).path
+        if request_path == "/api/results":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length))
+                play = body.get("play", body) if isinstance(body, dict) else body
+                saved = save_play(play)
+            except (ValueError, TypeError, json.JSONDecodeError) as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(201, {"play": saved})
+            return
+        if request_path not in {"/api/save", "/api/reset", "/api/restore"}:
             self.send_error(404)
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(length))
-            play = body.get("play", body) if isinstance(body, dict) else body
-            saved = save_play(play)
-        except (ValueError, TypeError, json.JSONDecodeError) as error:
+            request = json.loads(self.rfile.read(length)) if length else {}
+            preferences = read_preferences()
+            if request_path == "/api/save":
+                value = request.get("timing_offset_ms") if isinstance(request, dict) else None
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                    raise ValueError("输入偏移必须是有限毫秒数")
+                if not -200 <= value <= 200:
+                    raise ValueError("输入偏移须在 −200 至 +200 毫秒之间")
+                preferences["previous_timing_offset_ms"] = preferences["timing_offset_ms"]
+                preferences["timing_offset_ms"] = float(value)
+            elif request_path == "/api/reset":
+                preferences["previous_timing_offset_ms"] = preferences["timing_offset_ms"]
+                preferences["timing_offset_ms"] = 0.0
+            else:
+                preferences["timing_offset_ms"] = preferences["previous_timing_offset_ms"]
+            write_preferences(preferences)
+        except json.JSONDecodeError:
+            self._json(400, {"error": "设置请求格式无效"})
+            return
+        except (OSError, RuntimeError) as error:
+            self._json(400, {"error": f"无法保存本机设置：{error}"})
+            return
+        except (ValueError, TypeError) as error:
             self._json(400, {"error": str(error)})
             return
-        self._json(201, {"play": saved})
+        self._json(200, preferences)
 
 
 def main() -> None:

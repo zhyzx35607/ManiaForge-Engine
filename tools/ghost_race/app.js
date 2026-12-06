@@ -133,8 +133,9 @@
 
   function asEvents(replay) { return Array.isArray(replay) ? replay : (replay && replay.events) || []; }
 
-  function align(chart, replay, throughMs = Infinity) {
-    const events = asEvents(replay).filter(event => event.action === 'down' && event.time_ms <= throughMs);
+  function align(chart, replay, throughMs = Infinity, inputOffsetMs = 0) {
+    const offset = Number.isFinite(inputOffsetMs) ? inputOffsetMs : 0;
+    const events = asEvents(replay).filter(event => event.action === 'down' && event.time_ms - offset <= throughMs);
     const claimed = new Set();
     const notes = [];
     const sectionSize = Math.max(1, Math.ceil(chart.objects.length / SECTION_COUNT));
@@ -146,7 +147,7 @@
       for (let eventIndex = 0; eventIndex < events.length; eventIndex++) {
         const event = events[eventIndex];
         if (claimed.has(eventIndex) || event.column !== object.column) continue;
-        const delta = event.time_ms - object.time_ms;
+        const delta = event.time_ms - offset - object.time_ms;
         if (Math.abs(delta) <= HIT_WINDOW && Math.abs(delta) < Math.abs(bestDelta)) {
           best = eventIndex;
           bestDelta = delta;
@@ -218,10 +219,11 @@
     return `chart-${hash.toString(16).padStart(8, '0')}`;
   }
 
-  function resultCard(chart, playerEvents, ghostEvents, rate = 1, playedAt = new Date().toISOString()) {
+  function resultCard(chart, playerEvents, ghostEvents, rate = 1, playedAt = new Date().toISOString(), inputOffsetMs = 0) {
     const playerReplay = normalizeReplayEvents(playerEvents, 0);
     const ghostReplay = normalizeReplayEvents(ghostEvents, 0);
-    const player = align(chart, playerReplay);
+    const offset = Number.isFinite(inputOffsetMs) ? inputOffsetMs : 0;
+    const player = align(chart, playerReplay, Infinity, offset);
     const ghost = align(chart, ghostReplay);
     return {
       schema_version: 1,
@@ -229,6 +231,7 @@
       chart_id: chartIdentity(chart),
       chart: { title: chart.title, artist: chart.artist || '', difficulty: chart.difficulty, keys: chart.keys, objects: chart.objects.length, duration_ms: chart.duration_ms },
       rate: Number(rate),
+      timing_offset_ms: offset,
       score_mode: 'maniaforge-practice-v1',
       played_at: playedAt,
       player: { score: player.score, accuracy: player.accuracy, combo: player.max_combo, counts: player.counts, mean_signed_error_ms: player.mean_signed_error_ms },
@@ -249,7 +252,7 @@
     if (!els.stage) return;
     const ctx = els.stage.getContext('2d');
     const sectionPractice = root.SectionPractice || (typeof require === 'function' ? require('../section_practice/state.js') : null);
-    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Set(), completedResult: null, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, chartSlice: null } };
+    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Set(), completedResult: null, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, chartSlice: null } };
     let audioCtx;
 
     function notice(message = '', isError = false) { els.notice.textContent = message; els.notice.style.color = isError ? 'var(--red)' : 'var(--amber)'; }
@@ -400,7 +403,26 @@
       return events.filter(event => event.time_ms >= start - HIT_WINDOW && event.time_ms <= end + HIT_WINDOW).map(event => ({ ...event, time_ms: event.time_ms - start }));
     }
     function liveClipAlign(events, throughMs) {
-      return align(selectedChartSlice(), eventsForClip(events), throughMs);
+      const offset = events === state.ghost?.events ? 0 : state.timingOffsetMs;
+      return align(selectedChartSlice(), eventsForClip(events), throughMs, offset);
+    }
+
+    async function loadTimingSettings() {
+      try {
+        const response = await root.fetch('/api/settings', { cache: 'no-store' });
+        if (!response.ok) throw new Error('读取输入偏移失败');
+        const settings = await response.json();
+        if (!Number.isFinite(settings.timing_offset_ms)) throw new Error('输入偏移设置无效');
+        state.timingOffsetMs = settings.timing_offset_ms;
+      } catch (_) {
+        state.timingOffsetMs = 0;
+        notice('无法读取已保存的输入偏移，本轮将使用默认值 0 ms。', true);
+      } finally {
+        state.timingReady = true;
+        const label = doc.getElementById('timing-offset-label');
+        if (label) label.textContent = `当前输入偏移：${state.timingOffsetMs >= 0 ? '+' : '−'}${Math.abs(state.timingOffsetMs).toFixed(1)} ms`;
+        updateMetrics();
+      }
     }
 
     function setChartText(text, label, sourceUrl = '') {
@@ -494,7 +516,7 @@
         const button = doc.createElement('button');
         button.className = 'lane-button'; button.type = 'button'; button.textContent = label;
         button.setAttribute('aria-label', `第 ${column + 1} 轨（${label}）`);
-        button.addEventListener('pointerdown', event => { event.preventDefault(); hit(column); button.classList.add('active'); });
+        button.addEventListener('pointerdown', event => { event.preventDefault(); hit(column, event.timeStamp); button.classList.add('active'); });
         button.addEventListener('pointerup', () => button.classList.remove('active'));
         button.addEventListener('pointerleave', () => button.classList.remove('active'));
         els.laneButtons.appendChild(button);
@@ -516,6 +538,7 @@
     }
 
     function start(restart = false) {
+      if (!state.timingReady) { notice('正在读取已保存的输入偏移，请稍候。'); return; }
       if (!state.chart || !state.ghost) return;
       if (!restart && state.running) return;
       clearTimeout(state.practice.timer); state.practice.timer = 0;
@@ -565,14 +588,14 @@
       els.raceState.textContent = `第 ${state.practice.round} 轮完成`;
       els.pause.disabled = true; els.pause.textContent = '暂停'; els.start.disabled = state.practice.looping && !state.practice.stopAfterRound; els.rate.disabled = false;
       const summary = sectionPractice.withComparison(
-        sectionPractice.summarizeRound(state.chart, state.playerEvents, state.practice.startMs, state.practice.endMs, align),
+        sectionPractice.summarizeRound(state.chart, state.playerEvents, state.practice.startMs, state.practice.endMs, (chart, events) => align(chart, events, Infinity, state.timingOffsetMs)),
         state.practice.previous
       );
       state.practice.current = { ...summary, round: state.practice.round };
       state.practice.previous = summary;
       renderRoundResult(state.practice.current);
       const clipChart = selectedChartSlice();
-      state.completedResult = resultCard(clipChart, eventsForClip(state.playerEvents), eventsForClip(state.ghost.events), Number(els.rate.value));
+      state.completedResult = resultCard(clipChart, eventsForClip(state.playerEvents), eventsForClip(state.ghost.events), Number(els.rate.value), undefined, state.timingOffsetMs);
       const hasRun = state.practice.current.total > 0;
       els.exportJson.disabled = !hasRun; els.exportHtml.disabled = !hasRun;
       els.retryClip.disabled = !hasRun;
@@ -616,9 +639,12 @@
       updateMetrics(); renderTimeline(); draw();
       state.raf = requestAnimationFrame(frame);
     }
-    function hit(column) {
+    function hit(column, eventTime = root.performance?.now?.()) {
       if (!state.running || state.paused) return;
-      const timing = Math.round(state.clock);
+      const now = root.performance?.now?.() ?? state.lastFrame;
+      const sampledAt = Number.isFinite(eventTime) && Math.abs(eventTime - now) < 60000 ? eventTime : now;
+      const frameElapsed = state.lastFrame ? Math.max(0, sampledAt - state.lastFrame) : 0;
+      const timing = Math.round(state.clock + frameElapsed * Number(els.rate.value));
       if (timing < state.practice.startMs - HIT_WINDOW || timing > state.practice.endMs + HIT_WINDOW) return;
       state.playerEvents.push({ time_ms: timing, column, action: 'down' }, { time_ms: timing + 1, column, action: 'up' });
       state.playerEvents.sort((a, b) => a.time_ms - b.time_ms);
@@ -746,7 +772,7 @@
     }
     function exportResult(format) {
       if (!state.done || !state.chart || !state.ghost) return;
-      const result = state.completedResult || resultCard(state.chart, state.playerEvents, state.ghost, Number(els.rate.value));
+      const result = state.completedResult || resultCard(state.chart, state.playerEvents, state.ghost, Number(els.rate.value), undefined, state.timingOffsetMs);
       const json = JSON.stringify(result, null, 2);
       let blob, filename;
       if (format === 'json') { blob = new Blob([json], { type: 'application/json' }); filename = 'mania-section-practice.json'; }
@@ -872,7 +898,7 @@
       if (column < 0) return;
       event.preventDefault();
       if (state.pressed.has(label)) return;
-      state.pressed.add(label); hit(column);
+      state.pressed.add(label); hit(column, event.timeStamp);
       els.laneButtons.children[column]?.classList.add('active');
     });
     doc.addEventListener('keyup', event => {
@@ -893,6 +919,7 @@
     } else {
       loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text);
     }
+    loadTimingSettings();
     resizeCanvas();
     return { state, start, hit, draw, updateMetrics };
   }

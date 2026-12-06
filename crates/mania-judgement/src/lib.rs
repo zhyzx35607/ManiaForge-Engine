@@ -299,8 +299,9 @@ pub fn simulate(input: &SimulationInput) -> Result<SimulationResult, String> {
     })
 }
 
-/// Runs judgments with the saved engine timing offset applied to chart times.
-/// A positive offset delays expected notes, matching `TimingMap`'s convention.
+/// Runs judgments with the saved input timing offset applied to input events.
+/// A positive value means the measured key event was late, so judgment treats it as earlier.
+/// Chart note times and timing points remain unchanged.
 pub fn simulate_with_offset(
     input: &SimulationInput,
     timing_offset_ms: f64,
@@ -310,12 +311,8 @@ pub fn simulate_with_offset(
     }
     let shift_ms = timing_offset_ms.round() as i64;
     let mut adjusted = input.clone();
-    for note in &mut adjusted.notes {
-        note.start_ms = note.start_ms.saturating_add(shift_ms);
-        note.end_ms = note.end_ms.map(|end_ms| end_ms.saturating_add(shift_ms));
-    }
-    for point in &mut adjusted.timing_points {
-        point.time_ms = point.time_ms.saturating_add(shift_ms);
+    for event in &mut adjusted.events {
+        event.time_ms = event.time_ms.saturating_sub(shift_ms);
     }
     simulate(&adjusted)
 }
@@ -399,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn positive_late_and_negative_early_taps_are_compensated_by_same_sign_offsets() {
+    fn positive_late_and_negative_early_taps_are_compensated_without_moving_chart_times() {
         for (tap_error_ms, setting_ms) in [(38, 38.0), (-38, -38.0)] {
             let input = SimulationInput {
                 schema_version: 1,
@@ -411,18 +408,31 @@ mod tests {
                     start_ms: 1000,
                     end_ms: None,
                 }],
-                timing_points: vec![],
+                timing_points: vec![TimingPoint {
+                    time_ms: 900,
+                    windows: TimingWindows {
+                        marvelous_ms: 10,
+                        perfect_ms: 22,
+                        great_ms: 45,
+                        good_ms: 90,
+                        ok_ms: 135,
+                    },
+                }],
                 events: vec![InputEvent {
                     time_ms: 1000 + tap_error_ms,
                     lane: 0,
                     kind: InputKind::Press,
                 }],
             };
+            let original_notes = input.notes.clone();
+            let original_timing_points = input.timing_points.clone();
             let unadjusted = simulate(&input).unwrap();
             let adjusted = simulate_with_offset(&input, setting_ms).unwrap();
             assert_eq!(unadjusted.note_results[0].error_ms, Some(tap_error_ms));
             assert_eq!(adjusted.note_results[0].error_ms, Some(0));
             assert_eq!(adjusted.note_results[0].judgement, Judgement::Marvelous);
+            assert_eq!(input.notes, original_notes);
+            assert_eq!(input.timing_points, original_timing_points);
         }
     }
 }

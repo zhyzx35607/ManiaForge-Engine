@@ -37,6 +37,15 @@ const offsetReplay = GhostRace.parseReplay(JSON.stringify({
 assert.equal(offsetReplay.events[0].time_ms, 0, 'absolute replay times normalize against the first chart note');
 assert.equal(GhostRace.align(offsetChart, offsetReplay).counts.great, 1);
 
+const lateReplay = { events: [{ time_ms: 35, column: 0, action: 'down' }] };
+const correctedLate = GhostRace.align(offsetChart, lateReplay, Infinity, 35);
+assert.equal(correctedLate.notes[0].time_ms, 0, 'input correction leaves the chart note time unchanged');
+assert.equal(correctedLate.notes[0].error_ms, 0, 'positive input offset subtracts lateness from the key event');
+assert.equal(correctedLate.counts.great, 1, 'saved input correction changes the live judgment result');
+const offsetCard = GhostRace.resultCard(offsetChart, lateReplay, GhostRace.makeTarget(offsetChart), 1, undefined, 35);
+assert.equal(offsetCard.timing_offset_ms, 35, 'exported plays record the active input correction');
+assert.equal(offsetCard.player.mean_signed_error_ms, 0, 'exported play statistics use corrected input timing');
+
 const mfr = GhostRace.parseReplay('MFR1\nkeys=4\n0,0,down\n1,0,up', chart.origin_ms);
 assert.equal(mfr.events.length, 2, 'local MFR1 replay files import');
 

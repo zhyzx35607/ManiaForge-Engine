@@ -6,7 +6,8 @@ use std::{env, fmt, fs, io, path::PathBuf};
 #[serde(default)]
 pub struct TimingPreferences {
     pub schema_version: u32,
-    /// Positive values move expected chart events later in time.
+    /// Input correction in milliseconds: a positive value means key events were measured late,
+    /// so judgment subtracts it from input-event time. It never shifts chart notes or timing points.
     pub timing_offset_ms: f64,
     /// The value replaced by the last calibration save.
     pub previous_timing_offset_ms: f64,
@@ -34,7 +35,7 @@ impl TimingPreferences {
     }
 }
 
-/// Resolves the file shared with `tools/timing_calibration/serve.py`.
+/// Resolves the file shared with the local input-calibration tool and judgment runner.
 pub fn preferences_path() -> Result<PathBuf, env::VarError> {
     if let Some(path) = env::var_os("MANIAFORGE_SETTINGS_PATH").filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
