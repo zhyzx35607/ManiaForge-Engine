@@ -122,8 +122,7 @@
     function median(values) { const sorted = [...values].sort((a, b) => a - b); const mid = Math.floor(sorted.length / 2); return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2; }
     function currentErrors() { return session ? session.slots.filter(value => value !== null) : []; }
     function sessionStats() {
-      const entries = session ? session.slots.map((error, index) => error === null ? null : { beat: index + 1, error }).filter(Boolean) : [];
-      const errors = entries.map(entry => entry.error);
+      const errors = currentErrors();
       if (errors.length < MIN_TAPS) return null;
       const center = median(errors), mad = median(errors.map(value => Math.abs(value - center)));
       return { center, mad, errors };
@@ -153,7 +152,8 @@
         : `试玩将比已保存值多校正 ${format(change)}。正值会在判定中从按键事件时间扣除，不会移动音符。`;
     }
     function render() {
-      const errors = currentErrors();
+      const entries = session ? session.slots.map((error, index) => error === null ? null : { beat: index + 1, error }).filter(Boolean) : [];
+      const errors = entries.map(entry => entry.error);
       const early = errors.filter(value => value < -15).length;
       const centered = errors.filter(value => Math.abs(value) <= 15).length;
       const late = errors.filter(value => value > 15).length;
