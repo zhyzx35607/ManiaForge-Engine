@@ -423,6 +423,7 @@
       try {
         setChartText(text, label);
         await resolveGhost();
+        if (new URLSearchParams(root.location?.search || '').get('autostart') === '1') start();
       } catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
     }
 
@@ -879,6 +880,8 @@
       if (state.chart) { const column = laneLabels(state.chart.keys).findIndex(key => key.toUpperCase() === label); if (column >= 0) els.laneButtons.children[column]?.classList.remove('active'); }
     });
     root.addEventListener('resize', resizeCanvas);
+    const requestedRate = Number(new URLSearchParams(root.location?.search || '').get('rate'));
+    if (Number.isFinite(requestedRate) && requestedRate >= 0.5 && requestedRate <= 2) els.rate.value = String(requestedRate);
     els.rateOutput.value = `${Number(els.rate.value).toFixed(2)}×`;
     els.start.disabled = true; els.exportJson.disabled = true; els.exportHtml.disabled = true; els.pause.disabled = true; els.restart.disabled = true;
     let handoff = null;

@@ -1,0 +1,11 @@
+Looping Daydream (`looping-daydream.osu` and `looping-daydream.wav`) is an
+original synthetic sample created for ManiaForge. It contains no third-party
+music or chart material and is dedicated to the public domain under the
+Creative Commons CC0 1.0 Universal dedication:
+
+https://creativecommons.org/publicdomain/zero/1.0/
+
+You may copy, modify, distribute, and perform these files, including for
+commercial purposes, without asking permission. The dedication is made to the
+extent permitted by law; the CC0 public license applies where the dedication
+cannot take effect. The files are provided without warranties.

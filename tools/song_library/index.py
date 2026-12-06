@@ -33,6 +33,7 @@ def _row(
     audio: str | None = None,
     format: str,
     warnings: list[str] | None = None,
+    chart_index: int | None = None,
 ) -> dict[str, Any]:
     chart_path = str(path.resolve())
     title = title or path.parent.name or path.stem
@@ -46,7 +47,7 @@ def _row(
         notices.append("No audio filename is listed in this chart.")
     elif not audio_exists:
         notices.append(f"Missing audio: {audio_path}")
-    return {
+    row = {
         "song_id": _song_id(title, artist),
         "title": title,
         "artist": artist,
@@ -59,6 +60,9 @@ def _row(
         "format": format,
         "warnings": notices,
     }
+    if chart_index is not None:
+        row["chart_index"] = chart_index
+    return row
 
 
 def _unreadable(path: Path, format: str, reason: str) -> dict[str, Any]:
@@ -180,6 +184,7 @@ def _sm(path: Path, text: str) -> list[dict[str, Any]]:
                 audio=audio,
                 format="sm",
                 warnings=warnings,
+                chart_index=index,
             )
         )
     if not rows:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scan local folders for Mania charts and print a searchable-library index."""
+"""Add local Mania chart folders to the saved library or rescan that library."""
 
 from __future__ import annotations
 
@@ -8,29 +8,40 @@ import json
 import sys
 from pathlib import Path
 
-from tools.song_library.index import scan_root
+from tools.song_library.store import LibraryStore
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    scan = commands.add_parser("scan", help="index supported charts under a folder")
-    scan.add_argument("root", type=Path, help="chart folder to scan")
+    scan = commands.add_parser("scan", help="save chart folders and index the library")
+    scan.add_argument("roots", type=Path, nargs="*", help="chart folders to add to the saved library")
+    scan.add_argument("--rescan", action="store_true", help="rescan saved folders without adding roots")
+    scan.add_argument("--store", type=Path, help="use this settings file instead of the UI's default")
     scan.add_argument("--json", action="store_true", help="print chart records as JSON")
     args = parser.parse_args(argv)
 
+    if args.roots and args.rescan:
+        parser.error("provide chart folders or --rescan, not both")
+    if not args.roots and not args.rescan:
+        parser.error("provide at least one chart folder or use --rescan")
+
+    library_store = LibraryStore(args.store)
     try:
-        rows = scan_root(args.root)
+        if args.roots:
+            library_store.add_roots(args.roots)
+        snapshot = library_store.rescan()
     except (OSError, ValueError) as error:
         print(f"song-library: {error}", file=sys.stderr)
         return 2
+    rows = snapshot["rows"]
 
     if args.json:
         print(json.dumps(rows, ensure_ascii=False, indent=2))
         return 0
 
     if not rows:
-        print(f"No supported charts found under {args.root.expanduser().resolve()}")
+        print("No supported charts found in the saved library folders.")
         return 0
     groups: dict[str, list[dict[str, object]]] = {}
     for row in rows:
@@ -46,7 +57,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"    {row['chart_path']}")
             for notice in row["warnings"]:
                 print(f"    Notice: {notice}")
-    print(f"Indexed {len(groups)} song(s), {len(rows)} difficulty chart(s).")
+    print(
+        f"Indexed {len(groups)} song(s), {len(rows)} difficulty chart(s) "
+        f"across {len(snapshot['roots'])} saved folder(s)."
+    )
     return 0
 
 

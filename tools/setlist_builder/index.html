@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ManiaForge Setlist Builder</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">MANIAFORGE · LOCAL PRACTICE</p>
+        <h1>Setlist Builder</h1>
+        <p class="subhead">Put your charts in order, set a practice speed, and play the session.</p>
+      </div>
+      <span class="local-tag"><span></span> files stay on this device</span>
+    </header>
+
+    <section class="workspace" aria-label="Setlist editing">
+      <section class="panel browser-panel" aria-labelledby="browser-title">
+        <div class="panel-heading">
+          <div><span class="eyebrow">YOUR LOCAL CHARTS</span><h2 id="browser-title">Browse charts</h2></div>
+          <span id="chart-count" class="count">—</span>
+        </div>
+        <form id="browse-form" class="browse-form">
+          <label class="sr-only" for="folder-path">Folder path</label>
+          <input id="folder-path" type="text" autocomplete="off" placeholder="Enter a chart folder path">
+          <button type="submit">Open folder</button>
+        </form>
+        <div id="breadcrumbs" class="breadcrumbs" aria-label="Current folder"></div>
+        <label class="search-box"><span aria-hidden="true">⌕</span><input id="chart-search" type="search" placeholder="Search this folder" aria-label="Search charts in this folder"></label>
+        <div id="browser-list" class="browser-list" aria-live="polite"><p class="empty">Choose a folder to browse local charts.</p></div>
+        <p id="browse-note" class="panel-note">Choose a local folder to view its charts. Files are read only.</p>
+      </section>
+
+      <section class="panel setlist-panel" aria-labelledby="setlist-title">
+        <div class="panel-heading">
+          <div><span class="eyebrow">PRACTICE SESSION</span><h2 id="setlist-title">Your setlist</h2></div>
+          <span id="setlist-count" class="count">0 charts</span>
+        </div>
+        <div class="session-controls">
+          <label class="session-name"><span>Session name</span><input id="session-name" type="text" maxlength="80" value="Practice session" aria-label="Session name"></label>
+          <label class="saved-select"><span>Saved sessions</span><select id="saved-sessions" aria-label="Load a saved session"><option value="">Choose a saved session…</option></select></label>
+          <button id="save-button" class="save-button" type="button">Save session</button>
+        </div>
+        <div id="setlist-list" class="setlist-list" aria-live="polite"><p class="empty">Add charts from the browser to build your setlist.</p></div>
+        <div class="setlist-footer">
+          <p id="save-status" class="save-status" role="status" aria-live="polite">Sessions are saved on this device.</p>
+          <button id="play-button" class="primary" type="button" disabled>Play setlist</button>
+        </div>
+      </section>
+    </section>
+
+    <section id="playback-panel" class="panel playback-panel" aria-labelledby="playback-title" hidden>
+      <div class="playback-heading">
+        <div><span class="eyebrow">SESSION PLAYBACK</span><h2 id="playback-title">Ready to practice</h2></div>
+        <div class="playback-progress" aria-live="polite">
+          <span id="progress-label">0 / 0 charts played</span>
+          <div class="progress-track"><span id="progress-fill"></span></div>
+        </div>
+      </div>
+      <p id="playback-status" class="playback-status">The first chart will start in the practice player below.</p>
+      <iframe id="player-frame" title="ManiaForge practice player" tabindex="0" allow="autoplay"></iframe>
+    </section>
+
+    <div id="notice" class="notice" role="status" aria-live="polite"></div>
+    <footer>Local Mania practice · setlists are stored in your chosen data folder · <a href="/player/" target="_blank" rel="noopener">Open Ghost Race</a></footer>
+  </main>
+</body>
+</html>
