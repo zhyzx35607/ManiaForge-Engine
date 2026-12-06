@@ -57,7 +57,7 @@ async function smoke() {
   assert.equal(element('tapCount').textContent, '1 次有效敲击');
   assert.match(element('events').innerHTML, /第 1 拍 · 基本正点/);
   assert.match(element('events').innerHTML, /\+0\.0 毫秒/);
-  console.log('input calibration smoke: 初始化、设置读取与逐拍敲击显示通过（测试事件为脚本合成，不测硬件延迟）');
+  console.log('输入偏移校准冒烟：初始化、设置读取与逐拍敲击显示通过（按键事件由脚本合成，不测硬件延迟）');
 }
 
 smoke().catch(error => { console.error(error); process.exitCode = 1; });

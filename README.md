@@ -8,7 +8,8 @@ ManiaForge Engine 是一套开源的 osu!mania 谱面分析与本地练习工具
 - **格式转换与谱面检查**：在 osu!mania、StepMania dance-single 和版本化 JSON 之间转换，并报告转换中的信息损失；提供谱面规范化、验证、差异和生成工具。
 - **小节循环练习**：在播放器时间轴标记 A/B 区间，设置速度并循环练习；每轮显示片段准确率、漏键、最高连击及与上一轮的差异。片段可按谱面保存并在下次打开时恢复。
 - **Ghost Race 本地对练**：对照已保存演奏或理想目标线练习，查看逐键时差、统计和小节表现，并导出 JSON 或独立成绩卡。
-- **配套浏览器工具**：包括谱面编辑器、个人记录看板、歌库、本地难度编排器和判定时差校准器。它们使用 Python 标准库提供本地页面，不需要额外前端依赖。
+- **输入偏移校准**：在本地播放器中跟随程序生成的节拍敲键，查看每次敲击提前或延后多少，并用中位数估算建议；可试听、手动微调、恢复默认、保存并进入原创短谱试玩。
+- **配套浏览器工具**：包括谱面编辑器、个人记录看板、歌库、本地难度编排器和输入偏移校准器。它们使用 Python 标准库提供本地页面，不需要额外前端依赖。
 - **隐私与素材**：导入的谱面、回放和练习成绩默认留在本机；不要导入或分发你无权使用的谱面与音频。
 
 ## 安装与快速运行
@@ -19,7 +20,13 @@ Rust 工具需要稳定版 Rust 和 Cargo；浏览器工具需要 Python 3。克
 python3 tools/ghost_race/serve.py
 ```
 
-然后打开 <http://127.0.0.1:8765/>。选择“循环练习示例 · CC0”，在时间轴用播放位置设置 A、B 点，打开循环并开始练习。可使用 S、D、K、L 键或点击轨道；完成片段后可重练、退出循环，或保存命名片段以便下次继续。示例附有 CC0 授权的原创谱面和同步合成音频。
+然后打开 <http://127.0.0.1:8765/>。选择“循环练习示例 · CC0”，在时间轴用播放位置设置 A、B 点，打开循环并开始练习。可使用 S、D、K、L 键或点击轨道；完成片段后可重练、退出循环，或保存命名片段以便下次继续。示例附有 CC0 授权的原创谱面和同步合成音频。也可从播放器顶部打开“输入偏移校准”，跟随节拍完成校准并保存，然后回到播放器试打原创短谱。
+
+## 输入偏移与耳机
+
+校准时请使用与游玩相同的音频设备、耳机和系统音频路径，并保持平时的音量。若希望降低音频输出延迟，可尝试有线耳机或设备提供的低延迟模式；如果平时使用蓝牙耳机，校准时也应使用同一蓝牙路径。页面先播放预备拍，再记录有效敲击与节拍的毫秒差，至少收集 8 次有效敲击后给出中位数建议。它反映播放路径、浏览器调度、输入设备与个人敲击时机的综合结果，不会单独测量某个硬件的延迟。
+
+正偏移表示按键事件相对节拍偏晚；判定会从按键输入时刻减去该值，使输入时刻按相同毫秒数提前参与判定。负偏移会让判定输入时刻相应推后。偏移只校正输入事件，不改动谱面音符或节拍时间。保存后退出并重开本地播放器，当前值仍会从 ManiaForge 设置中读取。
 
 构建命令行程序：
 
@@ -27,11 +34,15 @@ python3 tools/ghost_race/serve.py
 cargo build --release -p mania-cli
 ```
 
-运行完整 Rust 工作区检查与 Python 歌库检查：
+运行与 GitHub Actions 相同的工作区检查、校准设置测试及浏览器工具冒烟检查：
 
 ```sh
 cargo test --workspace
-python3 -m unittest tools.song_library.test_index tools.song_library.test_serve
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --check
+python3 -m unittest tools.song_library.test_index tools.setlist_builder.test_setlist_store tools.input_calibration.test_settings
+node tools/ghost_race/tests/smoke.test.cjs
+node tools/input_calibration/smoke.test.cjs
 ```
 
 ## 工作区导航
@@ -44,6 +55,6 @@ python3 -m unittest tools.song_library.test_index tools.song_library.test_serve
 - `tools/ghost_race`：本地练习播放器与小节循环界面，使用 `python3 tools/ghost_race/serve.py` 启动。
 - `tools/chart_editor`、`tools/personal_records`、`tools/song_library`：谱面编辑、练习记录和本地歌库。歌库可用 `python3 -m tools.song_library.cli scan CHART_FOLDER` 扫描已有曲库。
 - `tools/difficulty_arranger`、`tools/difficulty_lab`：谱面难度编排与分析报告。
-- `tools/timing_calibration`：本地判定偏移校准向导，运行 `python3 tools/timing_calibration/serve.py` 启动。
+- `tools/input_calibration`：节拍输入偏移校准页与设置，通常由 Ghost Race 播放器顶部的“输入偏移校准”入口打开；也可运行 `python3 tools/input_calibration/serve.py` 启动。
 
 各工具的详细用法见其目录下的中文说明文档。所有难度、对练和成绩统计均用于本地练习与分析，不会向游戏提交成绩。

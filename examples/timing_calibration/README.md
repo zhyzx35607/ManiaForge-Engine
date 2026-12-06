@@ -1,16 +1,10 @@
-# Calibration session walkthrough
+# 输入偏移判定示例
 
-This walkthrough uses generated clicks and a tiny synthetic judgment fixture. It needs no songs, charts, replays, or player data.
+本示例使用一条程序生成的判定输入和单个音符，不依赖曲库、回放或音频资源。它验证保存的输入偏移会影响 ManiaForge 的 Rust 判定器。
 
-1. Run `python3 tools/timing_calibration/serve.py` from the repository root.
-2. On the local screen, confirm the output device matches the one used for gameplay and select **Start with audio**.
-3. Listen to the 8 warm-up clicks, then tap Space or Enter once per click through the 24 measured beats.
-4. Review the early/late distribution and median suggestion. Run **Restart session** to compare another take.
-5. Select **Preview suggestion** to read the expected chart-time shift. Select **Save recommendation to engine** to persist it.
-6. Run `cargo run -p mania-judgement -- settings` to see the active engine preference.
-7. Run `cargo run -p mania-judgement -- run examples/timing_calibration/late-tap.json`. A late tap at +38 ms is centered when the saved setting is +38 ms.
-8. Select **Restore previous** in the screen, then run `cargo run -p mania-judgement -- settings` again to confirm the previous setting is active.
+1. 从仓库根目录运行 `python3 tools/input_calibration/serve.py`，在本机播放器中打开“输入偏移校准”。
+2. 按页面说明跟随节拍敲击，也可直接使用本目录的确定性示例验证判定器。
+3. 查看当前偏移：`cargo run -p mania-judgement -- settings`。
+4. 运行示例：`cargo run -p mania-judgement -- run examples/timing_calibration/late-tap.json`。
 
-The sample fixture contains one note at 1000 ms and one input at 1038 ms. The runtime judgment calculation is signed as input time minus chart time. A positive timing setting delays the expected note, so +38 ms compensates the late input. The focused Rust test also verifies a −38 ms early sequence is compensated by a −38 ms setting.
-
-The session timestamps and estimates remain in the browser's local storage. The engine preference is stored in the ManiaForge settings file and can be pointed at a workspace-local file with `MANIAFORGE_SETTINGS_PATH`.
+示例音符位于 1000 毫秒，输入按键位于 1038 毫秒。设置偏移为 +38 毫秒后，判定器会从输入时间中减去 38 毫秒，使有效输入时差归零。偏移调整输入事件，不移动音符或节拍点；同理，−38 毫秒会补偿 38 毫秒的提前输入。设置默认位于用户配置目录，可用 `MANIAFORGE_SETTINGS_PATH` 指向工作区内文件。

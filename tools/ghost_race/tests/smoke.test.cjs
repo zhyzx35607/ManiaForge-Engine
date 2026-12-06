@@ -46,6 +46,14 @@ const offsetCard = GhostRace.resultCard(offsetChart, lateReplay, GhostRace.makeT
 assert.equal(offsetCard.timing_offset_ms, 35, 'exported plays record the active input correction');
 assert.equal(offsetCard.player.mean_signed_error_ms, 0, 'exported play statistics use corrected input timing');
 
+const shortChartText = fs.readFileSync(path.join(root, 'tools/section_practice/fixtures/loop-study.osu'), 'utf8');
+const shortChart = GhostRace.parseOsu(shortChartText);
+const firstNote = shortChart.objects[0];
+const shortChartTrial = { events: [{ time_ms: firstNote.time_ms + 35, column: firstNote.column, action: 'down' }] };
+assert.equal(GhostRace.align(shortChart, shortChartTrial).notes[0].error_ms, 35, 'original CC0 short-chart input retains its uncorrected error');
+assert.equal(GhostRace.align(shortChart, shortChartTrial, Infinity, 35).notes[0].error_ms, 0, 'saved input correction centers a trial hit on the original CC0 short chart');
+assert.equal(shortChart.objects[0].time_ms, firstNote.time_ms, 'trial correction leaves original short-chart note timing unchanged');
+
 const mfr = GhostRace.parseReplay('MFR1\nkeys=4\n0,0,down\n1,0,up', chart.origin_ms);
 assert.equal(mfr.events.length, 2, 'local MFR1 replay files import');
 
