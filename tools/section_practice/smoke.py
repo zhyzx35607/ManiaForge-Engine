@@ -7,7 +7,6 @@ import re
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from urllib.error import URLError
@@ -73,7 +72,7 @@ def wait_for_round(page, number: int, clip_note_count: int) -> None:
     page.wait_for_function(
         "number => document.querySelector('#round-number').textContent.includes(`第 ${number} 轮`)",
         arg=number,
-        timeout=30_000,
+        timeout=20_000,
     )
     stats = page.locator("#round-stats").inner_text()
     assert f"{clip_note_count} 个音符" in stats, f"第 {number} 轮统计没有限制在所选片段：{stats}"
@@ -90,15 +89,11 @@ def main() -> None:
     assert expected_count > 0 and expected_count < chart_count
 
     port = free_port()
-    records_dir = tempfile.TemporaryDirectory(prefix="section-practice-records-")
-    environment = os.environ.copy()
-    environment["MANIAFORGE_RECORDS_FILE"] = str(Path(records_dir.name) / "personal-records.json")
     server = subprocess.Popen(
         [sys.executable, str(ROOT / "tools/ghost_race/serve.py"), "--host", "127.0.0.1", "--port", str(port)],
         cwd=ROOT,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        env=environment,
     )
     base = f"http://127.0.0.1:{port}/"
     try:
@@ -145,8 +140,8 @@ def main() -> None:
 
             rate = float(page.locator("#rate").input_value())
             assert rate == RATE, f"练习速度没有设置为 {RATE}×：{rate}"
-            page.locator("#start-button").click()
             first_start = time.perf_counter()
+            page.locator("#start-button").click()
             play_clip(page, notes, first_start, rate)
             wait_for_round(page, 1, expected_count)
 
@@ -196,7 +191,6 @@ def main() -> None:
         except subprocess.TimeoutExpired:
             server.kill()
             server.wait(timeout=5)
-        records_dir.cleanup()
 
 
 if __name__ == "__main__":

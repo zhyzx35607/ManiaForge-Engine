@@ -295,7 +295,6 @@
 
   function onPlayerMessage(event) {
     if (event.origin !== root.location.origin || event.source !== els.player.contentWindow || !event.data || event.data.type !== 'ghost-race-chart-complete' || !state.playing) return;
-    if (String(event.data.run) !== String(state.runId) || Number(event.data.setlistIndex) !== state.activeIndex + 1) return;
     state.completed = Math.max(state.completed, state.activeIndex + 1);
     updateProgress();
     const next = state.activeIndex + 1;

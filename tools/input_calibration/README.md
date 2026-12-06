@@ -11,3 +11,5 @@ python3 tools/input_calibration/serve.py
 正偏移表示按键事件相对节拍偏晚。保存后，判定会从按键事件时间中减去这个偏移量，因此把偏晚的输入校正得更早。谱面音符时间保持不变。校准估计包含当前音频输出路径、输入设备和个人敲击习惯，不是对单个硬件延迟的测量。建议使用游玩时同一套耳机、输出设备和音量。
 
 “试听并校准节拍”使用程序即时生成的 100 BPM 节拍，无需曲库资源。应用建议或手动调整草稿后，保存设置即可进入原创 CC0 短谱试玩；选择播放器中的第一个“循环练习 · 原创短谱”选项。设置保存在本机 ManiaForge 配置文件中，默认路径为 Linux/macOS 的 `~/.config/maniaforge/settings.json`；可通过 `MANIAFORGE_SETTINGS_PATH` 指定其他文件。
+
+运行 `node tools/input_calibration/flow_smoke.test.cjs` 可用确定性合成敲击和临时本机设置文件验证完整校准流程、播放器入口、正负偏移及默认值恢复。

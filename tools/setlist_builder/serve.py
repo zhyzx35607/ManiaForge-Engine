@@ -35,14 +35,6 @@ class SetlistHandler(SimpleHTTPRequestHandler):
 
     def translate_path(self, path: str) -> str:
         request_path = unquote(urlsplit(path).path)
-        if request_path == "/section-practice/state.js":
-            return str(REPO_ROOT / "tools" / "section_practice" / "state.js")
-        section_sample = {
-            "/section-practice/fixtures/loop-study.osu": "loop-study.osu",
-            "/section-practice/fixtures/loop-study.wav": "loop-study.wav",
-        }
-        if request_path in section_sample:
-            return str(REPO_ROOT / "tools" / "section_practice" / "fixtures" / section_sample[request_path])
         if request_path in ("/player", "/player/"):
             return str(GHOST_RACE_DIR / "index.html")
         if request_path.startswith("/player/"):

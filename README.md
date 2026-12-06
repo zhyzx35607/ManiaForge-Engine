@@ -43,6 +43,7 @@ cargo fmt --check
 python3 -m unittest tools.song_library.test_index tools.setlist_builder.test_setlist_store tools.input_calibration.test_settings
 node tools/ghost_race/tests/smoke.test.cjs
 node tools/input_calibration/smoke.test.cjs
+node tools/input_calibration/flow_smoke.test.cjs
 ```
 
 ## 工作区导航
