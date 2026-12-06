@@ -11,7 +11,7 @@ from tools.input_calibration.settings import read_preferences, write_preferences
 
 class PreferencesSmokeTest(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
+        self.directory = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent)
         self.settings = Path(self.directory.name) / "settings.json"
         self.previous_path = os.environ.get("MANIAFORGE_SETTINGS_PATH")
         os.environ["MANIAFORGE_SETTINGS_PATH"] = str(self.settings)
