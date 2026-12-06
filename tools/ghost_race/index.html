@@ -1,101 +1,134 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>ManiaForge Ghost Race</title>
+  <title>ManiaForge · 小节循环练习</title>
   <link rel="stylesheet" href="styles.css">
+  <script src="/section-practice/state.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <main class="shell">
     <header class="topbar">
       <div>
-        <p class="eyebrow">MANIAFORGE · LOCAL PRACTICE</p>
-        <h1>Ghost Race</h1>
-        <p class="subhead">Race your own timing against a saved run or a clean target line.</p>
+        <p class="eyebrow">MANIAFORGE · 本地练习</p>
+        <h1>小节循环练习</h1>
+        <p class="subhead">圈出难谱片段，反复练习并对照每轮进步。</p>
       </div>
-      <span class="local-tag"><span></span> runs on this device</span>
+      <span class="local-tag"><span></span>数据保存在本机</span>
     </header>
 
-    <section class="setup panel" aria-label="Race setup">
+    <section class="setup panel" aria-label="练习设置">
       <div class="setup-grid">
         <label class="field">
-          <span>Chart difficulty</span>
-          <select id="chart-select" aria-label="Chart difficulty">
-            <option value="sample/evening-garden.osu">Evening Garden · Short Sample (CC0)</option>
-            <option value="fixtures/phrase-chart.osu">Phrase Practice · Normal</option>
-            <option value="fixtures/phrase-chart-gentle.osu">Phrase Practice · Gentle</option>
-            <option value="fixtures/phrase-chart-easy.osu">Phrase Practice · Easy</option>
+          <span>谱面难度</span>
+          <select id="chart-select" aria-label="谱面难度">
+            <option value="/section-practice/fixtures/loop-study.osu">循环练习 · 原创短谱（CC0）</option>
+            <option value="sample/evening-garden.osu">晚风花园 · 短谱样例（CC0）</option>
+            <option value="fixtures/phrase-chart.osu">乐句练习 · 标准</option>
+            <option value="fixtures/phrase-chart-gentle.osu">乐句练习 · 轻松</option>
+            <option value="fixtures/phrase-chart-easy.osu">乐句练习 · 入门</option>
           </select>
         </label>
         <label class="field file-field">
-          <span>Or import a Mania chart</span>
+          <span>导入 Mania 谱面</span>
           <input id="chart-file" type="file" accept=".osu,text/plain">
         </label>
         <label class="field">
-          <span>Ghost line</span>
+          <span>对照轨迹</span>
           <select id="ghost-select">
-            <option value="replay">Saved sample replay</option>
-            <option value="target">Perfect target line</option>
+            <option value="replay">样例录像</option>
+            <option value="target">完美目标线</option>
           </select>
         </label>
         <label class="field file-field">
-          <span>Or import MFR1 / replay JSON</span>
+          <span>导入 MFR1 / 回放 JSON</span>
           <input id="replay-file" type="file" accept=".mfr,.mfr1,.json,text/plain,application/json">
         </label>
         <label class="field rate-field">
-          <span>Playback rate <output id="rate-output">1.00×</output></span>
+          <span>练习速度 <output id="rate-output">1.00×</output></span>
           <input id="rate" type="range" min="0.70" max="1.30" step="0.05" value="1">
         </label>
         <div class="setup-action">
-          <button id="start-button" class="primary">Start race</button>
-          <button id="pause-button" disabled>Pause</button>
-          <button id="restart-button" disabled>Restart</button>
+          <button id="start-button" class="primary">开始练习</button>
+          <button id="pause-button" disabled>暂停</button>
+          <button id="restart-button" disabled>重练本轮</button>
         </div>
       </div>
       <div class="chart-meta">
-        <strong id="chart-title">Loading chart…</strong>
-        <span id="chart-details">Select a chart to begin.</span>
-        <a id="edit-chart-link" href="/editor/">Edit this chart</a>
-        <span id="ghost-status" class="status">Loading local replay…</span>
+        <strong id="chart-title">正在载入谱面…</strong>
+        <span id="chart-details">选择谱面开始练习。</span>
+        <a id="edit-chart-link" href="/editor/">编辑谱面</a>
+        <span id="ghost-status" class="status">正在载入样例回放…</span>
       </div>
-      <p class="setup-note">Keys: <kbd>S</kbd> <kbd>D</kbd> <kbd>K</kbd> <kbd>L</kbd> on 4K; click a lane also works. Notes start at the first chart object. Rate changes the shared chart clock.</p>
+      <p class="setup-note">4K 按键：<kbd>S</kbd> <kbd>D</kbd> <kbd>K</kbd> <kbd>L</kbd>，也可点击轨道下方按键。时间轴可定位；按 A / B 将当前位置设为片段起点或终点。倒计时后开始，速度会同时影响谱面与对照轨迹。</p>
     </section>
 
-    <section class="race-layout" aria-label="Practice race">
+    <section class="practice panel" aria-label="片段循环设置">
+      <div class="practice-title">
+        <div><span class="eyebrow">片段练习</span><h2>选择要反复练习的小节</h2></div>
+        <label class="toggle"><input id="loop-enabled" type="checkbox" checked><span class="switch"></span><span>循环播放</span></label>
+      </div>
+      <div class="timeline-head"><strong id="clip-range-label">片段 00:00.0–00:10.0</strong><output id="position-readout">播放位置 00:00.0</output></div>
+      <div class="timeline-track" id="timeline-track">
+        <input id="timeline-position" type="range" min="0" max="10000" step="10" value="0" aria-label="播放位置">
+      </div>
+      <div class="timeline-controls">
+        <span id="point-a">A 00:00.0</span>
+        <button id="mark-a" type="button">当前位置设为 A</button>
+        <button id="mark-b" type="button">当前位置设为 B</button>
+        <span id="point-b">B 00:10.0</span>
+      </div>
+      <div id="audio-row" class="audio-row" hidden><span>原创短谱音频 · CC0</span><audio id="chart-audio" controls preload="metadata"></audio></div>
+      <div class="clip-save-row">
+        <label class="field clip-name-field"><span>片段名称</span><input id="clip-name" type="text" maxlength="48" value="难点片段" placeholder="例如：交替连打"></label>
+        <button id="save-clip" type="button">保存片段</button>
+        <label class="field saved-clip-field"><span>已保存片段</span><select id="saved-clips"><option value="">暂无保存的片段</option></select></label>
+        <button id="load-saved-clip" type="button" disabled>打开片段</button>
+      </div>
+      <p class="setup-note">按谱面位置自由设置片段范围；短谱可按整谱练习。保存内容包含谱面关联、A/B 位置和速度；下次载入该谱面会恢复最近使用的片段。</p>
+    </section>
+
+    <section class="race-layout" aria-label="小节循环播放器">
       <div class="play-panel panel">
         <div class="play-header">
-          <div><span class="eyebrow">LIVE RACE</span><h2 id="race-state">Ready when you are</h2></div>
-          <label class="toggle"><input id="ghost-visible" type="checkbox" checked><span class="switch"></span><span>Show ghost</span></label>
+          <div><span class="eyebrow">实时练习</span><h2 id="race-state">准备就绪</h2></div>
+          <label class="toggle"><input id="ghost-visible" type="checkbox" checked><span class="switch"></span><span>显示对照轨迹</span></label>
         </div>
         <div class="stage-wrap">
-          <canvas id="stage" aria-label="Mania practice lanes"></canvas>
-          <div id="lane-buttons" class="lane-buttons" aria-label="Tap lanes"></div>
-          <div class="hit-label">HIT</div>
+          <canvas id="stage" aria-label="Mania 练习轨道"></canvas>
+          <div id="lane-buttons" class="lane-buttons" aria-label="点击轨道按键"></div>
+          <div class="hit-label">判定线</div>
         </div>
-        <div class="play-footer"><span id="progress-label">Load a chart and ghost to start.</span><span id="key-hint">S · D · K · L</span></div>
+        <div class="play-footer"><span id="progress-label">载入谱面后开始。</span><span id="key-hint">S · D · K · L</span></div>
       </div>
-      <aside class="metrics panel" aria-label="Live comparison">
-        <div class="metric-head"><div><span class="eyebrow">SCORE GAP</span><strong id="score-gap" class="big-value">—</strong></div><span id="gap-label" class="gap-label">your score − ghost</span></div>
-        <div class="stat-row"><div><span>Your score</span><strong id="player-score">0</strong></div><div><span>Ghost score</span><strong id="ghost-score">0</strong></div></div>
-        <div class="stat-row"><div><span>Combo gap</span><strong id="combo-gap">—</strong></div><div><span>Current combo</span><strong id="combo-value">0</strong></div></div>
-        <div class="stat-row"><div><span>Accuracy</span><strong id="accuracy-value">—</strong></div><div><span>Mean timing</span><strong id="mean-value">—</strong></div></div>
+      <aside class="metrics panel" aria-label="练习统计">
+        <div class="metric-head"><div><span class="eyebrow">本段得分差</span><strong id="score-gap" class="big-value">—</strong></div><span id="gap-label" class="gap-label">自己 − 对照</span></div>
+        <div class="stat-row"><div><span>我的得分</span><strong id="player-score">0</strong></div><div><span>对照得分</span><strong id="ghost-score">0</strong></div></div>
+        <div class="stat-row"><div><span>连击差</span><strong id="combo-gap">—</strong></div><div><span>当前连击</span><strong id="combo-value">0</strong></div></div>
+        <div class="stat-row"><div><span>准确率</span><strong id="accuracy-value">—</strong></div><div><span>平均偏差</span><strong id="mean-value">—</strong></div></div>
+        <section id="round-result" class="round-result" aria-live="polite">
+          <div class="section-title"><h3>每轮片段成绩</h3><span id="round-number">尚未完成</span></div>
+          <div id="round-stats" class="round-stats">完成一轮后显示片段判定。</div>
+          <p id="round-delta" class="round-delta">准确率、漏键与最高连击变化会与上一轮对照。</p>
+          <div class="round-actions"><button id="retry-clip" type="button" disabled>重练片段</button><button id="exit-loop" type="button" disabled>退出循环</button></div>
+        </section>
         <div class="divider"></div>
-        <div class="section-title"><h3>Timing distribution</h3><span>your offset · ms</span></div>
-        <div id="histogram" class="histogram"><p class="empty">Complete notes to see your timing.</p></div>
+        <div class="section-title"><h3>判定时间分布</h3><span>偏差 · 毫秒</span></div>
+        <div id="histogram" class="histogram"><p class="empty">完成判定后查看偏差分布。</p></div>
         <div class="divider"></div>
-        <div class="section-title"><h3>Chart sections</h3><span>your / ghost accuracy</span></div>
-        <div id="sections" class="sections"><p class="empty">Four chart sections appear during the race.</p></div>
+        <div class="section-title"><h3>片段判定</h3><span>自己 / 对照准确率</span></div>
+        <div id="sections" class="sections"><p class="empty">开始练习后显示片段判定。</p></div>
         <div class="export-actions">
-          <button id="export-json" disabled>Export JSON</button>
-          <button id="export-html" disabled>Export result card</button>
+          <button id="export-json" disabled>导出 JSON</button>
+          <button id="export-html" disabled>导出成绩卡</button>
         </div>
       </aside>
     </section>
     <div id="notice" class="notice" role="status" aria-live="polite"></div>
-    <footer>Open source practice tooling · chart and replay files stay local · no score is submitted. <a href="http://127.0.0.1:8766/" target="_blank" rel="noopener">Open Personal Records</a></footer>
+    <footer>开源本地练习工具 · 谱面与回放保留在本机 · 不会提交游戏成绩。<a href="http://127.0.0.1:8766/" target="_blank" rel="noopener">打开个人记录</a></footer>
   </main>
 </body>
 </html>

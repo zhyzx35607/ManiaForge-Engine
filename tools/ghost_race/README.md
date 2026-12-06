@@ -1,45 +1,30 @@
-# Mania Ghost Race
+# 小节循环练习
 
-Run a local timing race against a saved Mania replay or the generated perfect
-line. The app is static HTML and JavaScript, served by Python's standard
-library; it does not send chart or replay data anywhere.
+Ghost Race 是 ManiaForge Engine 附带的本地谱面练习播放器。它可以导入 osu!mania 谱面，在时间轴上圈选 A/B 片段，按所选速度倒计时并循环播放；每轮结束会显示片段准确率、漏键、最高连击和相对上一轮的变化。谱面、回放、片段和成绩都留在本机，不会提交游戏成绩。
 
-From the repository root, launch it with:
+## 启动
+
+在仓库根目录运行：
 
 ```sh
 python3 tools/ghost_race/serve.py
 ```
 
-Open `http://127.0.0.1:8765/`. Choose one of the bundled Phrase Practice
-difficulties or import a local osu!mania `.osu` chart. Choose **Edit this chart**
-to open the local four-key editor with the selected chart. Choose the bundled
-replay, import replay JSON/MFR1, or select **Perfect target**. Set the rate,
-then start and use the lane keys shown on screen (S/D/K/L for 4K). The play
-clock applies the selected rate to both chart notes and ghost events. Chart
-and replay timestamps are aligned relative to the chart's first note.
+打开 <http://127.0.0.1:8765/>。默认载入仓库内原创的 4K 短谱与音频样例。它们以 CC0 1.0 发布，可自由分发。也可以选择仓库内的乐句练习难度，或导入本地 `.osu` 谱面。
 
-The editor is served from the same local server at `/editor/`. It can export an
-edited `.osu` copy or send that copy back into Ghost Race with **Open in Player**.
+## 练习片段
 
-During a race, the page shows score and combo gaps, note-by-note timing,
-timing distribution, and four chart sections. Ghost visibility can be
-toggled without stopping its clock. Pause and restart are available at any
-time. Each completed run saves automatically to the local Personal Records
-store. You can also export JSON or a standalone HTML result card.
+1. 在时间轴拖动播放位置，点击“当前位置设为 A”和“当前位置设为 B”圈选片段。片段长度按谱面位置自由设置；短谱可按整谱练习。
+2. 设置练习速度并决定是否循环。每轮开始前会有 3 秒倒计时，按屏幕提示的键位，或点击轨道下方按键判定。
+3. 每轮结果会列出准确率、漏键和最高连击，并显示相较上一轮的变化。可暂停、重练本轮，或退出循环。
+4. 输入片段名称并保存。片段会按谱面指纹关联，记录 A/B 位置和练习速度；载入同一谱面时会自动恢复最近打开的片段，也可从“已保存片段”列表中选择其他片段。
 
-The chart menu includes **Evening Garden**, a short sample chart dedicated
-under CC0 1.0. Start `python3 tools/personal_records/serve.py` in another
-terminal to open the records dashboard at `http://127.0.0.1:8766/`.
+页面保留对照轨迹、判定分布、成绩 JSON 和独立成绩卡。也可以导入 MFR1 或回放 JSON，或者选择完美目标线作为对照。现有本地记录服务仍会保存每轮成绩；启动 `python3 tools/personal_records/serve.py` 可在 <http://127.0.0.1:8766/> 查看记录。
 
-The comparison score is a local practice scale (Great 1000, Good 700, OK 300,
-Miss 0 per note), intended for side-by-side runs rather than official game
-submission.
+谱面编辑器位于 `/editor/`，可从播放器的“编辑谱面”入口打开；编辑后可将谱面送回播放器。练习判定是本地对照尺度（Great 1000、Good 700、OK 300、漏键 0），不代表游戏官方分数。
 
-The bundled synthetic chart has three difficulty files and contains taps,
-chords, and holds. `fixtures/phrase-perfect.json` is a local 4K replay aligned
-to the original chart. The browser app also accepts `.osu` charts, JSON replay
-objects (`keys` plus `events`), and MFR1 text replay files (`MFR1`, `keys=N`,
-then `time_ms,column,down|up`).
+运行聚焦检查：
 
-Run the focused replay-alignment smoke with
-`node tools/ghost_race/tests/smoke.test.cjs`.
+```sh
+node tools/ghost_race/tests/smoke.test.cjs
+```

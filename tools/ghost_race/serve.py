@@ -24,6 +24,14 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
         request_path = urlsplit(path).path
         if request_path == "/sample/evening-garden.osu":
             return str(REPO_ROOT / "tools" / "personal_records" / "fixtures" / "evening-garden.osu")
+        if request_path == "/section-practice/state.js":
+            return str(REPO_ROOT / "tools" / "section_practice" / "state.js")
+        section_sample = {
+            "/section-practice/fixtures/loop-study.osu": "loop-study.osu",
+            "/section-practice/fixtures/loop-study.wav": "loop-study.wav",
+        }
+        if request_path in section_sample:
+            return str(REPO_ROOT / "tools" / "section_practice" / "fixtures" / section_sample[request_path])
         if request_path in ("/editor", "/editor/"):
             return str(REPO_ROOT / "tools" / "chart_editor" / "index.html")
         if request_path.startswith("/editor/"):

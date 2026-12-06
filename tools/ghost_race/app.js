@@ -9,7 +9,9 @@
   const GREAT = 22;
   const GOOD = 50;
   const APPROACH_MS = 1900;
+  const COUNTDOWN_MS = 3000;
   const SECTION_COUNT = 4;
+  const CLIP_STORAGE_KEY = 'maniaforge.section-practice.v1';
   const KEY_LABELS = ['S', 'D', 'K', 'L', 'A', 'F', 'J', ';', 'Q', 'W', 'E', 'R', 'U', 'I', 'O', 'P', 'Z', 'X'];
 
   function parseOsu(text) {
@@ -47,9 +49,9 @@
       }
       objects.push({ raw_time_ms: Math.round(rawTime), raw_end_time_ms: Math.round(endTime), time_ms: Math.round(rawTime), end_time_ms: Math.round(endTime), column, is_hold: isHold });
     }
-    if (mode !== 3) throw new Error('This chart is not osu!mania (Mode: 3).');
-    if (!Number.isInteger(keys) || keys < 1 || keys > 18) throw new Error('Chart key count must be between 1 and 18.');
-    if (!objects.length) throw new Error('Chart has no readable Mania notes.');
+    if (mode !== 3) throw new Error('该谱面不是 osu!mania 格式（Mode: 3）。');
+    if (!Number.isInteger(keys) || keys < 1 || keys > 18) throw new Error('谱面轨道数必须在 1 到 18 之间。');
+    if (!objects.length) throw new Error('谱面中没有可读取的 Mania 音符。');
     objects.sort((a, b) => a.raw_time_ms - b.raw_time_ms || a.column - b.column);
     const origin = objects[0].raw_time_ms;
     for (const object of objects) {
@@ -58,7 +60,7 @@
     }
     return {
       keys,
-      title: metadata.title || 'Untitled Mania chart',
+      title: metadata.title || '未命名 Mania 谱面',
       artist: metadata.artist,
       creator: metadata.creator,
       difficulty: metadata.version || 'Mania',
@@ -92,30 +94,31 @@
     const source = input.trim();
     let rawReplay;
     if (source.startsWith('{')) {
-      rawReplay = JSON.parse(source);
+      try { rawReplay = JSON.parse(source); }
+      catch (_) { throw new Error('回放 JSON 格式无效。'); }
     } else {
       const lines = source.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
-      if (lines[0] !== 'MFR1') throw new Error('Replay must be MFR1 text or replay JSON.');
+      if (lines[0] !== 'MFR1') throw new Error('回放文件必须是 MFR1 文本或 JSON。');
       const keysMatch = (lines[1] || '').match(/^keys=(\d+)$/);
-      if (!keysMatch) throw new Error('MFR1 replay needs a keys=N declaration.');
+      if (!keysMatch) throw new Error('MFR1 回放需要声明轨道数，例如 keys=4。');
       rawReplay = { keys: Number(keysMatch[1]), events: lines.slice(2).map((line, index) => {
         const fields = line.split(',');
         if (fields.length !== 3 || !Number.isFinite(Number(fields[0])) || !Number.isInteger(Number(fields[1])) || !['down', 'up'].includes(fields[2])) {
-          throw new Error(`Invalid MFR1 event on line ${index + 3}.`);
+          throw new Error(`MFR1 回放第 ${index + 3} 行事件无效。`);
         }
         return { time_ms: Number(fields[0]), column: Number(fields[1]), action: fields[2] };
       }) };
     }
-    if (!Number.isInteger(rawReplay.keys) || rawReplay.keys < 1 || rawReplay.keys > 18 || !Array.isArray(rawReplay.events)) throw new Error('Replay JSON needs keys and an events list.');
+    if (!Number.isInteger(rawReplay.keys) || rawReplay.keys < 1 || rawReplay.keys > 18 || !Array.isArray(rawReplay.events)) throw new Error('回放 JSON 需要轨道数和事件列表。');
     const events = rawReplay.events.map((event, index) => {
       const time = Number(event.time_ms ?? (Number(event.time_us) / 1000));
       const column = Number(event.column ?? event.lane);
       const action = String(event.action ?? (event.state === 'press' ? 'down' : event.state === 'release' ? 'up' : '')).toLowerCase();
-      if (!Number.isFinite(time) || !Number.isInteger(column) || column < 0 || column >= rawReplay.keys || !['down', 'up'].includes(action)) throw new Error(`Invalid replay event ${index + 1}.`);
+      if (!Number.isFinite(time) || !Number.isInteger(column) || column < 0 || column >= rawReplay.keys || !['down', 'up'].includes(action)) throw new Error(`第 ${index + 1} 个回放事件无效。`);
       return { time_ms: Math.round(time - originMs), column, action };
     });
     events.sort((a, b) => a.time_ms - b.time_ms);
-    return { keys: rawReplay.keys, events, name: rawReplay.name || rawReplay.metadata?.name || 'Local replay' };
+    return { keys: rawReplay.keys, events, name: rawReplay.name || rawReplay.metadata?.name || '本地回放' };
   }
 
   function makeTarget(chart) {
@@ -125,7 +128,7 @@
       events.push({ time_ms: object.is_hold ? Math.max(object.end_time_ms, object.time_ms + 1) : object.time_ms + 1, column: object.column, action: 'up' });
     }
     events.sort((a, b) => a.time_ms - b.time_ms || a.column - b.column || (a.action === b.action ? 0 : a.action === 'up' ? -1 : 1));
-    return { keys: chart.keys, events, name: 'Perfect target' };
+    return { keys: chart.keys, events, name: '完美目标线' };
   }
 
   function asEvents(replay) { return Array.isArray(replay) ? replay : (replay && replay.events) || []; }
@@ -203,7 +206,7 @@
 
   function chartIdentity(chart) {
     const identity = JSON.stringify([
-      String(chart.artist || ''), String(chart.title || 'Untitled Mania chart'),
+      String(chart.artist || ''), String(chart.title || '未命名 Mania 谱面'),
       String(chart.difficulty || 'Mania'), Number(chart.keys),
       Number(chart.objects.length), Math.round(Number(chart.duration_ms) || 0),
       chart.objects.map(object => [
@@ -241,21 +244,169 @@
   function mount(doc) {
     const $ = id => doc.getElementById(id);
     const els = {
-      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice')
+      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), audio: $('chart-audio'), audioRow: $('audio-row')
     };
     if (!els.stage) return;
     const ctx = els.stage.getContext('2d');
-    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Set(), completedResult: null };
+    const sectionPractice = root.SectionPractice || (typeof require === 'function' ? require('../section_practice/state.js') : null);
+    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Set(), completedResult: null, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, chartSlice: null } };
     let audioCtx;
 
     function notice(message = '', isError = false) { els.notice.textContent = message; els.notice.style.color = isError ? 'var(--red)' : 'var(--amber)'; }
     function setStatus(message, kind = '') { els.ghostStatus.textContent = message; els.ghostStatus.className = `status ${kind}`; }
     function formatScore(value) { return Math.round(value).toLocaleString(); }
     function signed(value) { return value == null ? '—' : `${value >= 0 ? '+' : ''}${Math.round(value)} ms`; }
+    function formatTime(milliseconds) {
+      const value = Math.max(0, Number(milliseconds) || 0);
+      const minutes = Math.floor(value / 60000);
+      const seconds = Math.floor(value / 1000) % 60;
+      const tenths = Math.floor(value / 100) % 10;
+      return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${tenths}`;
+    }
+    function readClipStore() {
+      try {
+        const saved = JSON.parse(root.localStorage.getItem(CLIP_STORAGE_KEY) || '{}');
+        return { clips: saved.clips || {}, last: saved.last || {} };
+      } catch (_) { return { clips: {}, last: {} }; }
+    }
+    function writeClipStore(store) {
+      try { root.localStorage.setItem(CLIP_STORAGE_KEY, JSON.stringify(store)); return true; }
+      catch (_) { return false; }
+    }
+    function clipsForCurrentChart() {
+      if (!state.chart) return [];
+      return readClipStore().clips[chartIdentity(state.chart)] || [];
+    }
+    function renderSavedClips(selectedId = '') {
+      if (!state.chart || !els.savedClips) return;
+      const clips = clipsForCurrentChart();
+      els.savedClips.replaceChildren();
+      if (!clips.length) {
+        const empty = doc.createElement('option'); empty.value = ''; empty.textContent = '暂无保存的片段';
+        els.savedClips.appendChild(empty);
+        els.loadSavedClip.disabled = true;
+        return;
+      }
+      for (const clip of clips) {
+        const option = doc.createElement('option');
+        option.value = clip.id;
+        option.textContent = `${clip.name} · ${formatTime(clip.start_ms)}–${formatTime(clip.end_ms)} · ${Number(clip.rate).toFixed(2)}×`;
+        els.savedClips.appendChild(option);
+      }
+      if (selectedId && clips.some(clip => clip.id === selectedId)) els.savedClips.value = selectedId;
+      els.loadSavedClip.disabled = !els.savedClips.value;
+    }
+    function clearRoundResult() {
+      state.practice.round = 0;
+      state.practice.previous = null;
+      state.practice.current = null;
+      els.roundNumber.textContent = '尚未完成';
+      els.roundStats.textContent = '完成一轮后显示片段判定。';
+      els.roundDelta.textContent = '准确率、漏键与最高连击变化会与上一轮对照。';
+      els.retryClip.disabled = true;
+    }
+    function renderTimeline() {
+      if (!state.chart || !els.timeline) return;
+      const duration = Math.max(1, state.chart.duration_ms);
+      const start = state.practice.startMs;
+      const end = state.practice.endMs;
+      const position = Math.max(0, Math.min(duration, state.practice.playheadMs));
+      els.timeline.max = String(duration);
+      els.timeline.value = String(Math.min(duration, position));
+      els.timeline.disabled = state.running;
+      els.markA.disabled = state.running;
+      els.markB.disabled = state.running;
+      els.pointA.textContent = `A ${formatTime(start)}`;
+      els.pointB.textContent = `B ${formatTime(end)}`;
+      els.rangeLabel.textContent = `练习片段 ${formatTime(start)}–${formatTime(end)}`;
+      els.positionReadout.textContent = `播放位置 ${formatTime(position)}`;
+      els.timelineTrack.style.setProperty('--a', `${(start / duration) * 100}%`);
+      els.timelineTrack.style.setProperty('--b', `${(end / duration) * 100}%`);
+      els.savedClips.disabled = state.running || !clipsForCurrentChart().length;
+      els.loadSavedClip.disabled = state.running || !els.savedClips.value || !clipsForCurrentChart().length;
+      els.exitLoop.disabled = !state.practice.looping;
+    }
+    function resetClipRange() {
+      const defaults = sectionPractice.clampRange(0, Math.min(10000, state.chart.duration_ms), state.chart.duration_ms);
+      state.practice.startMs = defaults.start_ms;
+      state.practice.endMs = defaults.end_ms;
+      state.practice.playheadMs = defaults.start_ms;
+      state.clock = defaults.start_ms - COUNTDOWN_MS;
+      state.practice.chartSlice = null;
+      state.practice.audioStarted = false;
+      els.clipName.value = '难点片段';
+      clearRoundResult();
+      const store = readClipStore();
+      const chartId = chartIdentity(state.chart);
+      const lastId = store.last[chartId];
+      const saved = (store.clips[chartId] || []).find(clip => clip.id === lastId);
+      if (saved) restoreClip(saved, false);
+      else renderSavedClips();
+      els.loop.checked = state.practice.looping;
+      const hasAudio = state.chart.sourceUrl && state.chart.sourceUrl.includes('loop-study.osu');
+      if (hasAudio) {
+        els.audio.src = '/section-practice/fixtures/loop-study.wav';
+        els.audioRow.hidden = false;
+      } else {
+        els.audio.pause();
+        els.audio.muted = false;
+        els.audio.removeAttribute('src');
+        els.audio.load();
+        els.audioRow.hidden = true;
+      }
+      renderTimeline();
+    }
+    function setClipRange(start, end) {
+      if (state.practice.timer) { clearTimeout(state.practice.timer); state.practice.timer = 0; els.start.disabled = false; }
+      const range = sectionPractice.clampRange(start, end, state.chart.duration_ms);
+      state.practice.startMs = range.start_ms;
+      state.practice.endMs = range.end_ms;
+      state.practice.playheadMs = range.start_ms;
+      state.practice.chartSlice = null;
+      state.done = false;
+      state.playerEvents = [];
+      state.completedResult = null;
+      els.exportJson.disabled = true; els.exportHtml.disabled = true;
+      els.rate.disabled = false;
+      els.start.disabled = !state.chart || !state.ghost;
+      if (!state.running) { state.clock = state.practice.startMs - COUNTDOWN_MS; els.raceState.textContent = '准备就绪'; }
+      clearRoundResult();
+      renderTimeline();
+      updateMetrics();
+      draw();
+    }
+    function restoreClip(clip, remember = true) {
+      setClipRange(clip.start_ms, clip.end_ms);
+      els.clipName.value = clip.name || '难点片段';
+      els.rate.value = String(clip.rate || 1);
+      els.rateOutput.value = `${Number(els.rate.value).toFixed(2)}×`;
+      const store = readClipStore();
+      const chartId = chartIdentity(state.chart);
+      if (remember) { store.last[chartId] = clip.id; writeClipStore(store); }
+      renderSavedClips(clip.id);
+      notice(`已打开“${clip.name}”：${formatTime(clip.start_ms)}–${formatTime(clip.end_ms)}，速度 ${Number(clip.rate).toFixed(2)}×。`);
+    }
+    function selectedChartSlice() {
+      if (state.practice.chartSlice) return state.practice.chartSlice;
+      const start = state.practice.startMs;
+      const end = state.practice.endMs;
+      const objects = state.chart.objects.filter(object => object.time_ms >= start && object.time_ms < end).map(object => ({ ...object, time_ms: object.time_ms - start, end_time_ms: Math.max(object.time_ms, object.end_time_ms) - start }));
+      state.practice.chartSlice = { ...state.chart, duration_ms: end - start, objects };
+      return state.practice.chartSlice;
+    }
+    function eventsForClip(events) {
+      const start = state.practice.startMs;
+      const end = state.practice.endMs;
+      return events.filter(event => event.time_ms >= start - HIT_WINDOW && event.time_ms <= end + HIT_WINDOW).map(event => ({ ...event, time_ms: event.time_ms - start }));
+    }
+    function liveClipAlign(events, throughMs) {
+      return align(selectedChartSlice(), eventsForClip(events), throughMs);
+    }
 
-    function setChartText(text, label) {
+    function setChartText(text, label, sourceUrl = '') {
       const chart = parseOsu(text);
       chart.source = label;
+      chart.sourceUrl = sourceUrl;
       state.chart = chart;
       state.playerEvents = [];
       state.done = false;
@@ -268,7 +419,7 @@
       state.chart = null;
       state.ghost = null;
       els.start.disabled = true;
-      setStatus('Loading local chart…');
+      setStatus('正在载入本地谱面…');
       try {
         setChartText(text, label);
         await resolveGhost();
@@ -280,11 +431,12 @@
       state.chart = null;
       state.ghost = null;
       els.start.disabled = true;
-      setStatus('Loading local chart…');
+      setStatus('正在载入本地谱面…');
       try {
         const response = await fetch(source);
-        if (!response.ok) throw new Error(`Could not load chart (${response.status}).`);
-        setChartText(await response.text(), label);
+        if (!response.ok) throw new Error(`无法载入谱面（HTTP ${response.status}）。`);
+        if (String(source).includes('/section-practice/fixtures/loop-study.osu')) els.ghostSelect.value = 'target';
+        setChartText(await response.text(), label, source);
         await resolveGhost();
       } catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
     }
@@ -292,7 +444,8 @@
     function renderMeta() {
       if (!state.chart) return;
       els.chartTitle.textContent = `${state.chart.artist ? `${state.chart.artist} — ` : ''}${state.chart.title}`;
-      els.chartDetails.textContent = `${state.chart.difficulty} · ${state.chart.keys}K · ${state.chart.objects.length} notes · ${Math.ceil(state.chart.duration_ms / 1000)} sec`;
+      els.chartDetails.textContent = `${state.chart.difficulty} · ${state.chart.keys}K · ${state.chart.objects.length} 个音符 · ${Math.ceil(state.chart.duration_ms / 1000)} 秒`;
+      resetClipRange();
       buildLanes();
       resizeCanvas();
       updateMetrics();
@@ -310,16 +463,17 @@
           state.ghost = makeTarget(state.chart);
         } else {
           const response = await fetch('fixtures/phrase-perfect.json');
-          if (!response.ok) throw new Error('Bundled phrase replay is missing. Select a local replay or generate a target.');
+          if (!response.ok) throw new Error('样例回放缺失，请导入本地回放或选择完美目标线。');
           state.ghost = parseReplay(await response.text(), state.chart.origin_ms);
-          state.ghost.name = 'Saved sample replay';
+          state.ghost.name = '样例回放';
         }
-        if (state.ghost.keys !== state.chart.keys) throw new Error(`Chart is ${state.chart.keys}K but replay is ${state.ghost.keys}K.`);
+        if (state.ghost.keys !== state.chart.keys) throw new Error(`当前谱面为 ${state.chart.keys}K，与回放轨道数不一致。`);
         const downs = state.ghost.events.filter(event => event.action === 'down');
-        if (!downs.length) throw new Error('Replay has no note presses to race.');
-        setStatus(`${state.ghost.name} · ${downs.length} presses`, 'ok');
+        if (!downs.length) throw new Error('回放中没有可对照的按键事件。');
+        setStatus(`${state.ghost.name} · ${downs.length} 次按键`, 'ok');
         els.start.disabled = false;
-        notice('Ready. Start the race, then use the lane keys or tap the lane buttons.');
+        els.exitLoop.disabled = !state.practice.looping;
+        notice('片段已就绪。开始后可使用轨道按键或点击屏幕按键。');
         updateMetrics();
         draw();
       } catch (error) {
@@ -338,7 +492,7 @@
       labels.forEach((label, column) => {
         const button = doc.createElement('button');
         button.className = 'lane-button'; button.type = 'button'; button.textContent = label;
-        button.setAttribute('aria-label', `Hit lane ${column + 1} (${label})`);
+        button.setAttribute('aria-label', `第 ${column + 1} 轨（${label}）`);
         button.addEventListener('pointerdown', event => { event.preventDefault(); hit(column); button.classList.add('active'); });
         button.addEventListener('pointerup', () => button.classList.remove('active'));
         button.addEventListener('pointerleave', () => button.classList.remove('active'));
@@ -349,48 +503,93 @@
 
     function resetRace() {
       cancelAnimationFrame(state.raf);
+      clearTimeout(state.practice.timer); state.practice.timer = 0;
+      els.audio.pause();
+      els.audio.muted = false;
       state.running = false; state.paused = false; state.done = false; state.clock = -APPROACH_MS; state.lastFrame = 0; state.playerEvents = [];
-      els.start.disabled = !state.chart || !state.ghost; els.pause.disabled = true; els.pause.textContent = 'Pause'; els.restart.disabled = true; els.rate.disabled = false;
-      els.raceState.textContent = 'Ready when you are'; els.exportJson.disabled = true; els.exportHtml.disabled = true;
+      state.practice.audioStarted = false;
+      els.start.disabled = !state.chart || !state.ghost; els.pause.disabled = true; els.pause.textContent = '暂停'; els.restart.disabled = true; els.rate.disabled = false;
+      els.raceState.textContent = '准备就绪'; els.exportJson.disabled = true; els.exportHtml.disabled = true;
+      renderTimeline();
       updateMetrics(); draw();
     }
 
     function start(restart = false) {
       if (!state.chart || !state.ghost) return;
       if (!restart && state.running) return;
+      clearTimeout(state.practice.timer); state.practice.timer = 0;
+      state.practice.stopAfterRound = false;
+      beginRound();
+    }
+    function beginRound() {
       state.playerEvents = [];
       state.completedResult = null;
       els.exportJson.disabled = true; els.exportHtml.disabled = true;
       els.rate.disabled = true;
-      state.clock = -APPROACH_MS;
+      state.practice.round++;
+      state.practice.audioStarted = false;
+      if (!els.audioRow.hidden) {
+        els.audio.muted = true;
+        els.audio.playbackRate = Number(els.rate.value);
+        els.audio.currentTime = state.practice.startMs / 1000;
+        els.audio.play().catch(() => notice('浏览器未能播放样例音频，仍可继续练习。', true));
+      }
+      state.clock = state.practice.startMs - COUNTDOWN_MS;
+      state.practice.playheadMs = state.practice.startMs;
       state.lastFrame = 0;
       state.running = true; state.paused = false; state.done = false;
-      els.start.disabled = true; els.pause.disabled = false; els.pause.textContent = 'Pause'; els.restart.disabled = false;
-      els.raceState.textContent = 'Race in progress'; notice(''); updateMetrics(); draw();
+      els.start.disabled = true; els.pause.disabled = false; els.pause.textContent = '暂停'; els.restart.disabled = false;
+      els.raceState.textContent = `第 ${state.practice.round} 轮 · 倒计时`;
+      notice(`第 ${state.practice.round} 轮即将开始。`); updateMetrics(); renderTimeline(); draw();
       cancelAnimationFrame(state.raf);
       state.raf = requestAnimationFrame(frame);
     }
     function togglePause() {
       if (!state.running) return;
       state.paused = !state.paused;
-      els.pause.textContent = state.paused ? 'Resume' : 'Pause';
-      els.raceState.textContent = state.paused ? 'Race paused' : 'Race in progress';
+      els.pause.textContent = state.paused ? '继续' : '暂停';
+      els.raceState.textContent = state.paused ? '已暂停' : `第 ${state.practice.round} 轮练习中`;
+      if (state.paused) els.audio.pause();
+      else if (state.practice.audioStarted) els.audio.play().catch(() => {});
       state.lastFrame = 0;
       if (!state.paused) state.raf = requestAnimationFrame(frame);
+      renderTimeline();
       draw();
     }
     function finish() {
-      state.running = false; state.done = true; state.clock = state.chart.duration_ms + HIT_WINDOW;
-      els.raceState.textContent = 'Race complete'; els.pause.disabled = true; els.pause.textContent = 'Pause'; els.start.disabled = false; els.rate.disabled = false;
-      els.exportJson.disabled = false; els.exportHtml.disabled = false;
-      updateMetrics(); draw();
-      state.completedResult = resultCard(state.chart, state.playerEvents, state.ghost, Number(els.rate.value));
+      state.running = false; state.done = true; state.clock = state.practice.endMs + HIT_WINDOW;
+      els.audio.pause();
+      els.audio.muted = false;
+      state.practice.audioStarted = false;
+      els.raceState.textContent = `第 ${state.practice.round} 轮完成`;
+      els.pause.disabled = true; els.pause.textContent = '暂停'; els.start.disabled = state.practice.looping && !state.practice.stopAfterRound; els.rate.disabled = false;
+      const summary = sectionPractice.withComparison(
+        sectionPractice.summarizeRound(state.chart, state.playerEvents, state.practice.startMs, state.practice.endMs, align),
+        state.practice.previous
+      );
+      state.practice.current = { ...summary, round: state.practice.round };
+      state.practice.previous = summary;
+      renderRoundResult(state.practice.current);
+      const clipChart = selectedChartSlice();
+      state.completedResult = resultCard(clipChart, eventsForClip(state.playerEvents), eventsForClip(state.ghost.events), Number(els.rate.value));
+      const hasRun = state.practice.current.total > 0;
+      els.exportJson.disabled = !hasRun; els.exportHtml.disabled = !hasRun;
+      els.retryClip.disabled = !hasRun;
+      updateMetrics(); renderTimeline(); draw();
       if (root.fetch) {
         root.fetch('/api/results', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ play: state.completedResult }) })
-          .then(response => { if (!response.ok) throw new Error('record save failed'); notice('Race complete. Personal record saved; export your comparison card or restart for another run.'); })
-          .catch(() => notice('Race complete. The local record store is unavailable; you can still export your comparison card.', true));
+          .then(response => { if (!response.ok) throw new Error('本地记录保存失败'); if (!state.practice.looping) notice('本轮完成，成绩已保存到本机记录。'); })
+          .catch(() => { if (!state.practice.looping) notice('本轮完成；本地记录不可用，仍可导出成绩卡。', true); });
+      } else if (!state.practice.looping) {
+        notice('本轮完成。可重练片段或导出成绩卡。');
+      }
+      if (state.practice.looping && !state.practice.stopAfterRound) {
+        els.start.disabled = true;
+        notice(`第 ${state.practice.round} 轮完成，稍后开始下一轮。`);
+        state.practice.timer = root.setTimeout(() => { state.practice.timer = 0; if (state.practice.looping && !state.practice.stopAfterRound) beginRound(); }, 1000);
       } else {
-        notice('Race complete. Export your comparison card or restart for another run.');
+        els.start.disabled = false;
+        state.practice.stopAfterRound = false;
       }
     }
     function frame(timestamp) {
@@ -400,14 +599,26 @@
         state.clock += delta * Number(els.rate.value);
       }
       state.lastFrame = timestamp;
-      const doneAt = state.chart.duration_ms + 250;
+      if (state.clock >= state.practice.startMs && !state.practice.audioStarted && !els.audioRow.hidden) {
+        state.practice.audioStarted = true;
+        els.audio.currentTime = state.practice.startMs / 1000;
+        els.audio.muted = false;
+        els.audio.playbackRate = Number(els.rate.value);
+        els.audio.play().catch(() => { notice('浏览器未能播放样例音频，仍可继续练习。', true); });
+      }
+      if (state.practice.audioStarted && !els.audio.paused && Math.abs(els.audio.currentTime * 1000 - state.clock) > 150) {
+        els.audio.currentTime = state.clock / 1000;
+      }
+      state.practice.playheadMs = Math.max(state.practice.startMs, Math.min(state.practice.endMs, state.clock));
+      const doneAt = state.practice.endMs + HIT_WINDOW;
       if (state.clock >= doneAt) { finish(); return; }
-      updateMetrics(); draw();
+      updateMetrics(); renderTimeline(); draw();
       state.raf = requestAnimationFrame(frame);
     }
     function hit(column) {
       if (!state.running || state.paused) return;
       const timing = Math.round(state.clock);
+      if (timing < state.practice.startMs - HIT_WINDOW || timing > state.practice.endMs + HIT_WINDOW) return;
       state.playerEvents.push({ time_ms: timing, column, action: 'down' }, { time_ms: timing + 1, column, action: 'up' });
       state.playerEvents.sort((a, b) => a.time_ms - b.time_ms);
       beep(column);
@@ -421,12 +632,21 @@
         osc.connect(gain); gain.connect(audioCtx.destination); osc.start(); osc.stop(audioCtx.currentTime + .07);
       } catch (_) { /* audio is optional; timing input still works */ }
     }
-    function scoreThrough(clock) { return clock < 0 ? -1 : Math.min(state.chart.duration_ms + HIT_WINDOW, clock); }
+    function scoreThrough(clock) { return clock < 0 ? -1 : Math.min(state.practice.endMs - state.practice.startMs + HIT_WINDOW, clock - state.practice.startMs); }
     function updateMetrics() {
       if (!state.chart || !state.ghost) return;
+      if (!state.running && !state.done) {
+        els.playerScore.textContent = '0'; els.ghostScore.textContent = '0';
+        els.scoreGap.textContent = '—'; els.comboGap.textContent = '—'; els.combo.textContent = '0';
+        els.accuracy.textContent = '—'; els.mean.textContent = '—';
+        els.progress.textContent = '开始后仅统计所选片段';
+        els.histogram.innerHTML = '<p class="empty">完成判定后查看偏差分布。</p>';
+        els.sections.innerHTML = '<p class="empty">开始练习后显示片段判定。</p>';
+        return;
+      }
       const through = state.done ? Infinity : scoreThrough(state.clock);
-      const player = align(state.chart, state.playerEvents, through);
-      const ghost = align(state.chart, state.ghost, through);
+      const player = liveClipAlign(state.playerEvents, through);
+      const ghost = liveClipAlign(state.ghost.events, through);
       const scoreGap = player.score - ghost.score;
       const comboGap = player.combo - ghost.combo;
       els.playerScore.textContent = formatScore(player.score);
@@ -438,8 +658,9 @@
       els.combo.textContent = String(player.combo);
       els.accuracy.textContent = player.notes.length ? `${(player.accuracy * 100).toFixed(1)}%` : '—';
       els.mean.textContent = signed(player.mean_signed_error_ms);
-      const progressed = Math.max(0, Math.min(state.chart.objects.length, player.notes.length));
-      els.progress.textContent = `${progressed} / ${state.chart.objects.length} notes judged`;
+      const total = selectedChartSlice().objects.length;
+      const progressed = Math.max(0, Math.min(total, player.notes.length));
+      els.progress.textContent = `${progressed} / ${total} 个片段音符已判定`;
       els.histogram.innerHTML = histogramHtml(player.histogram);
       els.sections.innerHTML = sectionsHtml(player.sections, ghost.sections);
       if (state.done) {
@@ -447,13 +668,28 @@
         els.exportJson.disabled = !hasRun; els.exportHtml.disabled = !hasRun;
       }
     }
+    function renderRoundResult(result) {
+      const delta = result.delta;
+      els.roundNumber.textContent = `第 ${result.round} 轮`;
+      els.roundStats.innerHTML = `<strong>${(result.accuracy * 100).toFixed(1)}%</strong> 准确率 · ${result.misses} 次漏键 · 最高 ${result.max_combo} 连击 · ${result.total} 个音符`;
+      if (delta.accuracy === null) {
+        els.roundDelta.textContent = '这是本次练习的第一轮，下一轮将与本轮比较。';
+      } else {
+        const accuracy = `${delta.accuracy >= 0 ? '+' : ''}${(delta.accuracy * 100).toFixed(1)} 个百分点`;
+        const misses = `${delta.misses > 0 ? '+' : ''}${delta.misses} 次漏键`;
+        const combo = `${delta.max_combo > 0 ? '+' : ''}${delta.max_combo} 连击`;
+        const cls = value => value > 0 ? 'better' : value < 0 ? 'worse' : '';
+        els.roundDelta.innerHTML = `较上一轮：准确率 <span class="${cls(delta.accuracy)}">${accuracy}</span> · 漏键 <span class="${cls(-delta.misses)}">${misses}</span> · 最高连击 <span class="${cls(delta.max_combo)}">${combo}</span>`;
+      }
+      els.retryClip.disabled = false;
+    }
     function histogramHtml(hist) {
       const peak = Math.max(1, ...hist.map(bin => bin.count));
-      if (!hist.some(bin => bin.count)) return '<p class="empty">Complete notes to see your timing.</p>';
-      return hist.map((bin, index) => `<div class="hist-bar ${bin.lower_ms < 0 ? 'negative' : 'positive'}" title="${bin.lower_ms} to ${bin.lower_ms + 20} ms: ${bin.count}" style="height:${Math.max(3, (bin.count / peak) * 48)}px"><span class="hist-label">${index === 0 ? '−120' : index === 6 ? '0' : index === 12 ? '+120' : ''}</span></div>`).join('');
+      if (!hist.some(bin => bin.count)) return '<p class="empty">完成判定后查看偏差分布。</p>';
+      return hist.map((bin, index) => `<div class="hist-bar ${bin.lower_ms < 0 ? 'negative' : 'positive'}" title="${bin.lower_ms} 至 ${bin.lower_ms + 20} 毫秒：${bin.count} 次" style="height:${Math.max(3, (bin.count / peak) * 48)}px"><span class="hist-label">${index === 0 ? '−120' : index === 6 ? '0' : index === 12 ? '+120' : ''}</span></div>`).join('');
     }
     function sectionsHtml(playerSections, ghostSections) {
-      return playerSections.map((section, index) => `<div class="section-row"><span>Section ${index + 1}</span><div class="section-bars"><i style="width:${(section.accuracy * 100).toFixed(1)}%"></i><i class="ghost" style="width:${(ghostSections[index].accuracy * 100).toFixed(1)}%"></i></div><strong>${(section.accuracy * 100).toFixed(0)} / ${(ghostSections[index].accuracy * 100).toFixed(0)}%</strong></div>`).join('');
+      return playerSections.map((section, index) => `<div class="section-row"><span>第 ${index + 1} 段</span><div class="section-bars"><i style="width:${(section.accuracy * 100).toFixed(1)}%"></i><i class="ghost" style="width:${(ghostSections[index].accuracy * 100).toFixed(1)}%"></i></div><strong>${(section.accuracy * 100).toFixed(0)} / ${(ghostSections[index].accuracy * 100).toFixed(0)}%</strong></div>`).join('');
     }
 
     function resizeCanvas() {
@@ -480,6 +716,7 @@
       ctx.strokeStyle = '#f3f7ff55'; ctx.lineWidth = 1; ctx.setLineDash([4, 5]); ctx.beginPath(); ctx.moveTo(laneLeft, hitY); ctx.lineTo(laneLeft + laneWidth * keys, hitY); ctx.stroke(); ctx.setLineDash([]);
       // Falling chart objects define the practice line.
       for (const object of state.chart.objects) {
+        if (object.time_ms < state.practice.startMs || object.time_ms >= state.practice.endMs) continue;
         const diff = object.time_ms - chartClock;
         if (diff < -150 || diff > APPROACH_MS + 200) continue;
         const y = hitY - (diff / APPROACH_MS) * (height - 92);
@@ -490,7 +727,7 @@
       // Ghost presses travel through the same chart clock; hide only the markers.
       if (els.visible.checked && state.ghost) {
         for (const event of state.ghost.events) {
-          if (event.action !== 'down') continue;
+          if (event.action !== 'down' || event.time_ms < state.practice.startMs || event.time_ms >= state.practice.endMs) continue;
           const diff = event.time_ms - chartClock;
           if (diff < -160 || diff > APPROACH_MS + 200) continue;
           const y = hitY - (diff / APPROACH_MS) * (height - 92);
@@ -498,8 +735,8 @@
           ctx.beginPath(); ctx.arc(x, y, Math.min(6, laneWidth * .12), 0, Math.PI * 2); ctx.fillStyle = '#65dcf5'; ctx.shadowColor = '#65dcf599'; ctx.shadowBlur = 10; ctx.fill(); ctx.shadowBlur = 0;
         }
       }
-      const countIn = Math.ceil((0 - chartClock) / 1000);
-      if (countIn > 0 && countIn <= 2 && chartClock < 0) {
+      const countIn = Math.ceil((state.practice.startMs - chartClock) / 1000);
+      if (countIn > 0 && countIn <= 3 && chartClock < state.practice.startMs) {
         ctx.fillStyle = '#e7f3ff'; ctx.globalAlpha = .9; ctx.textAlign = 'center'; ctx.font = '700 38px system-ui'; ctx.fillText(String(countIn), width / 2, height / 2); ctx.globalAlpha = 1;
       }
     }
@@ -511,16 +748,69 @@
       const result = state.completedResult || resultCard(state.chart, state.playerEvents, state.ghost, Number(els.rate.value));
       const json = JSON.stringify(result, null, 2);
       let blob, filename;
-      if (format === 'json') { blob = new Blob([json], { type: 'application/json' }); filename = 'mania-ghost-race.json'; }
+      if (format === 'json') { blob = new Blob([json], { type: 'application/json' }); filename = 'mania-section-practice.json'; }
       else {
         const safe = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
         const gap = result.score_gap > 0 ? `+${result.score_gap.toLocaleString()}` : result.score_gap.toLocaleString();
-        const rows = result.sections.map(section => `<tr><td>Section ${section.index}</td><td>${(section.player_accuracy * 100).toFixed(1)}%</td><td>${(section.ghost_accuracy * 100).toFixed(1)}%</td></tr>`).join('');
-        const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Mania Ghost Race Result</title><style>body{margin:0;background:#0c1018;color:#f1f5fb;font:16px system-ui,sans-serif;padding:32px}.card{max-width:620px;margin:auto;background:#141b27;border:1px solid #283447;border-radius:16px;padding:28px}h1{font-size:25px;margin:4px 0}p,small{color:#a2aec0}.stats{display:flex;gap:24px;margin:24px 0}.stats div{flex:1;background:#1b2534;padding:16px;border-radius:10px}.stats strong{display:block;font-size:24px;margin-top:5px;color:#83edc0}table{border-collapse:collapse;width:100%;margin-top:18px}td,th{text-align:left;padding:10px;border-bottom:1px solid #2a3647}th{color:#65dcf5;font-size:12px}</style><main class="card"><small>MANIAFORGE · LOCAL GHOST RACE</small><h1>${safe(result.chart.title)} · ${safe(result.chart.difficulty)}</h1><p>${result.chart.keys}K · ${result.chart.objects} notes · ${result.rate.toFixed(2)}× rate</p><div class="stats"><div><small>Score gap · you − ghost</small><strong>${gap}</strong></div><div><small>Your accuracy</small><strong>${(result.player.accuracy * 100).toFixed(1)}%</strong></div><div><small>Best combo</small><strong>${result.player.combo}</strong></div></div><table><thead><tr><th>Section</th><th>You</th><th>Ghost</th></tr></thead><tbody>${rows}</tbody></table><p>Created locally by ManiaForge Ghost Race. This result contains no online submission.</p><script type="application/json" id="race-data">${json.replace(/</g, '\\u003c')}</script></main></html>`;
-        blob = new Blob([html], { type: 'text/html' }); filename = 'mania-ghost-race-card.html';
+        const rows = result.sections.map(section => `<tr><td>第 ${section.index} 段</td><td>${(section.player_accuracy * 100).toFixed(1)}%</td><td>${(section.ghost_accuracy * 100).toFixed(1)}%</td></tr>`).join('');
+        const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>ManiaForge 片段练习成绩</title><style>body{margin:0;background:#0c1018;color:#f1f5fb;font:16px system-ui,sans-serif;padding:32px}.card{max-width:620px;margin:auto;background:#141b27;border:1px solid #283447;border-radius:16px;padding:28px}h1{font-size:25px;margin:4px 0}p,small{color:#a2aec0}.stats{display:flex;gap:24px;margin:24px 0}.stats div{flex:1;background:#1b2534;padding:16px;border-radius:10px}.stats strong{display:block;font-size:24px;margin-top:5px;color:#83edc0}table{border-collapse:collapse;width:100%;margin-top:18px}td,th{text-align:left;padding:10px;border-bottom:1px solid #2a3647}th{color:#65dcf5;font-size:12px}</style><main class="card"><small>MANIAFORGE · 本地片段练习</small><h1>${safe(result.chart.title)} · ${safe(result.chart.difficulty)}</h1><p>${result.chart.keys}K · ${result.chart.objects} 个音符 · 速度 ${result.rate.toFixed(2)}×</p><div class="stats"><div><small>得分差 · 自己 − 对照</small><strong>${gap}</strong></div><div><small>我的准确率</small><strong>${(result.player.accuracy * 100).toFixed(1)}%</strong></div><div><small>最高连击</small><strong>${result.player.combo}</strong></div></div><table><thead><tr><th>谱段</th><th>自己</th><th>对照</th></tr></thead><tbody>${rows}</tbody></table><p>成绩由 ManiaForge 在本机生成，不会提交游戏成绩。</p><script type="application/json" id="race-data">${json.replace(/</g, '\\u003c')}</script></main></html>`;
+        blob = new Blob([html], { type: 'text/html' }); filename = 'mania-section-practice-card.html';
       }
       const link = doc.createElement('a'); link.href = URL.createObjectURL(blob); link.download = filename; link.click(); URL.revokeObjectURL(link.href);
-      notice(`${filename} exported.`);
+      notice(`已导出 ${filename}。`);
+    }
+
+    function saveCurrentClip() {
+      if (!state.chart) return;
+      const store = readClipStore();
+      const chartId = chartIdentity(state.chart);
+      const clips = store.clips[chartId] || [];
+      const name = els.clipName.value.trim() || '难点片段';
+      const selected = clips.find(clip => clip.id === els.savedClips.value);
+      const clip = selected || { id: `clip-${Date.now()}`, created_at: new Date().toISOString() };
+      Object.assign(clip, {
+        chart_id: chartId,
+        name,
+        start_ms: state.practice.startMs,
+        end_ms: state.practice.endMs,
+        rate: Number(els.rate.value)
+      });
+      if (!selected) clips.push(clip);
+      store.clips[chartId] = clips;
+      store.last[chartId] = clip.id;
+      if (!writeClipStore(store)) { notice('无法在本机保存片段，请检查浏览器存储空间。', true); return; }
+      renderSavedClips(clip.id);
+      renderTimeline();
+      notice(`已保存“${name}”，下次载入这张谱面时可继续练习。`);
+    }
+    function openSelectedClip() {
+      const clip = clipsForCurrentChart().find(item => item.id === els.savedClips.value);
+      if (clip) restoreClip(clip);
+    }
+    function markPoint(isStart) {
+      if (!state.chart) return;
+      const position = Number(els.timeline.value);
+      setClipRange(isStart ? position : state.practice.startMs, isStart ? state.practice.endMs : position);
+      notice(`已将当前位置设为 ${isStart ? 'A 起点' : 'B 终点'}：${formatTime(position)}。`);
+    }
+    function exitLoop() {
+      state.practice.looping = false;
+      els.loop.checked = false;
+      els.exitLoop.disabled = true;
+      if (state.practice.timer) {
+        clearTimeout(state.practice.timer);
+        state.practice.timer = 0;
+        state.practice.stopAfterRound = false;
+        els.start.disabled = false;
+        notice('已退出循环，可重练当前片段。');
+      } else if (state.running) {
+        state.practice.stopAfterRound = true;
+        notice('本轮结束后退出循环。');
+      } else {
+        state.practice.stopAfterRound = false;
+        els.start.disabled = !state.chart || !state.ghost;
+        notice('已关闭循环播放。');
+      }
     }
 
     els.chartSelect.addEventListener('change', () => { state.fileReplay = null; els.chartFile.value = ''; loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text); });
@@ -540,6 +830,37 @@
     els.start.addEventListener('click', () => start());
     els.pause.addEventListener('click', togglePause);
     els.restart.addEventListener('click', () => start(true));
+    els.timeline.addEventListener('input', () => {
+      const position = Number(els.timeline.value);
+      state.practice.playheadMs = position;
+      if (!state.running) {
+        if (state.done) {
+          state.done = false; state.playerEvents = []; state.completedResult = null;
+          state.practice.previous = null; state.practice.current = null; clearRoundResult();
+          els.exportJson.disabled = true; els.exportHtml.disabled = true;
+        }
+        state.clock = position;
+        updateMetrics(); draw();
+      }
+      renderTimeline();
+    });
+    els.markA.addEventListener('click', () => markPoint(true));
+    els.markB.addEventListener('click', () => markPoint(false));
+    els.loop.addEventListener('change', () => {
+      state.practice.looping = els.loop.checked;
+      state.practice.stopAfterRound = false;
+      els.exitLoop.disabled = !state.practice.looping;
+      if (!state.practice.looping && state.practice.timer) {
+        clearTimeout(state.practice.timer); state.practice.timer = 0; els.start.disabled = false;
+      }
+      if (state.practice.looping && state.running) els.start.disabled = true;
+      notice(state.practice.looping ? '循环播放已开启。' : '循环播放已关闭，本轮完成后停止。');
+    });
+    els.saveClip.addEventListener('click', saveCurrentClip);
+    els.savedClips.addEventListener('change', () => { els.loadSavedClip.disabled = !els.savedClips.value; });
+    els.loadSavedClip.addEventListener('click', openSelectedClip);
+    els.retryClip.addEventListener('click', () => start(true));
+    els.exitLoop.addEventListener('click', exitLoop);
     els.visible.addEventListener('change', draw);
     els.exportJson.addEventListener('click', () => exportResult('json'));
     els.exportHtml.addEventListener('click', () => exportResult('html'));

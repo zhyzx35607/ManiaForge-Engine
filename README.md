@@ -1,18 +1,49 @@
 # ManiaForge Engine
 
-An open-source Rust workspace for reading osu!mania `.osu` charts and estimating chart difficulty. It uses only the chart text supplied by the caller; no proprietary datasets are bundled.
+ManiaForge Engine 是一套开源的 osu!mania 谱面分析与本地练习工具。项目用 Rust 解析谱面、分析难度并处理格式转换，也提供无需安装前端依赖的浏览器工具。谱面与成绩保存在本机；仓库中的示例谱和音频均为原创或明确许可的素材。
 
-## Workspace
+## 功能亮点
 
-- `mania-parser`: parses metadata, mania key count, timing points (red BPM and green SV), taps, holds, malformed-line warnings, and deterministic canonical serialization.
-- `mania-difficulty`: calculates per-column strain and separate density, chord, hand-movement, jack, and hold components with event and section evidence. Reports use schema version 1 and include per-event contributions plus the peak section for every nonzero skill. Each skill is the peak section strain times its configured weight divided by normalization, and star rating is the Euclidean norm of those five weighted components. Per-lane density uses exponentially decayed inverse gaps; jacks are repeated-lane events; chord load counts simultaneous notes; movement is normalized centroid distance between event groups; hold load is capped duration relative to the decay window. This is a documented local heuristic, not an official game rating.
-- `mania-cli`: `maniaforge difficulty FILE.osu|FILE.json [--json]`, `maniaforge difficulty --synthetic sparse|dense|chords|jacks [--json]`, `maniaforge inspect|sr|pp|batch-scan FILE.osu [--json]`, and `maniaforge bench [OBJECTS]`.
-- `tools/timing_calibration`: `python3 tools/timing_calibration/serve.py` opens a local click-track wizard. Its saved timing preference is consumed by `mania-judgement run FIXTURE.json`; positive values delay expected chart events. See [the calibration walkthrough](examples/timing_calibration/README.md).
-- `mania-chart-converter`: loss-aware conversion between osu!mania `.osu`, StepMania `.sm` dance-single, and a versioned canonical JSON format. Run `cargo run -p mania-chart-converter -- detect FILE` or `cargo run -p mania-chart-converter -- convert FILE --to json|osu|sm [--strict] [--report FILE] [--output FILE]`. Source and target losses appear in the versioned JSON report.
-- `difficulty-arranger`: `maniaforge arrange FILE.osu --preset gentle|easy --output EASIER.osu` keeps phrase anchors, complete retained long notes, and the original audio and timing sections. See [tools/difficulty_arranger/README.md](tools/difficulty_arranger/README.md) for the musical rules and bundled playable example.
-- `ghost-race`: `python3 tools/ghost_race/serve.py` launches a local browser practice race against a replay or perfect target, with timing and section comparisons and JSON/HTML result-card export. See [tools/ghost_race/README.md](tools/ghost_race/README.md).
-- `chart-editor`: open a four-key local `.osu` chart, edit taps and holds against its audio, then export a playable copy. Launch from Ghost Race with its **Edit chart** link, or run `python3 tools/chart_editor/serve.py`. See [tools/chart_editor/README.md](tools/chart_editor/README.md).
-- `song-library`: run `python3 tools/song_library/serve.py` to add local chart folders, search songs and mappers, preview available audio, and launch osu!mania charts in Ghost Race. Run `python3 -m tools.song_library.cli scan CHART_FOLDER` to scan from a terminal. Charts and audio stay at their source paths; import only collections you are legally allowed to use. See [tools/song_library/README.md](tools/song_library/README.md).
-- `personal-records`: run `python3 tools/ghost_race/serve.py` for local plays and `python3 tools/personal_records/serve.py` for the searchable records dashboard. Completed Ghost Race runs save automatically; import compatible result JSON and export a standalone progress card. See [the Personal Records guide](tools/personal_records/README.md).
+- **谱面解析与难度分析**：读取 osu!mania `.osu` 文件，分析分轨密度、和弦、手部移动、连打和长音负荷，并给出可追溯到事件与小节的结果。星级是透明的本地工程估算，不代表游戏官方定级。
+- **格式转换与谱面检查**：在 osu!mania、StepMania dance-single 和版本化 JSON 之间转换，并报告转换中的信息损失；提供谱面规范化、验证、差异和生成工具。
+- **小节循环练习**：在播放器时间轴标记 A/B 区间，设置速度并循环练习；每轮显示片段准确率、漏键、最高连击及与上一轮的差异。片段可按谱面保存并在下次打开时恢复。
+- **Ghost Race 本地对练**：对照已保存演奏或理想目标线练习，查看逐键时差、统计和小节表现，并导出 JSON 或独立成绩卡。
+- **配套浏览器工具**：包括谱面编辑器、个人记录看板、歌库、本地难度编排器和判定时差校准器。它们使用 Python 标准库提供本地页面，不需要额外前端依赖。
+- **隐私与素材**：导入的谱面、回放和练习成绩默认留在本机；不要导入或分发你无权使用的谱面与音频。
 
-Run `cargo test --workspace`; build the CLI with `cargo build --release -p mania-cli`. Difficulty output is a transparent engineering estimate, not an official osu! score submission implementation. The parser accepts osu!mania files (Mode 3) with 1–18 columns, including common 4K–10K layouts.
+## 安装与快速运行
+
+Rust 工具需要稳定版 Rust 和 Cargo；浏览器工具需要 Python 3。克隆仓库后，在仓库根目录运行：
+
+```sh
+python3 tools/ghost_race/serve.py
+```
+
+然后打开 <http://127.0.0.1:8765/>。选择“循环练习示例 · CC0”，在时间轴用播放位置设置 A、B 点，打开循环并开始练习。可使用 S、D、K、L 键或点击轨道；完成片段后可重练、退出循环，或保存命名片段以便下次继续。示例附有 CC0 授权的原创谱面和同步合成音频。
+
+构建命令行程序：
+
+```sh
+cargo build --release -p mania-cli
+```
+
+运行完整 Rust 工作区检查与 Python 歌库检查：
+
+```sh
+cargo test --workspace
+python3 -m unittest tools.song_library.test_index tools.song_library.test_serve
+```
+
+## 工作区导航
+
+- `crates/mania-parser`、`crates/mania-validation`：解析、规范化和验证 osu!mania 谱面。
+- `crates/mania-difficulty`、`crates/mania-difficulty-rating`、`crates/mania-pp`：难度特征、星级估算和表现分析。
+- `crates/mania-chart-converter`：osu!mania、StepMania 与版本化 JSON 的转换及损失报告。
+- `crates/mania-cli`：命令行入口。常用命令为 `maniaforge inspect FILE.osu`、`maniaforge difficulty FILE.osu`、`maniaforge sr FILE.osu`、`maniaforge pp FILE.osu` 和 `maniaforge batch-scan FILE.osu`；在源码仓库中可用 `cargo run -p mania-cli --` 执行。
+- `tools/section_practice`：片段范围和逐轮统计逻辑，以及 CC0 循环练习示例素材。
+- `tools/ghost_race`：本地练习播放器与小节循环界面，使用 `python3 tools/ghost_race/serve.py` 启动。
+- `tools/chart_editor`、`tools/personal_records`、`tools/song_library`：谱面编辑、练习记录和本地歌库。歌库可用 `python3 -m tools.song_library.cli scan CHART_FOLDER` 扫描已有曲库。
+- `tools/difficulty_arranger`、`tools/difficulty_lab`：谱面难度编排与分析报告。
+- `tools/timing_calibration`：本地判定偏移校准向导，运行 `python3 tools/timing_calibration/serve.py` 启动。
+
+各工具的详细用法见其目录下的中文说明文档。所有难度、对练和成绩统计均用于本地练习与分析，不会向游戏提交成绩。
