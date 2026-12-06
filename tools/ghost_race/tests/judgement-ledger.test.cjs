@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const JudgementLedger = require('../judgement-ledger.js');
 
 const chart = {
-  title: 'Factory 短谱',
+  title: '工厂短谱',
   artist: 'ManiaForge',
   difficulty: '测试',
   keys: 4,
@@ -30,4 +30,4 @@ assert.equal(run.records[0].error_ms < 0, true, '提前命中的有符号偏差�
 assert.equal(run.records[1].error_ms > 0, true, '滞后命中的有符号偏差为正');
 assert.equal(JSON.parse(JSON.stringify(run)).records[2].error_ms, null, '漏击明确没有偏差值');
 
-console.log('judgement ledger smoke: early, late, miss and absolute chart times');
+console.log('逐键记录冒烟通过：提前、滞后、漏击和绝对谱面时间正确。');

@@ -74,7 +74,7 @@ def main() -> None:
             page.goto(base, wait_until="domcontentloaded")
             page.locator("#ghost-select").select_option("target")
             page.locator("#chart-file").set_input_files(str(CHART))
-            page.wait_for_function("document.querySelector('#chart-title').textContent.includes('ManiaForge Judgement Smoke')")
+            page.wait_for_function("document.querySelector('#chart-title').textContent.includes('判定分析冒烟短谱')")
             page.wait_for_function("!document.querySelector('#start-button').disabled")
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("#loop-enabled").uncheck()
@@ -115,7 +115,7 @@ def main() -> None:
                 page.locator(".error-item.is-miss .error-link").click()
             practice = practice_page_info.value
             practice.wait_for_load_state("domcontentloaded")
-            practice.wait_for_function("document.querySelector('#chart-title').textContent.includes('ManiaForge Judgement Smoke')")
+            practice.wait_for_function("document.querySelector('#chart-title').textContent.includes('判定分析冒烟短谱')")
             assert practice.locator("#point-a").inner_text() == "A 00:00.0"
             assert practice.locator("#point-b").inner_text() == "B 00:02.0"
             assert practice.locator("#position-readout").inner_text() == "播放位置 00:02.0"
