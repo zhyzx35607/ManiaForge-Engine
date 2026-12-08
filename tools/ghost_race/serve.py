@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""启动本地练习播放器并保存完成的练习成绩。"""
+"""启动本地练习播放器，保存练习成绩，并按音频时间显示歌库 LRC 的当前句与下一句。"""
 
 from __future__ import annotations
 

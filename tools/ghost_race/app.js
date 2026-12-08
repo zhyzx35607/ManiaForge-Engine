@@ -603,6 +603,10 @@
       return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${tenths}`;
     }
     function lyricTimeMs() {
+      if (state.practice.audioStarted && state.paused) {
+        const audioSeconds = practiceClock.audioTimeAtChartMs(state.clock, state.practice.audioAnchorSeconds, state.practice.audioAnchorChartMs);
+        if (Number.isFinite(audioSeconds)) return audioSeconds * 1000;
+      }
       if (state.practice.audioStarted && Number.isFinite(els.audio.currentTime)) return els.audio.currentTime * 1000;
       return state.clock + (state.chart?.origin_ms || 0);
     }
@@ -706,7 +710,7 @@
       const position = Math.max(0, Math.min(duration, state.practice.playheadMs));
       els.timeline.max = String(duration);
       els.timeline.value = String(Math.min(duration, position));
-      els.timeline.disabled = state.running;
+      els.timeline.disabled = state.running && !state.paused;
       els.markA.disabled = state.running;
       els.markB.disabled = state.running;
       els.pointA.textContent = `A ${formatTime(start)}`;
@@ -1359,13 +1363,26 @@
     els.timeline.addEventListener('input', () => {
       const position = Number(els.timeline.value);
       state.practice.playheadMs = position;
-      if (!state.running) {
+      if (!state.running || state.paused) {
         if (state.done) {
           state.done = false; state.playerEvents = []; state.completedResult = null;
           state.practice.previous = null; state.practice.current = null; clearRoundResult();
           els.exportJson.disabled = true; els.exportHtml.disabled = true;
         }
         state.clock = position;
+        if (state.running && state.paused && !els.audioRow.hidden) {
+          const audioSeconds = state.practice.audioStarted
+            ? practiceClock.audioTimeAtChartMs(position, state.practice.audioAnchorSeconds, state.practice.audioAnchorChartMs)
+            : position / 1000;
+          state.practice.audioStarted = true;
+          state.practice.audioAnchorPending = true;
+          anchorAudio(position, audioSeconds);
+          els.audio.currentTime = audioSeconds;
+          if (!els.audio.seeking && Math.abs(els.audio.currentTime - audioSeconds) < 0.05) {
+            state.practice.audioAnchorPending = false;
+            anchorAudio(position, els.audio.currentTime);
+          }
+        }
         updateMetrics(); renderLyrics(); draw();
       }
       renderTimeline();

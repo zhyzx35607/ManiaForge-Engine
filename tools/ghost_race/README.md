@@ -10,7 +10,15 @@ Ghost Race 是 ManiaForge Engine 附带的本地谱面练习播放器。它可�
 python3 tools/ghost_race/serve.py
 ```
 
+查看监听地址和端口选项：
+
+```sh
+python3 tools/ghost_race/serve.py --help
+```
+
 打开 <http://127.0.0.1:8765/>。默认载入 ManiaForge contributors 原创练习曲 **Loop Study**、4K 谱面 `tools/section_practice/fixtures/loop-study.osu` 和配套音乐 `loop-study.wav`。曲目和谱面均以 CC0 1.0 发布，许可见 [素材说明](../section_practice/fixtures/LICENSE.txt)，曲目内容与练习验证方式见 [Loop Study 说明](../section_practice/README.md)。也可以选择仓库内的乐句练习难度，或导入本地 `.osu` 谱面。
+
+先在曲库歌曲详情选择 LRC 文件并导入保存，再从歌库启动该歌曲。播放器会按音频实际播放时间显示当前句和下一句；开启或关闭“显示歌词”不会影响谱面游玩。暂停、继续和片段练习重新定位后，歌词会跟随音频位置更新。暂停时可调整歌词毫秒偏移并按歌曲保存，设置留在本机。
 
 ## 练习片段
 
