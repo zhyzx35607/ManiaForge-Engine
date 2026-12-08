@@ -279,13 +279,13 @@
   function mount(doc) {
     const $ = id => doc.getElementById(id);
     const els = {
-      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), audio: $('chart-audio'), audioRow: $('audio-row')
+      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), audio: $('chart-audio'), audioRow: $('audio-row'), lyricsPanel: $('lyrics-panel'), lyricsVisible: $('lyrics-visible'), lyricsCurrent: $('lyrics-current'), lyricsNext: $('lyrics-next'), lyricsOffsetControls: $('lyrics-offset-controls'), lyricsOffset: $('lyrics-offset'), saveLyricsOffset: $('save-lyrics-offset')
     };
     if (!els.stage) return;
     const ctx = els.stage.getContext('2d');
     const sectionPractice = root.SectionPractice || (typeof require === 'function' ? require('../section_practice/state.js') : null);
     const practiceClock = root.PracticeSpeedClock || (typeof require === 'function' ? require('../practice_speed/clock.js') : null);
-    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorPending: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
+    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, lyrics: { songId: '', lines: [], offsetMs: 0, request: 0 }, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorPending: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
     let audioCtx;
 
     function notice(message = '', isError = false) { els.notice.textContent = message; els.notice.style.color = isError ? 'var(--red)' : 'var(--amber)'; }
@@ -323,6 +323,60 @@
       const seconds = Math.floor(value / 1000) % 60;
       const tenths = Math.floor(value / 100) % 10;
       return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${tenths}`;
+    }
+    function lyricTimeMs() {
+      if (state.practice.audioStarted && Number.isFinite(els.audio.currentTime)) return els.audio.currentTime * 1000;
+      return state.clock + (state.chart?.origin_ms || 0);
+    }
+    function renderLyrics() {
+      if (!els.lyricsPanel) return;
+      const hasLyrics = state.lyrics.lines.length > 0;
+      els.lyricsPanel.hidden = !hasLyrics;
+      if (!hasLyrics) return;
+      const time = lyricTimeMs();
+      const shifted = state.lyrics.lines.map(line => ({ ...line, effective: Number(line.time_ms) + state.lyrics.offsetMs }));
+      let currentIndex = -1;
+      for (let index = 0; index < shifted.length; index += 1) if (shifted[index].effective <= time) currentIndex = index;
+      const current = currentIndex >= 0 ? shifted[currentIndex] : null;
+      const next = shifted[currentIndex + 1] || null;
+      els.lyricsCurrent.textContent = current ? current.text : '等待歌词…';
+      els.lyricsNext.textContent = next ? `下一句：${next.text}` : '下一句：—';
+      els.lyricsCurrent.hidden = !els.lyricsVisible.checked;
+      els.lyricsNext.hidden = !els.lyricsVisible.checked;
+      els.lyricsOffsetControls.hidden = !state.paused;
+      els.lyricsOffset.value = String(state.lyrics.offsetMs);
+    }
+    async function loadLyrics() {
+      const songId = new URLSearchParams(root.location?.search || '').get('song_id') || '';
+      const request = ++state.lyrics.request;
+      state.lyrics.songId = songId;
+      state.lyrics.lines = [];
+      state.lyrics.offsetMs = 0;
+      renderLyrics();
+      if (!songId) return;
+      try {
+        const response = await root.fetch(`/api/lyrics?song_id=${encodeURIComponent(songId)}`, { cache: 'no-store' });
+        if (!response.ok) throw new Error('读取歌词失败');
+        const payload = await response.json();
+        if (request !== state.lyrics.request) return;
+        state.lyrics.lines = Array.isArray(payload.lines) ? payload.lines : [];
+        state.lyrics.offsetMs = Number(payload.lyrics?.offset_ms) || 0;
+        renderLyrics();
+      } catch (_) {
+        if (request === state.lyrics.request) renderLyrics();
+      }
+    }
+    async function saveLyricsOffset() {
+      if (!state.paused || !state.lyrics.songId) return;
+      const offset = Number(els.lyricsOffset.value);
+      if (!Number.isInteger(offset) || offset < -10000 || offset > 10000) { notice('歌词偏移必须是 −10000 至 +10000 的整数毫秒。', true); return; }
+      try {
+        const response = await root.fetch('/api/lyrics', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ song_id: state.lyrics.songId, offset_ms: offset }) });
+        if (!response.ok) throw new Error('保存歌词偏移失败');
+        state.lyrics.offsetMs = offset;
+        notice(`已保存歌词偏移：${offset >= 0 ? '+' : ''}${offset} ms。`);
+        renderLyrics();
+      } catch (error) { notice(error.message, true); }
     }
     function readClipStore() {
       try {
@@ -436,6 +490,7 @@
       if (!state.running) { state.clock = state.practice.startMs - COUNTDOWN_MS; els.raceState.textContent = '准备就绪'; }
       clearRoundResult();
       renderTimeline();
+      renderLyrics();
       updateMetrics();
       draw();
     }
@@ -551,6 +606,7 @@
         state.practice.playheadMs = Math.max(state.practice.startMs, Math.min(state.practice.endMs, positionMs));
         state.clock = state.practice.playheadMs;
         renderTimeline();
+        renderLyrics();
         draw();
       }
       els.clipName.value = '结算失误片段';
@@ -623,6 +679,7 @@
       state.practice.audioAnchorPending = false;
       els.start.disabled = !state.chart || !state.ghost; els.pause.disabled = true; els.pause.textContent = '暂停'; els.restart.disabled = true; els.rate.disabled = false;
       els.raceState.textContent = '准备就绪'; els.exportJson.disabled = true; els.exportHtml.disabled = true;
+      renderLyrics();
       renderTimeline();
       updateMetrics(); draw();
     }
@@ -657,7 +714,7 @@
       state.running = true; state.paused = false; state.done = false;
       els.start.disabled = true; els.pause.disabled = false; els.pause.textContent = '暂停'; els.restart.disabled = false;
       els.raceState.textContent = `第 ${state.practice.round} 轮 · 倒计时`;
-      notice(`第 ${state.practice.round} 轮即将开始。`); updateMetrics(); renderTimeline(); draw();
+      notice(`第 ${state.practice.round} 轮即将开始。`); updateMetrics(); renderLyrics(); renderTimeline(); draw();
       cancelAnimationFrame(state.raf);
       state.raf = requestAnimationFrame(frame);
     }
@@ -682,6 +739,7 @@
       }
       state.lastFrame = now;
       if (!state.paused) state.raf = requestAnimationFrame(frame);
+      renderLyrics();
       renderTimeline();
       draw();
     }
@@ -772,7 +830,7 @@
       // Keep the round open for the full late-release window on holds ending at B.
       const doneAt = state.practice.endMs + HIT_WINDOW * 2;
       if (state.clock >= doneAt) { finish(); return; }
-      updateMetrics(); renderTimeline(); draw();
+      updateMetrics(); renderLyrics(); renderTimeline(); draw();
       state.raf = requestAnimationFrame(frame);
     }
     function hit(column, eventTime = root.performance?.now?.(), inputId = null) {
@@ -994,6 +1052,7 @@
       els.audio.muted = false;
       if (els.audio.paused && !state.paused) els.audio.play().catch(() => {});
       state.lastFrame = root.performance?.now?.() ?? state.lastFrame;
+      renderLyrics();
       renderTimeline();
       draw();
     });
@@ -1024,7 +1083,7 @@
           els.exportJson.disabled = true; els.exportHtml.disabled = true;
         }
         state.clock = position;
-        updateMetrics(); draw();
+        updateMetrics(); renderLyrics(); draw();
       }
       renderTimeline();
     });
@@ -1046,6 +1105,8 @@
     els.retryClip.addEventListener('click', () => start(true));
     els.exitLoop.addEventListener('click', exitLoop);
     els.visible.addEventListener('change', draw);
+    els.lyricsVisible.addEventListener('change', renderLyrics);
+    els.saveLyricsOffset.addEventListener('click', saveLyricsOffset);
     els.exportJson.addEventListener('click', () => exportResult('json'));
     els.exportHtml.addEventListener('click', () => exportResult('html'));
     const analysisButton = doc.getElementById('judgement-analysis');
@@ -1080,6 +1141,7 @@
     } else {
       loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text);
     }
+    loadLyrics();
     loadTimingSettings();
     resizeCanvas();
     return { state, start, hit, draw, updateMetrics };

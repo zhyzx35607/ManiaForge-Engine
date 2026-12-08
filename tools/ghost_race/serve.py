@@ -20,6 +20,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from tools.personal_records.store import save_play  # noqa: E402
 from tools.input_calibration.settings import read_preferences, write_preferences  # noqa: E402
+from tools.lrc_lyrics.parser import parse_lrc  # noqa: E402
 from tools.lrc_lyrics.store import LyricsStore  # noqa: E402
 
 
@@ -81,7 +82,9 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
                 song_ids = query.get("song_id", [])
                 if len(song_ids) != 1 or not song_ids[0].strip():
                     raise ValueError("必须提供唯一的 song_id")
-                self._json(200, {"lyrics": self.lyrics_store.get(song_ids[0])})
+                record = self.lyrics_store.get(song_ids[0])
+                lines = parse_lrc(record["lrc_text"]) if record else []
+                self._json(200, {"lyrics": record, "lines": lines})
             except (OSError, ValueError) as error:
                 self._json(400, {"error": str(error)})
             return
