@@ -1,0 +1,36 @@
+osu file format v14
+
+[General]
+AudioFilename: paper-satellites.wav
+AudioLeadIn: 0
+PreviewTime: 0
+Mode: 3
+
+[Metadata]
+Title:Paper Satellites
+Artist:ManiaForge
+Creator:Open Tools Team
+Version:Daybreak
+Source:
+Tags:original miniature demo generated audio
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:3
+ApproachRate:8
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,450,4,2,1,70,1,0
+
+[HitObjects]
+64,192,450,1,0
+192,192,900,1,0
+320,192,1350,1,0
+448,192,1800,1,0
+320,192,2250,1,0
+192,192,2700,1,0
+64,192,3150,1,0
+448,192,3600,1,0

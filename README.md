@@ -105,7 +105,7 @@ PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python tools/judgement_analysis/smok
 - `tools/section_practice`：片段范围和逐轮统计逻辑，以及 CC0 循环练习示例素材。
 - `tools/practice_speed`：播放器使用的谱面毫秒时钟、音频时间换算和重锚定函数。
 - `tools/ghost_race`：本地练习播放器与小节循环界面，使用 `python3 tools/ghost_race/serve.py` 启动。
-- `tools/playlists`：收藏、歌单项目顺序和自动继续选项的本地持久化。
+- `tools/playlists`：收藏、歌单项目顺序和自动继续选项的本地持久化，使用说明见 [歌单数据说明](tools/playlists/README.md)。
 - `tools/lrc_lyrics`：LRC 时间标签解析、按音频时间定位当前/下一句、歌曲歌词偏移保存与原创同步歌词演示曲目。
 - `tools/chart_editor`、`tools/personal_records`、`tools/song_library`：谱面编辑、练习记录和本地歌库。歌库可用 `python3 -m tools.song_library.cli scan CHART_FOLDER` 扫描已有曲库。
 - `tools/difficulty_arranger`、`tools/difficulty_lab`：谱面难度编排与分析报告。

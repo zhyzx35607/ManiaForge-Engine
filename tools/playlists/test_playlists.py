@@ -12,6 +12,7 @@ class PlaylistStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "data" / "playlists.json"
             first = PlaylistStore(path)
+            self.assertFalse(first.snapshot()["auto_advance"])
             self.assertTrue(first.set_favorite("song-a", True))
             playlist = first.create_playlist("每日练习")
             charts = [

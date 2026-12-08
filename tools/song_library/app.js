@@ -525,6 +525,7 @@
     opened.opener = null;
     elements.playlistStart.disabled = true;
     elements.playlistStatus.textContent = '正在检查歌单资源…';
+    let failureMessage = '';
     try {
       applySnapshot(await request('/api/rescan', { method: 'POST' }));
       const current = selectedPlaylist();
@@ -557,9 +558,10 @@
       elements.playlistStatus.textContent = `正在启动「${current.name}」。`;
     } catch (error) {
       opened.close();
-      elements.playlistStatus.textContent = `歌单启动失败：${error.message}`;
+      failureMessage = `歌单启动失败：${error.message}`;
     } finally {
       renderPlaylists();
+      if (failureMessage) elements.playlistStatus.textContent = failureMessage;
     }
   }
 
