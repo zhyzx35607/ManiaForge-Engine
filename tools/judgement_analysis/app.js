@@ -22,7 +22,7 @@
     histogram.setAttribute('role', 'img');
     histogram.setAttribute('aria-label', `第 ${lane.column + 1} 轨提前与滞后偏差直方图`);
     lane.histogram.forEach(bin => {
-      const bar = element('span', `hist-bar${bin.lower_ms < 0 ? ' negative' : bin.lower_ms > 0 ? ' positive' : ' zero'}`);
+      const bar = element('span', `hist-bar${bin.lower_ms < 0 ? ' negative' : ' positive'}`);
       const upperMs = bin.lower_ms === 100 ? 120 : bin.lower_ms + 19;
       const label = `${bin.lower_ms > 0 ? '+' : ''}${bin.lower_ms} 至 ${upperMs} ms，共 ${bin.count} 次`;
       bar.title = label;
@@ -34,7 +34,7 @@
     const axis = element('div', 'histogram-axis');
     axis.append(element('span', '', '−120 ms'));
     axis.append(element('span', '', '0'));
-    axis.append(element('span', '', '+100 ms'));
+    axis.append(element('span', '', '+120 ms'));
     article.append(axis);
 
     const counts = element('div', 'lane-counts');
