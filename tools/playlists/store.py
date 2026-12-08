@@ -60,7 +60,14 @@ class PlaylistStore:
             and isinstance(item.get("song_id"), str)
             and isinstance(item.get("chart_path"), str)
             and isinstance(item.get("difficulty"), str)
-            and (item.get("chart_index") is None or (isinstance(item.get("chart_index"), int) and not isinstance(item.get("chart_index"), bool)))
+            and (
+                item.get("chart_index") is None
+                or (
+                    isinstance(item.get("chart_index"), int)
+                    and not isinstance(item.get("chart_index"), bool)
+                    and item["chart_index"] >= 1
+                )
+            )
         )
 
     def _write(self, value: dict[str, Any]) -> None:
@@ -168,8 +175,10 @@ class PlaylistStore:
             return {**playlist, "items": [dict(row) for row in playlist["items"]]}
 
     def remove_item(self, playlist_id: str, chart_path: str, chart_index: int | None = None) -> dict[str, Any]:
-        if chart_index is not None and (not isinstance(chart_index, int) or isinstance(chart_index, bool)):
-            raise ValueError("谱面序号必须是整数或空值")
+        if chart_index is not None and (
+            not isinstance(chart_index, int) or isinstance(chart_index, bool) or chart_index < 1
+        ):
+            raise ValueError("谱面序号必须是正整数或空值")
         path = str(Path(chart_path).expanduser())
         with self._lock:
             value = self._read()

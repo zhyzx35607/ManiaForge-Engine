@@ -493,6 +493,7 @@
     if (playlistId) {
       url.searchParams.set('playlist_id', playlistId);
       url.searchParams.set('playlist_index', '0');
+      url.searchParams.set('autostart', '1');
       url.searchParams.set('library_url', window.location.origin);
     }
     return `${url.toString()}#osu=${encodeChart(playerText)}`;

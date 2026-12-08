@@ -51,16 +51,21 @@ class PlaylistStoreTests(unittest.TestCase):
             chart.write_text("#NOTES:;", encoding="utf-8")
             store = PlaylistStore(Path(directory) / "state.json")
             playlist = store.create_playlist("StepMania")
-            easy = {"song_id": "song", "chart_path": str(chart), "difficulty": "Easy", "chart_index": 0}
-            hard = {"song_id": "song", "chart_path": str(chart), "difficulty": "Hard", "chart_index": 1}
+            easy = {"song_id": "song", "chart_path": str(chart), "difficulty": "Easy", "chart_index": 1}
+            hard = {"song_id": "song", "chart_path": str(chart), "difficulty": "Hard", "chart_index": 2}
+            for invalid_index in (0, -1):
+                with self.assertRaises(ValueError):
+                    store.add_item(playlist["id"], {**easy, "chart_index": invalid_index})
             store.add_item(playlist["id"], easy)
             store.add_item(playlist["id"], hard)
             store.add_item(playlist["id"], hard)
 
             saved = PlaylistStore(Path(directory) / "state.json").snapshot()["playlists"][0]["items"]
-            self.assertEqual([(item["difficulty"], item["chart_index"]) for item in saved], [("Easy", 0), ("Hard", 1)])
-            result = store.remove_item(playlist["id"], str(chart), 0)
-            self.assertEqual([(item["difficulty"], item["chart_index"]) for item in result["items"]], [("Hard", 1)])
+            self.assertEqual([(item["difficulty"], item["chart_index"]) for item in saved], [("Easy", 1), ("Hard", 2)])
+            with self.assertRaises(ValueError):
+                store.remove_item(playlist["id"], str(chart), 0)
+            result = store.remove_item(playlist["id"], str(chart), 1)
+            self.assertEqual([(item["difficulty"], item["chart_index"]) for item in result["items"]], [("Hard", 2)])
 
 
 if __name__ == "__main__":

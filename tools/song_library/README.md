@@ -22,7 +22,7 @@ python3 tools/song_library/serve.py
 - 新建歌单并选择名称。重命名不会改变歌单中的曲目。
 - 选中歌曲的一个具体难度后，将该难度加入歌单。歌单逐项保存歌曲和谱面，不会因曲库里切换难度而改变。
 - 在歌单管理区调整条目顺序或移除条目。启动前会检查本地谱面和音频；缺失项会列出歌曲和难度，确认移除后再启动。曲库不会用其他曲目替代缺失项。
-- 从结算页可继续下一首或退出歌单。自动继续默认关闭；开启后会在结算页短暂倒计时，倒计时期间可取消。
+- 从结算页可继续下一首或退出歌单。自动续玩默认关闭；开启后会在结算页短暂倒计时，倒计时期间可取消。
 
 收藏、歌单和自动继续设置保存在本机。默认数据文件位于 `$XDG_DATA_HOME/maniaforge/playlists.json`；未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/maniaforge/playlists.json`。可通过 `MANIAFORGE_PLAYLISTS_FILE` 指定其他文件。曲库目录记录单独保存在 ManiaForge 本地数据目录中，也可用 `MANIAFORGE_SONG_LIBRARY_FILE` 指定文件。
 

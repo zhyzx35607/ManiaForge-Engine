@@ -398,7 +398,7 @@
       els.audioRow.hidden = false;
     }
     function setStartAvailability() {
-      if (state.playlist.active && !state.playlist.ready) {
+      if (state.playlist.active && (!state.playlist.ready || state.playlist.switching)) {
         els.start.disabled = true;
         return;
       }
@@ -478,7 +478,7 @@
       els.loop.checked = false;
       els.loop.disabled = true;
       els.ghostSelect.value = 'target';
-      const loaded = await loadChartText(resources.chartText, state.playlist.currentItem.title || resources.row.title || '歌单曲目', resources.chartUrl);
+      const loaded = await loadChartText(resources.chartText, state.playlist.currentItem.title || resources.row.title || '歌单曲目', resources.chartUrl, { autoStart: false });
       if (!loaded) throw new Error('谱面无法载入，请检查曲库中的资源。');
       state.practice.looping = false;
       state.practice.stopAfterRound = false;
@@ -528,13 +528,15 @@
       if (!state.playlist.active || !state.done || !item || state.playlist.switching) return;
       cancelPlaylistCountdown();
       state.playlist.switching = true;
+      state.playlist.ready = false;
+      setStartAvailability();
       renderPlaylistResult();
       playlistStatus.textContent = '正在检查下一首的谱面和音频…';
       let failure = '';
       try {
         const resources = await preflightPlaylistItem(item, state.playlist.rows);
         state.playlist.ready = false;
-        const loaded = await loadChartText(resources.chartText, item.title || resources.row.title || '歌单曲目', resources.chartUrl);
+        const loaded = await loadChartText(resources.chartText, item.title || resources.row.title || '歌单曲目', resources.chartUrl, { autoStart: false });
         if (!loaded) throw new Error('下一首谱面无法载入，请回到曲库检查资源。');
         state.playlist.index = nextIndex;
         state.playlist.currentItem = item;
@@ -558,6 +560,7 @@
         notice(failure, true);
       } finally {
         state.playlist.switching = false;
+        setStartAvailability();
         renderPlaylistResult();
         if (failure) playlistStatus.textContent = failure;
       }
@@ -824,6 +827,7 @@
         const label = doc.getElementById('timing-offset-label');
         if (label) label.textContent = `当前输入偏移：${state.timingOffsetMs >= 0 ? '+' : '−'}${Math.abs(state.timingOffsetMs).toFixed(1)} ms`;
         updateMetrics();
+        startPlaylistWhenReady();
       }
     }
 
@@ -839,18 +843,23 @@
       renderMeta();
     }
 
-    async function loadChartText(text, label) {
+    async function loadChartText(text, label, sourceUrl = '', options = {}) {
       resetRace();
       state.chart = null;
       state.ghost = null;
       els.start.disabled = true;
       setStatus('正在载入本地谱面…');
       try {
-        setChartText(text, label);
+        setChartText(text, label, sourceUrl);
         await resolveGhost();
         applyRequestedPracticeRange();
-        if (new URLSearchParams(root.location?.search || '').get('autostart') === '1') start();
-      } catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
+        const queryAutostart = !state.playlist.active && new URLSearchParams(root.location?.search || '').get('autostart') === '1';
+        if (options.autoStart ?? queryAutostart) start();
+        return Boolean(state.chart && state.ghost);
+      } catch (error) {
+        setStatus(error.message, 'error'); notice(error.message, true);
+        return false;
+      }
     }
 
     async function loadChart(source, label) {
@@ -918,7 +927,7 @@
         const downs = state.ghost.events.filter(event => event.action === 'down');
         if (!downs.length) throw new Error('回放中没有可对照的按键事件。');
         setStatus(`${state.ghost.name} · ${downs.length} 次按键`, 'ok');
-        els.start.disabled = false;
+        setStartAvailability();
         els.exitLoop.disabled = !state.practice.looping;
         notice('片段已就绪。开始后可使用轨道按键或点击屏幕按键。');
         updateMetrics();
@@ -973,7 +982,9 @@
     function start(restart = false) {
       if (!state.timingReady) { notice('正在读取已保存的输入偏移，请稍候。'); return; }
       if (!state.chart || !state.ghost) return;
+      if (state.playlist.active && state.playlist.switching) return;
       if (!restart && state.running) return;
+      if (state.playlist.active && state.done) cancelPlaylistCountdown('已取消自动续玩倒计时。');
       clearTimeout(state.practice.timer); state.practice.timer = 0;
       state.practice.stopAfterRound = false;
       beginRound();
@@ -1083,6 +1094,10 @@
       } else {
         els.start.disabled = false;
         state.practice.stopAfterRound = false;
+      }
+      if (state.playlist.active) {
+        renderPlaylistResult();
+        schedulePlaylistCountdown();
       }
     }
     function frame(timestamp) {
@@ -1362,6 +1377,10 @@
     });
     els.rate.addEventListener('change', () => { els.rateOutput.value = rateLabel(); });
     els.start.addEventListener('click', () => start());
+    playlistNext.addEventListener('click', () => advancePlaylist());
+    playlistExit.addEventListener('click', exitPlaylist);
+    playlistCancel.addEventListener('click', () => cancelPlaylistCountdown('倒计时已取消，可手动播放下一首。'));
+    playlistPreference.addEventListener('change', persistPlaylistPreference);
     els.pause.addEventListener('click', togglePause);
     els.restart.addEventListener('click', () => start(true));
     els.timeline.addEventListener('input', () => {
@@ -1439,7 +1458,22 @@
     let handoff = null;
     try { handoff = decodeChart(root.location?.hash || ''); }
     catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
-    if (handoff !== null) {
+    if (state.playlist.active) {
+      els.ghostSelect.value = 'target';
+      loadPlaylistContext().catch(error => {
+        const message = `歌单无法启动：${error.message}`;
+        playlistPanel.hidden = false;
+        playlistProgress.textContent = '歌单启动失败';
+        playlistStatus.textContent = message;
+        playlistNext.textContent = '播放下一首';
+        playlistNext.disabled = true;
+        playlistExit.textContent = '退出歌单';
+        playlistExit.disabled = false;
+        playlistCancel.hidden = true;
+        setStatus(message, 'error');
+        notice(message, true);
+      });
+    } else if (handoff !== null) {
       els.ghostSelect.value = 'target';
       loadChartText(handoff, 'Edited chart from Chart Editor');
     } else {
