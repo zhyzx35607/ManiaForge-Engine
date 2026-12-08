@@ -11,7 +11,7 @@
   const APPROACH_MS = 1900;
   const COUNTDOWN_MS = 3000;
   const SECTION_COUNT = 4;
-  const CLIP_STORAGE_KEY = 'maniaforge.section-practice.v1';
+  const CLIP_STORAGE_KEY = 'maniaforge.section-practice.v1'; // gitleaks:allow -- stable browser storage namespace, not a credential
   const JUDGEMENT_ANALYSIS_KEY = 'maniaforge.judgement-analysis.v1';
   const PRACTICE_RATES = [0.5, 0.75, 0.9, 1];
   const KEY_LABELS = ['S', 'D', 'K', 'L', 'A', 'F', 'J', ';', 'Q', 'W', 'E', 'R', 'U', 'I', 'O', 'P', 'Z', 'X'];
@@ -285,7 +285,7 @@
     const ctx = els.stage.getContext('2d');
     const sectionPractice = root.SectionPractice || (typeof require === 'function' ? require('../section_practice/state.js') : null);
     const practiceClock = root.PracticeSpeedClock || (typeof require === 'function' ? require('../practice_speed/clock.js') : null);
-    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
+    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorPending: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
     let audioCtx;
 
     function notice(message = '', isError = false) { els.notice.textContent = message; els.notice.style.color = isError ? 'var(--red)' : 'var(--amber)'; }
@@ -305,10 +305,15 @@
     }
     function chartTimeAt(wallTime) {
       if (state.paused || !state.lastFrame) return state.clock;
+      if (state.practice.audioStarted && !state.practice.audioAnchorPending && !els.audio.paused && !els.audio.seeking) {
+        const now = root.performance?.now?.() ?? wallTime;
+        const audioTime = els.audio.currentTime + ((wallTime - now) * rate()) / 1000;
+        return practiceClock.chartMsAtAudioTime(audioTime, state.practice.audioAnchorSeconds, state.practice.audioAnchorChartMs);
+      }
       return practiceClock.chartMsAtWallTime(wallTime, state.lastFrame, state.clock, rate());
     }
-    function anchorAudio(chartMs) {
-      state.practice.audioAnchorSeconds = els.audio.currentTime;
+    function anchorAudio(chartMs, audioSeconds = els.audio.currentTime) {
+      state.practice.audioAnchorSeconds = audioSeconds;
       state.practice.audioAnchorChartMs = chartMs;
     }
     function rateLabel(value = rate()) { return `${Number(value).toFixed(2)}×`; }
@@ -419,6 +424,7 @@
       state.practice.endMs = range.end_ms;
       state.practice.playheadMs = range.start_ms;
       state.practice.chartSlice = null;
+      state.practice.audioAnchorPending = false;
       state.done = false;
       state.playerEvents = [];
       state.completedResult = null;
@@ -614,6 +620,7 @@
       state.running = false; state.paused = false; state.done = false; state.clock = -APPROACH_MS; state.lastFrame = 0; state.playerEvents = [];
       state.pressed.clear();
       state.practice.audioStarted = false;
+      state.practice.audioAnchorPending = false;
       els.start.disabled = !state.chart || !state.ghost; els.pause.disabled = true; els.pause.textContent = '暂停'; els.restart.disabled = true; els.rate.disabled = false;
       els.raceState.textContent = '准备就绪'; els.exportJson.disabled = true; els.exportHtml.disabled = true;
       renderTimeline();
@@ -638,10 +645,10 @@
       els.rate.disabled = true;
       state.practice.round++;
       state.practice.audioStarted = false;
+      state.practice.audioAnchorPending = false;
       if (!els.audioRow.hidden) {
         els.audio.muted = true;
         setAudioRate();
-        els.audio.currentTime = state.practice.startMs / 1000;
         els.audio.play().catch(() => notice('浏览器未能播放样例音频，仍可继续练习。', true));
       }
       state.clock = state.practice.startMs - COUNTDOWN_MS;
@@ -658,7 +665,7 @@
       if (!state.running) return;
       const now = root.performance?.now?.() ?? state.lastFrame;
       if (!state.paused) {
-        if (state.practice.audioStarted && !els.audio.paused) {
+        if (state.practice.audioStarted && !state.practice.audioAnchorPending && !els.audio.paused && !els.audio.seeking) {
           state.clock = practiceClock.chartMsAtAudioTime(els.audio.currentTime, state.practice.audioAnchorSeconds, state.practice.audioAnchorChartMs);
         } else {
           state.clock = chartTimeAt(now);
@@ -670,7 +677,7 @@
       els.raceState.textContent = state.paused ? '已暂停' : `第 ${state.practice.round} 轮练习中`;
       if (state.paused) els.audio.pause();
       else if (state.practice.audioStarted) {
-        anchorAudio(state.clock);
+        if (!state.practice.audioAnchorPending) anchorAudio(state.clock);
         els.audio.play().catch(() => {});
       }
       state.lastFrame = now;
@@ -683,6 +690,7 @@
       els.audio.pause();
       els.audio.muted = false;
       state.practice.audioStarted = false;
+      state.practice.audioAnchorPending = false;
       els.raceState.textContent = `第 ${state.practice.round} 轮完成`;
       els.pause.disabled = true; els.pause.textContent = '暂停'; els.start.disabled = state.practice.looping && !state.practice.stopAfterRound; els.rate.disabled = false;
       state.pressed.clear();
@@ -737,17 +745,26 @@
       if (!state.running || state.paused) return;
       state.clock = practiceClock.chartMsAtWallTime(timestamp, state.lastFrame || timestamp, state.clock, rate());
       state.lastFrame = timestamp;
+      if (state.clock >= state.practice.startMs && els.raceState.textContent.includes('倒计时')) {
+        els.raceState.textContent = `第 ${state.practice.round} 轮练习中`;
+      }
       if (state.clock >= state.practice.startMs && !state.practice.audioStarted && !els.audioRow.hidden) {
         state.practice.audioStarted = true;
-        els.audio.currentTime = practiceClock.audioTimeAtChartMs(state.practice.startMs, state.practice.startMs / 1000, state.practice.startMs);
-        anchorAudio(state.practice.startMs);
+        state.practice.audioAnchorPending = true;
+        const audioStartSeconds = state.practice.startMs / 1000;
+        els.audio.currentTime = audioStartSeconds;
+        anchorAudio(state.practice.startMs, audioStartSeconds);
         state.clock = state.practice.startMs;
         state.lastFrame = timestamp;
-        els.audio.muted = false;
+        els.audio.muted = true;
         setAudioRate();
-        els.audio.play().catch(() => { notice('浏览器未能播放样例音频，仍可继续练习。', true); });
+        if (els.audio.paused) els.audio.play().catch(() => { notice('浏览器未能播放样例音频，仍可继续练习。', true); });
+        if (!els.audio.seeking && Math.abs(els.audio.currentTime - audioStartSeconds) < 0.05) {
+          state.practice.audioAnchorPending = false;
+          els.audio.muted = false;
+        }
       }
-      if (state.practice.audioStarted && !els.audio.paused) {
+      if (state.practice.audioStarted && !state.practice.audioAnchorPending && !els.audio.paused && !els.audio.seeking) {
         const audioClock = practiceClock.chartMsAtAudioTime(els.audio.currentTime, state.practice.audioAnchorSeconds, state.practice.audioAnchorChartMs);
         if (Math.abs(audioClock - state.clock) > 22) state.clock = audioClock;
       }
@@ -966,6 +983,20 @@
       }
     }
 
+    els.audio.addEventListener('seeked', () => {
+      if (!state.practice.audioStarted || !state.practice.audioAnchorPending) return;
+      const audioSeconds = els.audio.currentTime;
+      const chartMs = practiceClock.chartMsAtAudioTime(audioSeconds, state.practice.audioAnchorSeconds, state.practice.audioAnchorChartMs);
+      state.clock = chartMs;
+      state.practice.playheadMs = Math.max(state.practice.startMs, Math.min(state.practice.endMs, chartMs));
+      anchorAudio(chartMs, audioSeconds);
+      state.practice.audioAnchorPending = false;
+      els.audio.muted = false;
+      if (els.audio.paused) els.audio.play().catch(() => {});
+      state.lastFrame = root.performance?.now?.() ?? state.lastFrame;
+      renderTimeline();
+      draw();
+    });
     els.chartSelect.addEventListener('change', () => { state.fileReplay = null; els.chartFile.value = ''; loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text); });
     els.chartFile.addEventListener('change', async () => {
       const file = els.chartFile.files[0]; if (!file) return;

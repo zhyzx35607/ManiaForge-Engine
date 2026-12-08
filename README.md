@@ -21,7 +21,7 @@ Rust 工具需要稳定版 Rust 和 Cargo；浏览器工具需要 Python 3。克
 python3 tools/ghost_race/serve.py
 ```
 
-然后打开 <http://127.0.0.1:8765/>。选择“循环练习示例 · CC0”，在时间轴用播放位置设置 A、B 点，选择练习速度，打开循环并开始练习。可使用 S、D、K、L 键或点击轨道；长按音符需按住对应按键至尾判定。完成片段后可暂停恢复、重练、退出循环，或保存命名片段以便下次继续。示例附有 CC0 授权的原创谱面和同步音频。浏览器支持保调时，播放器会在变速时保持音高。也可从播放器顶部打开“输入偏移校准”，跟随节拍完成校准并保存，然后回到播放器试打原创短谱。
+然后打开 <http://127.0.0.1:8765/>。选择“循环练习示例 · CC0”，在时间轴用播放位置设置 A、B 点，选择练习速度，打开循环并开始练习。可使用 S、D、K、L 键或点击轨道；长按音符需按住对应按键至尾判定。完成片段后可暂停恢复、重练、退出循环，或保存命名片段以便下次继续。默认示例使用 `tools/section_practice/fixtures/loop-study.osu` 和配套 `loop-study.wav`，均为原创 CC0 1.0 素材，许可见该目录的 [素材说明](tools/section_practice/fixtures/LICENSE.txt)。Chromium 等提供 `preservesPitch` 属性的浏览器会在变速时保留音高；未提供该属性的浏览器会随速度改变音高。也可从播放器顶部打开“输入偏移校准”，跟随节拍完成校准并保存，然后回到播放器试打原创短谱。
 
 ## 输入偏移与耳机
 
@@ -44,12 +44,15 @@ cargo fmt --check
 python3 -m unittest tools.song_library.test_index tools.setlist_builder.test_setlist_store tools.input_calibration.test_settings tools.personal_records.test_store
 node tools/ghost_race/tests/smoke.test.cjs
 node tools/practice_speed/clock.test.cjs
+python3 tools/section_practice/smoke.py
 node tools/personal_records/tests/grouping.test.cjs
 node tools/judgement_analysis/analysis.test.cjs
 node tools/ghost_race/tests/judgement-ledger.test.cjs
 node tools/input_calibration/smoke.test.cjs
 node tools/input_calibration/flow_smoke.test.cjs
 ```
+
+`tools/section_practice/smoke.py` 使用 Playwright 和 Chromium 验证真实播放器，需要先安装 `playwright` Python 包和浏览器；CI 会自动配置这两项。
 
 ## 工作区导航
 

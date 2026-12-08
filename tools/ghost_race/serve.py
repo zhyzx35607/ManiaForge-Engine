@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -65,13 +66,73 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
         self.wfile.write(encoded)
 
     def do_GET(self) -> None:
-        if urlsplit(self.path).path == "/api/settings":
+        request_path = urlsplit(self.path).path
+        if request_path == "/api/settings":
             try:
                 self._json(200, read_preferences())
             except (OSError, ValueError, RuntimeError) as error:
                 self._json(500, {"error": f"读取本机输入设置失败：{error}"})
             return
+        if request_path == "/section-practice/fixtures/loop-study.wav":
+            self._serve_audio_range()
+            return
         super().do_GET()
+
+    def _serve_audio_range(self) -> None:
+        path = Path(self.translate_path(self.path))
+        try:
+            size = path.stat().st_size
+        except OSError:
+            self.send_error(404)
+            return
+        requested = self.headers.get("Range")
+        if not requested:
+            self.send_response(200)
+            self.send_header("Content-Type", self.guess_type(str(path)))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            with path.open("rb") as audio:
+                self.copyfile(audio, self.wfile)
+            return
+        match = re.fullmatch(r"bytes=(\d*)-(\d*)", requested.strip())
+        if not match or not size:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        first, last = match.groups()
+        if not first:
+            suffix_length = int(last or "0")
+            start = max(0, size - suffix_length)
+            end = size - 1
+        else:
+            start = int(first)
+            end = min(int(last) if last else size - 1, size - 1)
+        if start >= size or end < start:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        length = end - start + 1
+        self.send_response(206)
+        self.send_header("Content-Type", self.guess_type(str(path)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Length", str(length))
+        self.end_headers()
+        with path.open("rb") as audio:
+            audio.seek(start)
+            remaining = length
+            while remaining:
+                chunk = audio.read(min(64 * 1024, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
 
     def do_POST(self) -> None:
         request_path = urlsplit(self.path).path

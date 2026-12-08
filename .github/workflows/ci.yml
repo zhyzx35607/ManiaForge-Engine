@@ -12,9 +12,18 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo fmt --check
       - run: python3 -m unittest tools.song_library.test_index tools.setlist_builder.test_setlist_store tools.input_calibration.test_settings tools.personal_records.test_store
+      - run: node tools/input_calibration/flow_smoke.test.cjs
       - run: node tools/ghost_race/tests/smoke.test.cjs
       - run: node tools/practice_speed/clock.test.cjs
       - run: node tools/personal_records/tests/grouping.test.cjs
       - run: node tools/judgement_analysis/analysis.test.cjs
       - run: node tools/ghost_race/tests/judgement-ledger.test.cjs
       - run: node tools/input_calibration/smoke.test.cjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: python -m pip install playwright
+      - run: PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python -m playwright install --with-deps chromium
+      - run: python tools/section_practice/smoke.py
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers

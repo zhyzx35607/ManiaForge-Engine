@@ -112,9 +112,11 @@ async function jsonRequest(baseUrl, route, method = 'GET', body) {
 
 function verifyShortChart(offsetMs) {
   const chart = GhostRace.parseOsu(chartText);
-  const events = chart.objects.map(object => ({
-    time_ms: object.time_ms + offsetMs, column: object.column, action: 'down',
-  }));
+  const events = chart.objects.flatMap(object => {
+    const down = { time_ms: object.time_ms + offsetMs, column: object.column, action: 'down' };
+    if (!object.is_hold) return [down];
+    return [down, { time_ms: object.end_time_ms + offsetMs, column: object.column, action: 'up' }];
+  });
   const result = GhostRace.align(chart, { events }, Infinity, offsetMs);
   assert.equal(result.counts.great, chart.objects.length, `${offsetMs} ms 校正后原创短谱全谱正点`);
   assert.equal(result.mean_signed_error_ms, 0);
