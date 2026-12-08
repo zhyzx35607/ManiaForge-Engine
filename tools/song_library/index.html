@@ -45,13 +45,34 @@
         <div class="filters">
           <label class="search-field"><span>搜索歌曲、艺术家或谱师</span><input id="search-input" type="search" placeholder="输入歌曲名或谱师名" autocomplete="off"></label>
           <label><span>键数</span><select id="key-filter"><option value="all">全部键数</option></select></label>
+          <label><span>收藏</span><select id="favorite-filter"><option value="all">全部歌曲</option><option value="favorites">只看收藏</option></select></label>
           <label><span>排序方式</span><select id="sort-select"><option value="title">歌曲名</option><option value="artist">艺术家</option><option value="mapper">谱师</option><option value="difficulty">难度</option><option value="keys">键数</option></select></label>
         </div>
         <p id="library-status" class="status" role="status" aria-live="polite"></p>
         <div id="song-list" class="song-list" aria-live="polite"></div>
       </div>
 
-      <aside id="selection-panel" class="selection-panel panel" aria-label="已选难度">
+      <aside class="library-sidebar">
+      <section id="playlist-panel" class="playlist-panel panel" aria-labelledby="playlist-title">
+        <div class="section-heading"><div><p class="eyebrow">按顺序游玩</p><h2 id="playlist-title">我的歌单</h2></div><span id="playlist-count" class="count">0 个</span></div>
+        <form id="playlist-create-form" class="playlist-create-form">
+          <label class="sr-only" for="playlist-name">新歌单名称</label>
+          <input id="playlist-name" name="name" required maxlength="80" autocomplete="off" placeholder="新歌单名称">
+          <button class="primary" type="submit">创建</button>
+        </form>
+        <label class="playlist-picker"><span>当前歌单</span><select id="playlist-select" aria-label="选择歌单"><option value="">暂无歌单</option></select></label>
+        <form id="playlist-rename-form" class="playlist-rename-form">
+          <label class="sr-only" for="playlist-rename">重命名当前歌单</label>
+          <input id="playlist-rename" name="name" maxlength="80" autocomplete="off" placeholder="重命名当前歌单">
+          <button id="playlist-rename-button" type="submit" disabled>重命名</button>
+        </form>
+        <button id="playlist-add-button" class="playlist-add-button" type="button" disabled>将已选难度加入歌单</button>
+        <p id="playlist-status" class="hint" role="status" aria-live="polite">选择一张难度谱面，再加入当前歌单。</p>
+        <div id="playlist-missing" class="playlist-missing" hidden></div>
+        <ol id="playlist-items" class="playlist-items" aria-label="歌单游玩顺序"></ol>
+        <button id="playlist-start-button" class="primary playlist-start-button" type="button" disabled>按此顺序开始</button>
+      </section>
+      <section id="selection-panel" class="selection-panel panel" aria-label="已选难度">
         <p class="eyebrow">已选难度</p>
         <div id="selection-empty" class="selection-empty"><strong>选择一个谱面</strong><span>这里会显示谱面信息、源文件路径、音频试听和启动游戏入口。</span></div>
         <div id="selection-details" hidden>
@@ -80,6 +101,7 @@
           <button id="launch-button" class="primary launch-button" type="button" disabled>准备谱面…</button>
           <p id="launch-hint" class="hint">在 Ghost Race 中打开所选谱面。</p>
         </div>
+      </section>
       </aside>
     </section>
     <footer>曲库仅在本机运行，不会复制或删除你的音乐与谱面文件。</footer>

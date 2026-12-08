@@ -65,7 +65,10 @@ class LibraryStore:
                 except OSError:
                     # A root can become inaccessible between checking it and walking it.
                     continue
-            unique_rows = {row["chart_path"]: row for row in rows}
+            unique_rows = {
+                (row["chart_path"], row.get("chart_index")): row
+                for row in rows
+            }
             return {
                 "roots": root_status,
                 "rows": sorted(

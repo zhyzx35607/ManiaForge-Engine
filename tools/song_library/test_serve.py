@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from tools.song_library.serve import SongLibraryHandler
 from tools.song_library.store import LibraryStore
 from tools.lrc_lyrics.store import LyricsStore
+from tools.playlists.store import PlaylistStore
 
 
 def chart_text() -> str:
@@ -49,11 +50,14 @@ class SongLibraryServeTests(unittest.TestCase):
         self.audio.write_bytes(b"RIFF0123456789")
         self.store = LibraryStore(base / "settings.json")
         self.lyrics_store = LyricsStore(base / "lyrics.json")
+        self.playlist_path = base / "playlists.json"
+        self.playlists = PlaylistStore(self.playlist_path)
         handler = partial(
             SongLibraryHandler,
             directory=str(Path(__file__).resolve().parent),
             library_store=self.store,
             lyrics_store=self.lyrics_store,
+            playlist_store=self.playlists,
             player_url="http://127.0.0.1:8765/",
         )
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -134,6 +138,56 @@ class SongLibraryServeTests(unittest.TestCase):
             self.assertIsNone(json.load(response)["lyrics"])
         with self.call(f"/api/lyrics?song_id={quote(song_id)}") as response:
             self.assertIsNone(json.load(response)["lyrics"])
+
+    def test_playlist_api_persists_favorites_and_exact_stepmania_difficulties(self) -> None:
+        origin = "http://127.0.0.1:8765"
+        with self.call("/api/playlists", method="OPTIONS", headers={"Origin": origin}) as response:
+            self.assertEqual(response.status, 204)
+            self.assertEqual(response.headers["Access-Control-Allow-Origin"], origin)
+
+        sm = self.root / "steps.sm"
+        sm.write_text(
+            "#TITLE:练习曲;\n#ARTIST:原创作者;\n#MUSIC:track.wav;\n"
+            "#NOTES:\ndance-single:\nMapper:\nEasy:\n1:\n0,0,0,0,0:\n0000\n1000\n;\n"
+            "#NOTES:\ndance-single:\nMapper:\nHard:\n1:\n0,0,0,0,0:\n0000\n0100\n;\n",
+            encoding="utf-8",
+        )
+        headers = {"Content-Type": "application/json", "Origin": origin}
+        with self.call("/api/roots", method="POST", value={"path": str(self.root)}, headers=headers) as response:
+            rows = json.load(response)["rows"]
+        sm_rows = [row for row in rows if row["chart_path"] == str(sm)]
+        self.assertEqual([row["difficulty"] for row in sm_rows], ["Easy", "Hard"])
+        with self.call("/api/favorites", method="POST", value={"song_id": sm_rows[0]["song_id"], "favorite": True}, headers=headers) as response:
+            self.assertTrue(json.load(response)["favorite"])
+        with self.call("/api/playlists", method="POST", value={"name": "每日练习"}, headers=headers) as response:
+            playlist = json.load(response)
+        for row in sm_rows:
+            with self.call(
+                f"/api/playlists/{playlist['id']}/items",
+                method="POST",
+                value={key: row.get(key) for key in ("song_id", "chart_path", "chart_index", "title", "artist", "difficulty", "format")},
+                headers=headers,
+            ):
+                pass
+        with self.call(f"/api/playlists/{playlist['id']}") as response:
+            saved = json.load(response)
+        self.assertEqual([item["chart_index"] for item in saved["items"]], [1, 2])
+        with self.call(f"/api/playlists/{playlist['id']}/items/order", method="PATCH", value={"from_index": 0, "to_index": 1}, headers=headers):
+            pass
+        with self.call(
+            f"/api/playlists/{playlist['id']}/items",
+            method="DELETE",
+            value={"chart_path": str(sm), "chart_index": 1},
+            headers=headers,
+        ) as response:
+            remaining = json.load(response)["items"]
+        self.assertEqual([item["chart_index"] for item in remaining], [2])
+        with self.call("/api/playlists/preferences", method="PATCH", value={"auto_advance": True}, headers=headers):
+            pass
+        restarted = PlaylistStore(self.playlist_path).snapshot()
+        self.assertEqual(restarted["favorites"], [sm_rows[0]["song_id"]])
+        self.assertTrue(restarted["auto_advance"])
+        self.assertEqual(restarted["playlists"][0]["items"][0]["difficulty"], "Hard")
 
 
 if __name__ == "__main__":

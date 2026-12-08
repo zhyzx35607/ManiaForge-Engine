@@ -13,7 +13,7 @@ import tempfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 
 TOOL_DIR = Path(__file__).resolve().parent
@@ -22,6 +22,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from tools.song_library.store import LibraryStore  # noqa: E402
 from tools.lrc_lyrics.store import LyricsStore  # noqa: E402
+from tools.playlists.store import PlaylistStore  # noqa: E402
 
 
 MAX_REQUEST_BYTES = 128 * 1024
@@ -30,11 +31,33 @@ SM_NOTES = re.compile(r"#NOTES\s*:\s*.*?;", re.IGNORECASE | re.DOTALL)
 
 
 class SongLibraryHandler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, library_store: LibraryStore, lyrics_store: LyricsStore | None = None, player_url: str, **kwargs):
+    def __init__(self, *args, library_store: LibraryStore, lyrics_store: LyricsStore | None = None, playlist_store: PlaylistStore | None = None, player_url: str, **kwargs):
         self.library_store = library_store
         self.lyrics_store = lyrics_store or LyricsStore()
+        self.playlist_store = playlist_store or PlaylistStore()
         self.player_url = player_url.rstrip("/") + "/"
         super().__init__(*args, **kwargs)
+
+    def end_headers(self) -> None:
+        origin = self.headers.get("Origin", "")
+        parts = urlsplit(origin)
+        if parts.scheme in {"http", "https"} and parts.hostname in {"127.0.0.1", "localhost", "::1"}:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        super().end_headers()
+
+    def do_OPTIONS(self) -> None:
+        origin = self.headers.get("Origin", "")
+        parts = urlsplit(origin)
+        if parts.scheme not in {"http", "https"} or parts.hostname not in {"127.0.0.1", "localhost", "::1"}:
+            self.send_error(403)
+            return
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _json(self, status: int, value: dict) -> None:
         encoded = json.dumps(value, ensure_ascii=False).encode("utf-8")
@@ -134,6 +157,28 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
             except (OSError, ValueError) as error:
                 self._json(500, {"error": str(error)})
             return
+        if request.path == "/api/playlists":
+            try:
+                self._json(200, self.playlist_store.snapshot())
+            except (OSError, ValueError) as error:
+                self._json(500, {"error": str(error)})
+            return
+        playlist_match = re.fullmatch(r"/api/playlists/([^/]+)", request.path)
+        if playlist_match:
+            playlist_id = unquote(playlist_match.group(1))
+            try:
+                playlist = next(
+                    (row for row in self.playlist_store.snapshot()["playlists"] if row["id"] == playlist_id),
+                    None,
+                )
+            except (OSError, ValueError) as error:
+                self._json(500, {"error": str(error)})
+                return
+            if playlist is None:
+                self._json(404, {"error": "找不到该歌单"})
+            else:
+                self._json(200, playlist)
+            return
 
         if request.path in {"/api/audio", "/api/chart"}:
             source, chart_index = self._query_source()
@@ -222,6 +267,70 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         request_path = urlsplit(self.path).path
+        if request_path == "/api/favorites":
+            try:
+                body = self._body()
+                song_id = body.get("song_id")
+                if not isinstance(song_id, str):
+                    raise ValueError("必须提供歌曲编号")
+                favorite = self.playlist_store.set_favorite(song_id, body.get("favorite"))
+            except (OSError, TypeError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(200, {"song_id": song_id, "favorite": favorite})
+            return
+        if request_path == "/api/playlists":
+            try:
+                playlist = self.playlist_store.create_playlist(self._body().get("name"))
+            except (OSError, TypeError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(201, playlist)
+            return
+        item_match = re.fullmatch(r"/api/playlists/([^/]+)/items", request_path)
+        if item_match:
+            try:
+                body = self._body()
+                chart_path = body.get("chart_path")
+                if not isinstance(chart_path, str) or not chart_path.strip():
+                    raise ValueError("必须提供谱面路径")
+                requested_path = Path(chart_path).expanduser().resolve()
+                chart_index = body.get("chart_index")
+                if chart_index is not None and (not isinstance(chart_index, int) or isinstance(chart_index, bool) or chart_index < 1):
+                    raise ValueError("谱面难度编号无效")
+                row = next(
+                    (
+                        candidate
+                        for candidate in self.library_store.snapshot()["rows"]
+                        if Path(candidate["chart_path"]).resolve() == requested_path
+                        and candidate.get("chart_index") == chart_index
+                    ),
+                    None,
+                )
+                if row is None:
+                    raise ValueError("所选谱面不在当前曲库中，请重新扫描目录")
+                if body.get("song_id") != row["song_id"]:
+                    raise ValueError("歌曲编号与所选谱面不匹配")
+                playlist = self.playlist_store.add_item(
+                    unquote(item_match.group(1)),
+                    {
+                        "song_id": row["song_id"],
+                        "chart_path": row["chart_path"],
+                        "chart_index": chart_index,
+                        "title": row["title"],
+                        "artist": row["artist"],
+                        "difficulty": row["difficulty"],
+                        "format": row["format"],
+                    },
+                )
+            except KeyError as error:
+                self._json(404, {"error": str(error)})
+                return
+            except (OSError, TypeError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(200, playlist)
+            return
         if request_path not in {"/api/roots", "/api/rescan", "/api/lyrics"}:
             self.send_error(404)
             return
@@ -249,8 +358,56 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
             return
         self._json(200, snapshot)
 
+    def do_PATCH(self) -> None:
+        request_path = urlsplit(self.path).path
+        try:
+            body = self._body()
+            if request_path == "/api/playlists/preferences":
+                enabled = self.playlist_store.set_auto_advance(body.get("auto_advance"))
+                self._json(200, {"auto_advance": enabled})
+                return
+            match = re.fullmatch(r"/api/playlists/([^/]+)(/items/order)?", request_path)
+            if not match:
+                self._json(404, {"error": "找不到该接口"})
+                return
+            playlist_id = unquote(match.group(1))
+            if match.group(2):
+                from_index, to_index = body.get("from_index"), body.get("to_index")
+                if any(not isinstance(index, int) or isinstance(index, bool) for index in (from_index, to_index)):
+                    raise ValueError("排序位置必须是整数")
+                playlist = self.playlist_store.move_item(playlist_id, from_index, to_index)
+            else:
+                playlist = self.playlist_store.rename_playlist(playlist_id, body.get("name"))
+        except KeyError as error:
+            self._json(404, {"error": str(error)})
+            return
+        except IndexError as error:
+            self._json(400, {"error": str(error)})
+            return
+        except (OSError, TypeError, ValueError) as error:
+            self._json(400, {"error": str(error)})
+            return
+        self._json(200, playlist)
+
     def do_DELETE(self) -> None:
         request_path = urlsplit(self.path).path
+        item_match = re.fullmatch(r"/api/playlists/([^/]+)/items", request_path)
+        if item_match:
+            try:
+                body = self._body()
+                chart_path = body.get("chart_path")
+                if not isinstance(chart_path, str) or not chart_path.strip():
+                    raise ValueError("必须提供谱面路径")
+                chart_index = body.get("chart_index")
+                playlist = self.playlist_store.remove_item(unquote(item_match.group(1)), chart_path, chart_index)
+            except KeyError as error:
+                self._json(404, {"error": str(error)})
+                return
+            except (OSError, TypeError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(200, playlist)
+            return
         if request_path not in {"/api/roots", "/api/lyrics"}:
             self.send_error(404)
             return
@@ -260,11 +417,10 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
                 self.lyrics_store.remove(body.get("song_id"))
                 self._json(200, {"lyrics": None})
                 return
-            else:
-                path = body.get("path")
-                if not isinstance(path, str) or not path.strip():
-                    raise ValueError("path is required")
-                snapshot = self.library_store.remove_root(path.strip())
+            path = body.get("path")
+            if not isinstance(path, str) or not path.strip():
+                raise ValueError("path is required")
+            snapshot = self.library_store.remove_root(path.strip())
         except (OSError, TypeError, ValueError) as error:
             self._json(400, {"error": str(error)})
             return

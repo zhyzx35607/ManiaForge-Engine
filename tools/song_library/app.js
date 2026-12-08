@@ -4,17 +4,21 @@
   const $ = id => document.getElementById(id);
   const elements = {
     rootForm: $('root-form'), rootPath: $('root-path'), rootList: $('root-list'), rescan: $('rescan-button'),
-    search: $('search-input'), keyFilter: $('key-filter'), sort: $('sort-select'), count: $('result-count'),
+    search: $('search-input'), keyFilter: $('key-filter'), favoriteFilter: $('favorite-filter'), sort: $('sort-select'), count: $('result-count'),
     status: $('library-status'), songs: $('song-list'), empty: $('selection-empty'), details: $('selection-details'),
     title: $('selected-title'), byline: $('selected-byline'), difficulty: $('selected-difficulty'), keys: $('selected-keys'),
     format: $('selected-format'), path: $('selected-path'), notices: $('selected-notices'), audio: $('audio-preview'),
     audioEmpty: $('audio-empty'), audioLabel: $('audio-label'), launch: $('launch-button'), launchHint: $('launch-hint'),
     lyricsFile: $('lyrics-file'), lyricsChoose: $('lyrics-choose'), lyricsSave: $('lyrics-save'),
     lyricsRemove: $('lyrics-remove'), lyricsLabel: $('lyrics-label'), lyricsStatus: $('lyrics-status'), lyricsPreview: $('lyrics-preview'),
-    playerLink: $('player-link'), editorLink: $('editor-link')
+    playerLink: $('player-link'), editorLink: $('editor-link'),
+    playlistCount: $('playlist-count'), playlistCreate: $('playlist-create-form'), playlistName: $('playlist-name'),
+    playlistSelect: $('playlist-select'), playlistRename: $('playlist-rename-form'), playlistRenameInput: $('playlist-rename'),
+    playlistRenameButton: $('playlist-rename-button'), playlistAdd: $('playlist-add-button'), playlistStatus: $('playlist-status'),
+    playlistMissing: $('playlist-missing'), playlistItems: $('playlist-items'), playlistStart: $('playlist-start-button')
   };
 
-  const state = { roots: [], rows: [], selected: null, playerUrl: 'http://127.0.0.1:8765/', pendingLrc: null };
+  const state = { roots: [], rows: [], selected: null, playerUrl: 'http://127.0.0.1:8765/', pendingLrc: null, playlists: [], favorites: new Set(), selectedPlaylistId: '' };
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -110,6 +114,148 @@
     return url.toString();
   }
 
+  function playlistItemRow(item) {
+    return state.rows.find(row => row.chart_path === item.chart_path && (row.chart_index ?? null) === (item.chart_index ?? null));
+  }
+
+  function sameChart(left, right) {
+    return left?.chart_path === right?.chart_path && (left?.chart_index ?? null) === (right?.chart_index ?? null);
+  }
+
+  function selectedPlaylist() {
+    return state.playlists.find(playlist => String(playlist.id) === state.selectedPlaylistId) || null;
+  }
+
+  function playlistEndpoint(playlistId, suffix = '') {
+    return `/api/playlists/${encodeURIComponent(playlistId)}${suffix}`;
+  }
+
+  async function refreshPlaylists(message = '') {
+    const snapshot = await request('/api/playlists');
+    state.playlists = Array.isArray(snapshot.playlists) ? snapshot.playlists : [];
+    state.favorites = new Set(Array.isArray(snapshot.favorites) ? snapshot.favorites : []);
+    state.selectedPlaylistId = state.playlists.some(playlist => String(playlist.id) === state.selectedPlaylistId)
+      ? state.selectedPlaylistId : String(state.playlists[0]?.id || '');
+    renderSongs();
+    renderPlaylists();
+    if (message) elements.playlistStatus.textContent = message;
+  }
+
+  function renderPlaylists() {
+    const previous = state.selectedPlaylistId;
+    elements.playlistSelect.replaceChildren();
+    if (!state.playlists.length) {
+      elements.playlistSelect.append(new Option('暂无歌单', ''));
+    } else {
+      for (const playlist of state.playlists) {
+        elements.playlistSelect.append(new Option(playlist.name, String(playlist.id)));
+      }
+      elements.playlistSelect.value = previous;
+    }
+    const playlist = selectedPlaylist();
+    const items = Array.isArray(playlist?.items) ? playlist.items : [];
+    elements.playlistCount.textContent = `${state.playlists.length} 个`;
+    elements.playlistRenameInput.value = playlist?.name || '';
+    elements.playlistRenameInput.disabled = !playlist;
+    elements.playlistRenameButton.disabled = !playlist;
+    elements.playlistAdd.disabled = !playlist || !state.selected;
+    elements.playlistItems.replaceChildren();
+    elements.playlistMissing.replaceChildren();
+    const missing = [];
+
+    for (const [index, item] of items.entries()) {
+      const row = playlistItemRow(item);
+      if (!row || !row.audio_exists || !row.audio_path) missing.push({ item, index, row });
+      const entry = node('li', `playlist-item${row && row.audio_exists ? '' : ' missing'}`);
+      const label = node('div', 'playlist-item-label');
+      label.append(node('strong', '', `${index + 1}. ${item.title || row?.title || '歌曲'}`));
+      label.append(node('span', '', `${item.difficulty || row?.difficulty || '未命名难度'} · ${row ? (row.audio_exists ? '资源可用' : '缺少音频') : '找不到谱面文件'}`));
+      const actions = node('div', 'playlist-item-actions');
+      const up = node('button', 'quiet-button', '上移');
+      up.type = 'button';
+      up.disabled = index === 0;
+      up.setAttribute('aria-label', `将第 ${index + 1} 项上移`);
+      up.addEventListener('click', () => movePlaylistItem(index, -1));
+      const down = node('button', 'quiet-button', '下移');
+      down.type = 'button';
+      down.disabled = index === items.length - 1;
+      down.setAttribute('aria-label', `将第 ${index + 1} 项下移`);
+      down.addEventListener('click', () => movePlaylistItem(index, 1));
+      const remove = node('button', 'quiet-button', '移除');
+      remove.type = 'button';
+      remove.addEventListener('click', () => removePlaylistItem(item));
+      actions.append(up, down, remove);
+      entry.append(label, actions);
+      elements.playlistItems.append(entry);
+    }
+
+    elements.playlistMissing.hidden = !missing.length;
+    if (missing.length) {
+      elements.playlistMissing.append(node('strong', '', '启动前需要处理这些资源：'));
+      for (const { item } of missing) {
+        const warning = node('div', 'playlist-missing-row');
+        const name = node('span', '', `${item.title || '歌曲'} — ${item.difficulty || '未命名难度'}（${playlistItemRow(item) ? '缺少音频' : '谱面文件不可用'}）`);
+        const remove = node('button', 'quiet-button', '从歌单移除');
+        remove.type = 'button';
+        remove.addEventListener('click', () => removePlaylistItem(item));
+        warning.append(name, remove);
+        elements.playlistMissing.append(warning);
+      }
+    }
+    elements.playlistStart.disabled = !playlist || !items.length || missing.length > 0;
+    if (!playlist) elements.playlistStatus.textContent = '创建歌单后，选择谱面并加入游玩顺序。';
+    else if (missing.length) elements.playlistStatus.textContent = '歌单有不可用资源；请移除对应项目后再开始。';
+    else if (!items.length) elements.playlistStatus.textContent = '选择一张难度谱面，再加入当前歌单。';
+    else elements.playlistStatus.textContent = `共 ${items.length} 张谱面，按列表顺序连续游玩。`;
+  }
+
+  async function toggleFavorite(songId) {
+    const favorite = !state.favorites.has(songId);
+    try {
+      await request('/api/favorites', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ song_id: songId, favorite })
+      });
+      await refreshPlaylists(favorite ? '已收藏歌曲。' : '已取消收藏。');
+    } catch (error) { showStatus(error.message, true); }
+  }
+
+  async function addSelectedToPlaylist() {
+    const playlist = selectedPlaylist();
+    const row = state.selected;
+    if (!playlist || !row) return;
+    elements.playlistAdd.disabled = true;
+    try {
+      await request(`${playlistEndpoint(playlist.id)}/items`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ song_id: row.song_id, chart_path: row.chart_path, title: row.title, artist: row.artist, difficulty: row.difficulty, format: row.format, chart_index: row.chart_index })
+      });
+      await refreshPlaylists(`已将「${row.title} — ${row.difficulty}」加入歌单。`);
+    } catch (error) { elements.playlistStatus.textContent = error.message; }
+    finally { elements.playlistAdd.disabled = !selectedPlaylist() || !state.selected; }
+  }
+
+  async function removePlaylistItem(item) {
+    const playlist = selectedPlaylist();
+    if (!playlist) return;
+    try {
+      await request(`${playlistEndpoint(playlist.id)}/items`, {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chart_path: item.chart_path, chart_index: item.chart_index })
+      });
+      await refreshPlaylists('已从歌单移除该谱面。');
+    } catch (error) { elements.playlistStatus.textContent = error.message; }
+  }
+
+  async function movePlaylistItem(index, delta) {
+    const playlist = selectedPlaylist();
+    if (!playlist) return;
+    try {
+      await request(`${playlistEndpoint(playlist.id)}/items/order`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from_index: index, to_index: index + delta })
+      });
+      await refreshPlaylists('已调整歌单顺序。');
+    } catch (error) { elements.playlistStatus.textContent = error.message; }
+  }
+
   function renderRoots() {
     elements.rootList.replaceChildren();
     if (!state.roots.length) {
@@ -149,10 +295,12 @@
       groups.get(row.song_id).push(row);
     }
     const key = elements.keyFilter.value;
+    const favoriteFilter = elements.favoriteFilter.value;
     const query = elements.search.value.trim().toLocaleLowerCase();
     const field = elements.sort.value;
     const songs = [];
     for (const rows of groups.values()) {
+      if (favoriteFilter === 'favorites' && !state.favorites.has(rows[0].song_id)) continue;
       const matching = rows.filter(row => (key === 'all' || String(row.keys ?? 'unknown') === key) && (!query || rowText(row).includes(query)));
       if (!matching.length) continue;
       matching.sort((a, b) => a.difficulty.localeCompare(b.difficulty, undefined, { numeric: true, sensitivity: 'base' }));
@@ -177,6 +325,7 @@
 
   function selectRow(row) {
     state.selected = row;
+    renderPlaylists();
     state.pendingLrc = null;
     elements.lyricsFile.value = '';
     elements.lyricsSave.disabled = true;
@@ -236,7 +385,8 @@
       });
 
     for (const button of elements.songs.querySelectorAll('[data-chart-path]')) {
-      button.classList.toggle('selected', button.dataset.chartPath === row.chart_path);
+      const chartIndex = button.dataset.chartIndex ? Number(button.dataset.chartIndex) : null;
+      button.classList.toggle('selected', button.dataset.chartPath === row.chart_path && chartIndex === (row.chart_index ?? null));
     }
   }
 
@@ -254,7 +404,15 @@
       const heading = node('div', 'song-heading');
       const title = node('h3', '', group.song.title || '未命名歌曲');
       const artist = node('p', 'muted', group.song.artist || '艺术家未知');
-      heading.append(title, artist);
+      const summary = node('div', 'song-title-block');
+      summary.append(title, artist);
+      const favorite = state.favorites.has(group.song.song_id);
+      const favoriteButton = node('button', `favorite-toggle${favorite ? ' is-favorite' : ''}`, favorite ? '★ 已收藏' : '☆ 收藏');
+      favoriteButton.type = 'button';
+      favoriteButton.setAttribute('aria-pressed', String(favorite));
+      favoriteButton.setAttribute('aria-label', favorite ? `取消收藏 ${group.song.title}` : `收藏 ${group.song.title}`);
+      favoriteButton.addEventListener('click', () => toggleFavorite(group.song.song_id));
+      heading.append(summary, favoriteButton);
       card.append(heading);
       const difficulties = node('div', 'difficulty-list');
       for (const row of group.rows) {
@@ -262,11 +420,12 @@
         const select = node('button', 'difficulty-select', '');
         select.type = 'button';
         select.dataset.chartPath = row.chart_path;
+        select.dataset.chartIndex = row.chart_index == null ? '' : String(row.chart_index);
         select.setAttribute('aria-label', `选择 ${row.difficulty}，${row.keys ? `${row.keys} 键` : '键数未知'}`);
         const labels = node('span', 'difficulty-main');
         labels.append(node('strong', '', row.difficulty || '未命名难度'), node('small', '', `${row.keys ? `${row.keys} 键` : '? 键'} · ${row.mapper || '谱师未知'} · ${String(row.format || '').toUpperCase()}`));
         select.append(labels);
-        select.classList.toggle('selected', state.selected?.chart_path === row.chart_path);
+        select.classList.toggle('selected', sameChart(state.selected, row));
         select.addEventListener('click', () => selectRow(row));
         item.append(select);
         if (row.audio_exists) item.append(node('span', 'availability audio-available', '有音频'));
@@ -285,14 +444,15 @@
     renderRoots();
     renderKeyFilter();
     renderSongs();
-    if (state.selected && !state.rows.some(row => row.chart_path === state.selected.chart_path)) {
+    renderPlaylists();
+    if (state.selected && !state.rows.some(row => sameChart(row, state.selected))) {
       state.selected = null;
       elements.audio.pause();
       elements.audio.removeAttribute('src');
       elements.details.hidden = true;
       elements.empty.hidden = false;
     } else if (state.selected) {
-      state.selected = state.rows.find(row => row.chart_path === state.selected.chart_path);
+      state.selected = state.rows.find(row => sameChart(row, state.selected));
       selectRow(state.selected);
     }
     const missing = state.roots.filter(root => !root.exists).length;
@@ -316,6 +476,60 @@
     return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
   }
 
+  function playerTarget(row, playerText, playlistId = '') {
+    const url = new URL(state.playerUrl);
+    url.searchParams.set('song_id', row.song_id);
+    if (row.audio_exists && row.audio_path) url.searchParams.set('audio', sourceUrl('/api/audio', row.audio_path));
+    if (playlistId) {
+      url.searchParams.set('playlist_id', playlistId);
+      url.searchParams.set('playlist_index', '0');
+      url.searchParams.set('library_url', window.location.origin);
+    }
+    return `${url.toString()}#osu=${encodeChart(playerText)}`;
+  }
+
+  async function startPlaylist() {
+    const playlist = selectedPlaylist();
+    if (!playlist) return;
+    const opened = window.open('about:blank', '_blank');
+    if (!opened) {
+      elements.playlistStatus.textContent = '请允许此本地页面打开弹出窗口，以启动歌单。';
+      return;
+    }
+    opened.opener = null;
+    elements.playlistStart.disabled = true;
+    elements.playlistStatus.textContent = '正在检查歌单资源…';
+    try {
+      applySnapshot(await request('/api/library'));
+      const current = selectedPlaylist();
+      const items = Array.isArray(current?.items) ? current.items : [];
+      const unavailable = items.filter(item => {
+        const row = playlistItemRow(item);
+        return !row || !row.audio_exists || !row.audio_path;
+      });
+      if (unavailable.length || !items.length) {
+        opened.close();
+        renderPlaylists();
+        return;
+      }
+      const first = playlistItemRow(items[0]);
+      const response = await fetch(chartUrl(first));
+      if (!response.ok) {
+        let body = {};
+        try { body = await response.json(); } catch (_) {}
+        throw new Error(body.error || `无法准备谱面（${response.status}）`);
+      }
+      const playerText = await response.text();
+      opened.location = playerTarget(first, playerText, String(current.id));
+      elements.playlistStatus.textContent = `正在启动「${current.name}」。`;
+    } catch (error) {
+      opened.close();
+      elements.playlistStatus.textContent = `歌单启动失败：${error.message}`;
+    } finally {
+      renderPlaylists();
+    }
+  }
+
   elements.rootForm.addEventListener('submit', async event => {
     event.preventDefault();
     const path = elements.rootPath.value.trim();
@@ -334,7 +548,43 @@
   elements.rescan.addEventListener('click', () => refresh());
   elements.search.addEventListener('input', renderSongs);
   elements.keyFilter.addEventListener('change', renderSongs);
+  elements.favoriteFilter.addEventListener('change', renderSongs);
   elements.sort.addEventListener('change', renderSongs);
+  elements.playlistSelect.addEventListener('change', () => {
+    state.selectedPlaylistId = elements.playlistSelect.value;
+    renderPlaylists();
+  });
+  elements.playlistCreate.addEventListener('submit', async event => {
+    event.preventDefault();
+    const submit = elements.playlistCreate.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    try {
+      const playlist = await request('/api/playlists', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: elements.playlistName.value })
+      });
+      state.selectedPlaylistId = String(playlist.id);
+      elements.playlistName.value = '';
+      await refreshPlaylists(`已创建歌单「${playlist.name}」。`);
+    } catch (error) { elements.playlistStatus.textContent = error.message; }
+    finally { submit.disabled = false; }
+  });
+  elements.playlistRename.addEventListener('submit', async event => {
+    event.preventDefault();
+    const playlist = selectedPlaylist();
+    if (!playlist) return;
+    elements.playlistRenameButton.disabled = true;
+    try {
+      const renamed = await request(playlistEndpoint(playlist.id), {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: elements.playlistRenameInput.value })
+      });
+      await refreshPlaylists(`已将歌单重命名为「${renamed.name}」。`);
+    } catch (error) { elements.playlistStatus.textContent = error.message; }
+    finally { elements.playlistRenameButton.disabled = !selectedPlaylist(); }
+  });
+  elements.playlistAdd.addEventListener('click', () => addSelectedToPlaylist());
+  elements.playlistStart.addEventListener('click', () => startPlaylist());
   elements.lyricsChoose.addEventListener('click', () => elements.lyricsFile.click());
   elements.lyricsFile.addEventListener('change', async () => {
     const file = elements.lyricsFile.files?.[0];
@@ -428,6 +678,7 @@
       elements.playerLink.href = state.playerUrl;
       elements.editorLink.href = new URL('/editor/', state.playerUrl).toString();
       applySnapshot(snapshot);
+      await refreshPlaylists();
     } catch (error) { showStatus(error.message, true); }
   }
 
