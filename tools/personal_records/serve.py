@@ -67,8 +67,8 @@ def main() -> None:
     )
     parser._optionals.title = "选项"
     parser.add_argument("-h", "--help", action="help", help="显示此帮助信息并退出")
-    parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认仅本机可访问）")
-    parser.add_argument("--port", type=int, default=8766, help="HTTP 端口（默认：8766）")
+    parser.add_argument("--host", metavar="地址", default="127.0.0.1", help="监听地址（默认仅本机可访问）")
+    parser.add_argument("--port", metavar="端口", type=int, default=8766, help="HTTP 端口（默认：8766）")
     args = parser.parse_args()
 
     server = ThreadingHTTPServer((args.host, args.port), partial(RecordsHandler))

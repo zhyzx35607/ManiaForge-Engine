@@ -44,7 +44,27 @@ assert.equal(correctedLate.notes[0].error_ms, 0, 'positive input offset subtract
 assert.equal(correctedLate.counts.great, 1, 'saved input correction changes the live judgment result');
 const offsetCard = GhostRace.resultCard(offsetChart, lateReplay, GhostRace.makeTarget(offsetChart), 1, undefined, 35);
 assert.equal(offsetCard.timing_offset_ms, 35, 'exported plays record the active input correction');
+assert.equal(offsetCard.practice, true, 'exported practice results carry a separate practice marker');
 assert.equal(offsetCard.player.mean_signed_error_ms, 0, 'exported play statistics use corrected input timing');
+
+const holdChart = { ...offsetChart, duration_ms: 1000, objects: [{ ...offsetChart.objects[0], raw_end_time_ms: 2000, end_time_ms: 1000, is_hold: true }] };
+assert.equal(holdChart.objects[0].time_ms, 0, 'hold heads keep their normalized chart time');
+assert.equal(holdChart.objects[0].end_time_ms, 1000, 'hold tails keep their normalized chart time');
+const holdTarget = GhostRace.makeTarget(holdChart);
+assert.equal(GhostRace.align(holdChart, holdTarget).counts.great, 1, 'a hold target judges both head and tail');
+const correctedHold = { events: [
+  { time_ms: 35, column: 0, action: 'down' },
+  { time_ms: 1035, column: 0, action: 'up' },
+] };
+const holdWithOffset = GhostRace.align(holdChart, correctedHold, Infinity, 35);
+assert.equal(holdWithOffset.notes[0].error_ms, 0, 'input calibration corrects the hold head without moving chart time');
+assert.equal(holdWithOffset.notes[0].tail_error_ms, 0, 'input calibration corrects the hold tail on the same chart clock');
+assert.equal(holdWithOffset.counts.great, 1);
+assert.equal(GhostRace.align(holdChart, { events: [{ time_ms: 0, column: 0, action: 'down' }] }).counts.miss, 1, 'a hold without a release is not credited as complete');
+assert.equal(GhostRace.align(holdChart, { events: [
+  { time_ms: 0, column: 0, action: 'down' },
+  { time_ms: 700, column: 0, action: 'up' },
+] }).counts.miss, 1, 'an early hold release misses the tail');
 
 const shortChartText = fs.readFileSync(path.join(root, 'tools/section_practice/fixtures/loop-study.osu'), 'utf8');
 const shortChart = GhostRace.parseOsu(shortChartText);

@@ -42,7 +42,7 @@ h1 { margin-top: 2px; font-size: clamp(27px, 3vw, 36px); letter-spacing: -.045em
 .field select:focus, .field input:focus { outline: 2px solid #65dcf555; border-color: var(--cyan); }
 .rate-field span { display: flex; justify-content: space-between; }
 .rate-field output { color: var(--mint); font-variant-numeric: tabular-nums; }
-.rate-field input { accent-color: var(--cyan); width: 100%; margin: 8px 0 0; }
+.rate-field small { color: #77859a; font-size: 9px; font-weight: 500; line-height: 1.2; }
 .setup-action { display: flex; gap: 6px; }
 .setup-action button { padding-inline: 12px; white-space: nowrap; font-size: 12px; }
 .chart-meta { display: flex; flex-wrap: wrap; gap: 7px 12px; align-items: baseline; border-top: 1px solid #293547; margin-top: 13px; padding-top: 11px; font-size: 12px; }

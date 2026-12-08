@@ -13,7 +13,13 @@
   const SECTION_COUNT = 4;
   const CLIP_STORAGE_KEY = 'maniaforge.section-practice.v1';
   const JUDGEMENT_ANALYSIS_KEY = 'maniaforge.judgement-analysis.v1';
+  const PRACTICE_RATES = [0.5, 0.75, 0.9, 1];
   const KEY_LABELS = ['S', 'D', 'K', 'L', 'A', 'F', 'J', ';', 'Q', 'W', 'E', 'R', 'U', 'I', 'O', 'P', 'Z', 'X'];
+
+  function nearestPracticeRate(value) {
+    const rate = Number(value);
+    return PRACTICE_RATES.reduce((nearest, option) => Math.abs(option - rate) < Math.abs(nearest - rate) ? option : nearest, 1);
+  }
 
   function parseOsu(text) {
     const lines = String(text).replace(/^\uFEFF/, '').split(/\r?\n/);
@@ -136,30 +142,54 @@
 
   function align(chart, replay, throughMs = Infinity, inputOffsetMs = 0) {
     const offset = Number.isFinite(inputOffsetMs) ? inputOffsetMs : 0;
-    const events = asEvents(replay).filter(event => event.action === 'down' && event.time_ms - offset <= throughMs);
-    const claimed = new Set();
+    const events = asEvents(replay);
+    const downs = events.map((event, index) => ({ ...event, index })).filter(event => event.action === 'down' && event.time_ms - offset <= throughMs);
+    const ups = events.map((event, index) => ({ ...event, index })).filter(event => event.action === 'up');
+    const claimedDowns = new Set();
+    const claimedUps = new Set();
     const notes = [];
     const sectionSize = Math.max(1, Math.ceil(chart.objects.length / SECTION_COUNT));
     for (let index = 0; index < chart.objects.length; index++) {
       const object = chart.objects[index];
-      if (object.time_ms + HIT_WINDOW > throughMs) continue;
+      const judgmentTime = object.is_hold ? object.end_time_ms : object.time_ms;
+      if (judgmentTime + HIT_WINDOW > throughMs) continue;
       let best = -1;
       let bestDelta = Infinity;
-      for (let eventIndex = 0; eventIndex < events.length; eventIndex++) {
-        const event = events[eventIndex];
-        if (claimed.has(eventIndex) || event.column !== object.column) continue;
+      for (let eventIndex = 0; eventIndex < downs.length; eventIndex++) {
+        const event = downs[eventIndex];
+        if (claimedDowns.has(event.index) || event.column !== object.column) continue;
         const delta = event.time_ms - offset - object.time_ms;
         if (Math.abs(delta) <= HIT_WINDOW && Math.abs(delta) < Math.abs(bestDelta)) {
           best = eventIndex;
           bestDelta = delta;
         }
       }
+      let tailDelta = null;
+      if (best >= 0 && object.is_hold) {
+        const downTime = downs[best].time_ms - offset;
+        let tail = null;
+        for (const event of ups) {
+          if (event.column !== object.column || claimedUps.has(event.index)) continue;
+          const releaseTime = event.time_ms - offset;
+          if (releaseTime < downTime) continue;
+          const delta = releaseTime - object.end_time_ms;
+          if (Math.abs(delta) > HIT_WINDOW || (tail && Math.abs(delta) >= Math.abs(tail.delta))) continue;
+          tail = { index: event.index, delta };
+        }
+        if (tail) {
+          tailDelta = tail.delta;
+          claimedUps.add(tail.index);
+        }
+      }
       let judgment = 'miss';
       if (best >= 0) {
-        claimed.add(best);
-        judgment = Math.abs(bestDelta) <= GREAT ? 'great' : Math.abs(bestDelta) <= GOOD ? 'good' : 'ok';
+        claimedDowns.add(downs[best].index);
+        if (!object.is_hold || tailDelta !== null) {
+          const worstDelta = tailDelta !== null && Math.abs(tailDelta) > Math.abs(bestDelta) ? tailDelta : bestDelta;
+          judgment = Math.abs(worstDelta) <= GREAT ? 'great' : Math.abs(worstDelta) <= GOOD ? 'good' : 'ok';
+        }
       }
-      notes.push({ object_index: index, time_ms: object.time_ms, column: object.column, error_ms: best < 0 ? null : bestDelta, judgment, section: Math.min(SECTION_COUNT - 1, Math.floor(index / sectionSize)) });
+      notes.push({ object_index: index, time_ms: object.time_ms, column: object.column, error_ms: judgment === 'miss' ? null : bestDelta, tail_error_ms: tailDelta, judgment, section: Math.min(SECTION_COUNT - 1, Math.floor(index / sectionSize)) });
     }
     const counts = { great: 0, good: 0, ok: 0, miss: 0 };
     const sectionData = Array.from({ length: SECTION_COUNT }, (_, index) => ({ index: index + 1, start_index: index * sectionSize, end_index: Math.min(chart.objects.length, (index + 1) * sectionSize), total: 0, great: 0, good: 0, ok: 0, miss: 0, accuracy: 0 }));
@@ -232,6 +262,7 @@
       chart_id: chartIdentity(chart),
       chart: { title: chart.title, artist: chart.artist || '', difficulty: chart.difficulty, keys: chart.keys, objects: chart.objects.length, duration_ms: chart.duration_ms },
       rate: Number(rate),
+      practice: true,
       timing_offset_ms: offset,
       score_mode: 'maniaforge-practice-v1',
       played_at: playedAt,
@@ -253,13 +284,34 @@
     if (!els.stage) return;
     const ctx = els.stage.getContext('2d');
     const sectionPractice = root.SectionPractice || (typeof require === 'function' ? require('../section_practice/state.js') : null);
-    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Set(), completedResult: null, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, chartSlice: null } };
+    const practiceClock = root.PracticeSpeedClock || (typeof require === 'function' ? require('../practice_speed/clock.js') : null);
+    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
     let audioCtx;
 
     function notice(message = '', isError = false) { els.notice.textContent = message; els.notice.style.color = isError ? 'var(--red)' : 'var(--amber)'; }
     function setStatus(message, kind = '') { els.ghostStatus.textContent = message; els.ghostStatus.className = `status ${kind}`; }
     function formatScore(value) { return Math.round(value).toLocaleString(); }
     function signed(value) { return value == null ? '—' : `${value >= 0 ? '+' : ''}${Math.round(value)} ms`; }
+    function rate() { return Number(els.rate.value); }
+    function setAudioRate() {
+      els.audio.playbackRate = rate();
+      if ('preservesPitch' in els.audio) els.audio.preservesPitch = true;
+      if ('mozPreservesPitch' in els.audio) els.audio.mozPreservesPitch = true;
+      if ('webkitPreservesPitch' in els.audio) els.audio.webkitPreservesPitch = true;
+    }
+    function sampleWallTime(eventTime) {
+      const now = root.performance?.now?.() ?? 0;
+      return Number.isFinite(eventTime) && Math.abs(eventTime - now) < 60000 ? eventTime : now;
+    }
+    function chartTimeAt(wallTime) {
+      if (state.paused || !state.lastFrame) return state.clock;
+      return practiceClock.chartMsAtWallTime(wallTime, state.lastFrame, state.clock, rate());
+    }
+    function anchorAudio(chartMs) {
+      state.practice.audioAnchorSeconds = els.audio.currentTime;
+      state.practice.audioAnchorChartMs = chartMs;
+    }
+    function rateLabel(value = rate()) { return `${Number(value).toFixed(2)}×`; }
     function formatTime(milliseconds) {
       const value = Math.max(0, Number(milliseconds) || 0);
       const minutes = Math.floor(value / 60000);
@@ -384,8 +436,8 @@
     function restoreClip(clip, remember = true) {
       setClipRange(clip.start_ms, clip.end_ms);
       els.clipName.value = clip.name || '难点片段';
-      els.rate.value = String(clip.rate || 1);
-      els.rateOutput.value = `${Number(els.rate.value).toFixed(2)}×`;
+      els.rate.value = String(nearestPracticeRate(clip.rate || 1));
+      els.rateOutput.value = rateLabel();
       const store = readClipStore();
       const chartId = chartIdentity(state.chart);
       if (remember) { store.last[chartId] = clip.id; writeClipStore(store); }
@@ -396,7 +448,7 @@
       if (state.practice.chartSlice) return state.practice.chartSlice;
       const start = state.practice.startMs;
       const end = state.practice.endMs;
-      const objects = state.chart.objects.filter(object => object.time_ms >= start && object.time_ms < end).map(object => ({ ...object, time_ms: object.time_ms - start, end_time_ms: Math.max(object.time_ms, object.end_time_ms) - start }));
+      const objects = state.chart.objects.filter(object => object.time_ms >= start && object.time_ms < end).map(object => ({ ...object, time_ms: object.time_ms - start, end_time_ms: Math.max(object.time_ms, Math.min(object.end_time_ms, end)) - start }));
       state.practice.chartSlice = { ...state.chart, duration_ms: end - start, objects };
       return state.practice.chartSlice;
     }
@@ -540,9 +592,15 @@
         const button = doc.createElement('button');
         button.className = 'lane-button'; button.type = 'button'; button.textContent = label;
         button.setAttribute('aria-label', `第 ${column + 1} 轨（${label}）`);
-        button.addEventListener('pointerdown', event => { event.preventDefault(); hit(column, event.timeStamp); button.classList.add('active'); });
-        button.addEventListener('pointerup', () => button.classList.remove('active'));
-        button.addEventListener('pointerleave', () => button.classList.remove('active'));
+        button.addEventListener('pointerdown', event => {
+          event.preventDefault();
+          const inputId = `pointer:${event.pointerId}`;
+          button.setPointerCapture(event.pointerId);
+          hit(column, event.timeStamp, inputId);
+          button.classList.add('active');
+        });
+        button.addEventListener('pointerup', event => { release(`pointer:${event.pointerId}`, event.timeStamp); button.classList.remove('active'); });
+        button.addEventListener('pointercancel', event => { release(`pointer:${event.pointerId}`, event.timeStamp); button.classList.remove('active'); });
         els.laneButtons.appendChild(button);
       });
     }
@@ -554,6 +612,7 @@
       els.audio.pause();
       els.audio.muted = false;
       state.running = false; state.paused = false; state.done = false; state.clock = -APPROACH_MS; state.lastFrame = 0; state.playerEvents = [];
+      state.pressed.clear();
       state.practice.audioStarted = false;
       els.start.disabled = !state.chart || !state.ghost; els.pause.disabled = true; els.pause.textContent = '暂停'; els.restart.disabled = true; els.rate.disabled = false;
       els.raceState.textContent = '准备就绪'; els.exportJson.disabled = true; els.exportHtml.disabled = true;
@@ -571,6 +630,7 @@
     }
     function beginRound() {
       state.playerEvents = [];
+      state.pressed.clear();
       state.completedResult = null;
       const analysisButton = doc.getElementById('judgement-analysis');
       if (analysisButton) analysisButton.hidden = true;
@@ -580,13 +640,13 @@
       state.practice.audioStarted = false;
       if (!els.audioRow.hidden) {
         els.audio.muted = true;
-        els.audio.playbackRate = Number(els.rate.value);
+        setAudioRate();
         els.audio.currentTime = state.practice.startMs / 1000;
         els.audio.play().catch(() => notice('浏览器未能播放样例音频，仍可继续练习。', true));
       }
       state.clock = state.practice.startMs - COUNTDOWN_MS;
       state.practice.playheadMs = state.practice.startMs;
-      state.lastFrame = 0;
+      state.lastFrame = root.performance?.now?.() ?? 0;
       state.running = true; state.paused = false; state.done = false;
       els.start.disabled = true; els.pause.disabled = false; els.pause.textContent = '暂停'; els.restart.disabled = false;
       els.raceState.textContent = `第 ${state.practice.round} 轮 · 倒计时`;
@@ -596,23 +656,36 @@
     }
     function togglePause() {
       if (!state.running) return;
+      const now = root.performance?.now?.() ?? state.lastFrame;
+      if (!state.paused) {
+        if (state.practice.audioStarted && !els.audio.paused) {
+          state.clock = practiceClock.chartMsAtAudioTime(els.audio.currentTime, state.practice.audioAnchorSeconds, state.practice.audioAnchorChartMs);
+        } else {
+          state.clock = chartTimeAt(now);
+        }
+        state.practice.playheadMs = Math.max(state.practice.startMs, Math.min(state.practice.endMs, state.clock));
+      }
       state.paused = !state.paused;
       els.pause.textContent = state.paused ? '继续' : '暂停';
       els.raceState.textContent = state.paused ? '已暂停' : `第 ${state.practice.round} 轮练习中`;
       if (state.paused) els.audio.pause();
-      else if (state.practice.audioStarted) els.audio.play().catch(() => {});
-      state.lastFrame = 0;
+      else if (state.practice.audioStarted) {
+        anchorAudio(state.clock);
+        els.audio.play().catch(() => {});
+      }
+      state.lastFrame = now;
       if (!state.paused) state.raf = requestAnimationFrame(frame);
       renderTimeline();
       draw();
     }
     function finish() {
-      state.running = false; state.done = true; state.clock = state.practice.endMs + HIT_WINDOW;
+      state.running = false; state.done = true; state.clock = state.practice.endMs + HIT_WINDOW * 2;
       els.audio.pause();
       els.audio.muted = false;
       state.practice.audioStarted = false;
       els.raceState.textContent = `第 ${state.practice.round} 轮完成`;
       els.pause.disabled = true; els.pause.textContent = '暂停'; els.start.disabled = state.practice.looping && !state.practice.stopAfterRound; els.rate.disabled = false;
+      state.pressed.clear();
       const summary = sectionPractice.withComparison(
         sectionPractice.summarizeRound(state.chart, state.playerEvents, state.practice.startMs, state.practice.endMs, (chart, events) => align(chart, events, Infinity, state.timingOffsetMs)),
         state.practice.previous
@@ -621,7 +694,7 @@
       state.practice.previous = summary;
       renderRoundResult(state.practice.current);
       const clipChart = selectedChartSlice();
-      state.completedResult = resultCard(clipChart, eventsForClip(state.playerEvents), eventsForClip(state.ghost.events), Number(els.rate.value), undefined, state.timingOffsetMs);
+      state.completedResult = resultCard(clipChart, eventsForClip(state.playerEvents), eventsForClip(state.ghost.events), rate(), undefined, state.timingOffsetMs);
       const hasRun = state.practice.current.total > 0;
       els.exportJson.disabled = !hasRun; els.exportHtml.disabled = !hasRun;
       const analysisButton = doc.getElementById('judgement-analysis');
@@ -662,37 +735,46 @@
     }
     function frame(timestamp) {
       if (!state.running || state.paused) return;
-      if (state.lastFrame) {
-        const delta = Math.min(50, timestamp - state.lastFrame);
-        state.clock += delta * Number(els.rate.value);
-      }
+      state.clock = practiceClock.chartMsAtWallTime(timestamp, state.lastFrame || timestamp, state.clock, rate());
       state.lastFrame = timestamp;
       if (state.clock >= state.practice.startMs && !state.practice.audioStarted && !els.audioRow.hidden) {
         state.practice.audioStarted = true;
-        els.audio.currentTime = state.practice.startMs / 1000;
+        els.audio.currentTime = practiceClock.audioTimeAtChartMs(state.practice.startMs, state.practice.startMs / 1000, state.practice.startMs);
+        anchorAudio(state.practice.startMs);
+        state.clock = state.practice.startMs;
+        state.lastFrame = timestamp;
         els.audio.muted = false;
-        els.audio.playbackRate = Number(els.rate.value);
+        setAudioRate();
         els.audio.play().catch(() => { notice('浏览器未能播放样例音频，仍可继续练习。', true); });
       }
-      if (state.practice.audioStarted && !els.audio.paused && Math.abs(els.audio.currentTime * 1000 - state.clock) > 150) {
-        els.audio.currentTime = state.clock / 1000;
+      if (state.practice.audioStarted && !els.audio.paused) {
+        const audioClock = practiceClock.chartMsAtAudioTime(els.audio.currentTime, state.practice.audioAnchorSeconds, state.practice.audioAnchorChartMs);
+        if (Math.abs(audioClock - state.clock) > 22) state.clock = audioClock;
       }
       state.practice.playheadMs = Math.max(state.practice.startMs, Math.min(state.practice.endMs, state.clock));
-      const doneAt = state.practice.endMs + HIT_WINDOW;
+      // Keep the round open for the full late-release window on holds ending at B.
+      const doneAt = state.practice.endMs + HIT_WINDOW * 2;
       if (state.clock >= doneAt) { finish(); return; }
       updateMetrics(); renderTimeline(); draw();
       state.raf = requestAnimationFrame(frame);
     }
-    function hit(column, eventTime = root.performance?.now?.()) {
-      if (!state.running || state.paused) return;
-      const now = root.performance?.now?.() ?? state.lastFrame;
-      const sampledAt = Number.isFinite(eventTime) && Math.abs(eventTime - now) < 60000 ? eventTime : now;
-      const frameElapsed = state.lastFrame ? Math.max(0, sampledAt - state.lastFrame) : 0;
-      const timing = Math.round(state.clock + frameElapsed * Number(els.rate.value));
+    function hit(column, eventTime = root.performance?.now?.(), inputId = null) {
+      if (!state.running || state.paused || (inputId && state.pressed.has(inputId))) return;
+      const timing = Math.round(chartTimeAt(sampleWallTime(eventTime)));
       if (timing < state.practice.startMs - HIT_WINDOW || timing > state.practice.endMs + HIT_WINDOW) return;
-      state.playerEvents.push({ time_ms: timing, column, action: 'down' }, { time_ms: timing + 1, column, action: 'up' });
+      state.playerEvents.push({ time_ms: timing, column, action: 'down' });
+      if (inputId) state.pressed.set(inputId, column);
       state.playerEvents.sort((a, b) => a.time_ms - b.time_ms);
       beep(column);
+      updateMetrics(); draw();
+    }
+    function release(inputId, eventTime = root.performance?.now?.()) {
+      if (!state.pressed.has(inputId)) return;
+      const column = state.pressed.get(inputId);
+      state.pressed.delete(inputId);
+      const timing = Math.round(state.paused ? state.clock : chartTimeAt(sampleWallTime(eventTime)));
+      state.playerEvents.push({ time_ms: timing, column, action: 'up' });
+      state.playerEvents.sort((a, b) => a.time_ms - b.time_ms);
       updateMetrics(); draw();
     }
     function beep(column) {
@@ -742,7 +824,7 @@
     function renderRoundResult(result) {
       const delta = result.delta;
       els.roundNumber.textContent = `第 ${result.round} 轮`;
-      els.roundStats.innerHTML = `<strong>${(result.accuracy * 100).toFixed(1)}%</strong> 准确率 · ${result.misses} 次漏键 · 最高 ${result.max_combo} 连击 · ${result.total} 个音符`;
+      els.roundStats.innerHTML = `<strong>练习成绩 · ${rateLabel()}</strong> · ${(result.accuracy * 100).toFixed(1)}% 准确率 · ${result.misses} 次漏键 · 最高 ${result.max_combo} 连击 · ${result.total} 个音符`;
       if (delta.accuracy === null) {
         els.roundDelta.textContent = '这是本次练习的第一轮，下一轮将与本轮比较。';
       } else {
@@ -816,7 +898,7 @@
     }
     function exportResult(format) {
       if (!state.done || !state.chart || !state.ghost) return;
-      const result = state.completedResult || resultCard(state.chart, state.playerEvents, state.ghost, Number(els.rate.value), undefined, state.timingOffsetMs);
+      const result = state.completedResult || resultCard(state.chart, state.playerEvents, state.ghost, rate(), undefined, state.timingOffsetMs);
       const json = JSON.stringify(result, null, 2);
       let blob, filename;
       if (format === 'json') { blob = new Blob([json], { type: 'application/json' }); filename = 'mania-section-practice.json'; }
@@ -844,7 +926,7 @@
         name,
         start_ms: state.practice.startMs,
         end_ms: state.practice.endMs,
-        rate: Number(els.rate.value)
+        rate: rate()
       });
       if (!selected) clips.push(clip);
       store.clips[chartId] = clips;
@@ -897,7 +979,7 @@
       try { state.fileReplay = { text: await file.text(), name: file.name }; await resolveGhost(); }
       catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
     });
-    els.rate.addEventListener('input', () => { els.rateOutput.value = `${Number(els.rate.value).toFixed(2)}×`; });
+    els.rate.addEventListener('change', () => { els.rateOutput.value = rateLabel(); });
     els.start.addEventListener('click', () => start());
     els.pause.addEventListener('click', togglePause);
     els.restart.addEventListener('click', () => start(true));
@@ -943,18 +1025,20 @@
       const column = state.chart ? laneLabels(state.chart.keys).findIndex(key => key.toUpperCase() === label) : -1;
       if (column < 0) return;
       event.preventDefault();
-      if (state.pressed.has(label)) return;
-      state.pressed.add(label); hit(column, event.timeStamp);
+      const inputId = `key:${label}`;
+      if (state.pressed.has(inputId)) return;
+      hit(column, event.timeStamp, inputId);
       els.laneButtons.children[column]?.classList.add('active');
     });
     doc.addEventListener('keyup', event => {
-      const label = event.key.toUpperCase(); state.pressed.delete(label);
+      const label = event.key.toUpperCase();
+      release(`key:${label}`, event.timeStamp);
       if (state.chart) { const column = laneLabels(state.chart.keys).findIndex(key => key.toUpperCase() === label); if (column >= 0) els.laneButtons.children[column]?.classList.remove('active'); }
     });
     root.addEventListener('resize', resizeCanvas);
     const requestedRate = Number(new URLSearchParams(root.location?.search || '').get('rate'));
-    if (Number.isFinite(requestedRate) && requestedRate >= 0.5 && requestedRate <= 2) els.rate.value = String(requestedRate);
-    els.rateOutput.value = `${Number(els.rate.value).toFixed(2)}×`;
+    if (Number.isFinite(requestedRate) && requestedRate > 0) els.rate.value = String(nearestPracticeRate(requestedRate));
+    els.rateOutput.value = rateLabel();
     els.start.disabled = true; els.exportJson.disabled = true; els.exportHtml.disabled = true; els.pause.disabled = true; els.restart.disabled = true;
     let handoff = null;
     try { handoff = decodeChart(root.location?.hash || ''); }

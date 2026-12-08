@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""真实浏览器冒烟：三轮练习片段、键盘判定及保存恢复。"""
+"""真实浏览器冒烟：变速、长按、暂停恢复、重练和选段循环。"""
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.error import URLError
@@ -19,9 +21,10 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "tools/section_practice/fixtures/loop-study.osu"
 KEYS = "sdkl"
-RATE = 1.15
-START_MS = 0
-END_MS = 10_000
+RATES = (0.5, 0.75, 1.0)
+START_MS = 12_000
+END_MS = 13_000
+COUNTDOWN_MS = 3000
 
 
 def free_port() -> int:
@@ -30,18 +33,20 @@ def free_port() -> int:
         return listener.getsockname()[1]
 
 
-def clip_notes() -> tuple[list[tuple[int, int]], int]:
+def clip_notes() -> tuple[list[tuple[int, int, int]], int]:
     section = ""
-    raw: list[tuple[int, int]] = []
+    raw: list[tuple[int, int, int]] = []
     for line in CHART.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line.startswith("[") and line.endswith("]"):
             section = line
         elif section == "[HitObjects]" and line:
             parts = line.split(",")
-            raw.append((int(parts[2]), min(3, int(parts[0]) * 4 // 512)))
-    origin = min(time_ms for time_ms, _ in raw)
-    selected = [(time_ms - origin, lane) for time_ms, lane in raw if START_MS <= time_ms - origin < END_MS]
+            time_ms = int(parts[2])
+            end_ms = int(parts[5].split(":", 1)[0]) if int(parts[3]) & 128 else time_ms
+            raw.append((time_ms, min(3, int(parts[0]) * 4 // 512), end_ms))
+    origin = min(time_ms for time_ms, _, _ in raw)
+    selected = [(time_ms - origin, lane, end_ms - origin) for time_ms, lane, end_ms in raw if START_MS <= time_ms - origin < END_MS]
     return selected, len(raw)
 
 
@@ -60,12 +65,38 @@ def wait_until(when: float) -> None:
         time.sleep(min(remaining, 0.005))
 
 
-def play_clip(page, notes: list[tuple[int, int]], round_start: float, rate: float) -> None:
-    # The player has a 3 s visual count-in. One animation frame initializes its clock.
-    for note_ms, lane in notes:
-        due = round_start + (3000 + note_ms + 16) / rate / 1000
+def play_clip(page, notes: list[tuple[int, int, int]], round_start: float, rate: float) -> None:
+    actions: list[tuple[float, int, str, str]] = []
+    for note_ms, lane, end_ms in notes:
+        due_down = round_start + (COUNTDOWN_MS + note_ms - START_MS + 16) / rate / 1000
+        actions.append((due_down, 1, KEYS[lane], "down"))
+        release_ms = end_ms if end_ms > note_ms else note_ms + 1
+        due_up = round_start + (COUNTDOWN_MS + release_ms - START_MS + 16) / rate / 1000
+        actions.append((due_up, 0, KEYS[lane], "up"))
+    actions.sort()
+    first_due = actions[0][0]
+    first_group_end = next((index for index, action in enumerate(actions) if action[0] > first_due + 0.005), len(actions))
+    for due, _, key, action in actions[:first_group_end]:
         wait_until(due)
-        page.keyboard.press(KEYS[lane])
+        if action == "down":
+            page.keyboard.down(key)
+        else:
+            page.keyboard.up(key)
+    before = page.locator("#chart-audio").evaluate("audio => audio.currentTime")
+    time.sleep(0.25)
+    after = page.locator("#chart-audio").evaluate("audio => audio.currentTime")
+    assert abs((after - before) - 0.25 * rate) < 0.12, f"音乐速度与所选倍速不符：{rate}×，0.25 秒内推进 {after - before:.3f} 秒"
+    position = page.locator("#position-readout").inner_text()
+    match = re.search(r"播放位置 (\d+):(\d+)\.(\d)", position)
+    assert match, f"无法读取谱面位置：{position}"
+    chart_ms = (int(match.group(1)) * 60 + int(match.group(2))) * 1000 + int(match.group(3)) * 100
+    assert abs(chart_ms - after * 1000) < 180, f"音乐与谱面时钟不同步：{after:.3f} 秒，{position}"
+    for due, _, key, action in actions[first_group_end:]:
+        wait_until(due)
+        if action == "down":
+            page.keyboard.down(key)
+        else:
+            page.keyboard.up(key)
 
 
 def wait_for_round(page, number: int, clip_note_count: int) -> None:
@@ -89,9 +120,14 @@ def main() -> None:
     assert expected_count > 0 and expected_count < chart_count
 
     port = free_port()
+    temporary = tempfile.TemporaryDirectory(prefix="maniaforge-practice-")
+    records_path = Path(temporary.name) / "records.json"
+    server_env = os.environ.copy()
+    server_env["MANIAFORGE_RECORDS_FILE"] = str(records_path)
     server = subprocess.Popen(
         [sys.executable, str(ROOT / "tools/ghost_race/serve.py"), "--host", "127.0.0.1", "--port", str(port)],
         cwd=ROOT,
+        env=server_env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -127,70 +163,110 @@ def main() -> None:
             page.locator("#mark-a").click()
             set_range(page, END_MS)
             page.locator("#mark-b").click()
-            assert page.locator("#point-a").inner_text() == "A 00:00.0"
-            assert page.locator("#point-b").inner_text() == "B 00:10.0"
-            page.locator("#rate").evaluate(
-                "(input, value) => { input.value = String(value); input.dispatchEvent(new Event('input', {bubbles:true})); }",
-                RATE,
-            )
-            page.locator("#clip-name").fill("冒烟十秒片段")
+            assert page.locator("#point-a").inner_text() == "A 00:12.0"
+            assert page.locator("#point-b").inner_text() == "B 00:13.0"
+            page.locator("#rate").select_option("0.5")
+            page.locator("#clip-name").fill("冒烟长按片段")
             page.locator("#save-clip").click()
-            page.locator("#saved-clips option").filter(has_text="冒烟十秒片段").wait_for(state="attached")
+            page.locator("#saved-clips option").filter(has_text="冒烟长按片段").wait_for(state="attached")
             assert page.locator("#loop-enabled").is_checked()
 
-            rate = float(page.locator("#rate").input_value())
-            assert rate == RATE, f"练习速度没有设置为 {RATE}×：{rate}"
-            first_start = time.perf_counter()
+            round_number = 1
             page.locator("#start-button").click()
-            play_clip(page, notes, first_start, rate)
-            wait_for_round(page, 1, expected_count)
+            page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')", timeout=10_000)
+            page.wait_for_function("document.querySelector('#position-readout').textContent !== '播放位置 00:12.0'", timeout=5_000)
+            page.locator("#pause-button").click()
+            paused_audio_time = page.locator("#chart-audio").evaluate("audio => audio.currentTime")
+            paused_position = page.locator("#position-readout").inner_text()
+            time.sleep(0.12)
+            assert page.locator("#chart-audio").evaluate("audio => audio.paused"), "暂停后音频仍在播放"
+            assert abs(page.locator("#chart-audio").evaluate("audio => audio.currentTime") - paused_audio_time) < 0.03
+            assert page.locator("#position-readout").inner_text() == paused_position, "暂停后谱面时钟仍在推进"
+            page.locator("#pause-button").click()
+            page.wait_for_function("!document.querySelector('#chart-audio').paused")
+            page.locator("#restart-button").click()
+            round_number += 1
+            round_start = time.perf_counter()
+            assert float(page.locator("#rate").input_value()) == RATES[0]
+            play_clip(page, notes, round_start, RATES[0])
+            wait_for_round(page, round_number, expected_count)
+            assert "练习成绩 · 0.50×" in page.locator("#round-stats").inner_text()
+            assert abs(page.locator("#chart-audio").evaluate("audio => audio.playbackRate") - RATES[0]) < 0.001
 
-            for number in (2, 3):
+            for _ in range(2):
+                round_number += 1
                 page.wait_for_function(
                     "number => document.querySelector('#race-state').textContent.includes(`第 ${number} 轮 · 倒计时`)",
-                    arg=number,
+                    arg=round_number,
                     timeout=10_000,
                 )
                 round_start = time.perf_counter()
-                play_clip(page, notes, round_start, rate)
-                wait_for_round(page, number, expected_count)
-                if number == 2:
+                play_clip(page, notes, round_start, RATES[0])
+                wait_for_round(page, round_number, expected_count)
+                if round_number == 3:
                     assert "较上一轮" in page.locator("#round-delta").inner_text()
 
             page.locator("#exit-loop").click()
             page.wait_for_function("!document.querySelector('#start-button').disabled", timeout=3_000)
+            page.locator("#loop-enabled").uncheck()
+            for next_rate in RATES[1:]:
+                page.locator("#rate").select_option(str(next_rate))
+                first_start = time.perf_counter()
+                page.locator("#start-button").click()
+                round_number += 1
+                play_clip(page, notes, first_start, next_rate)
+                wait_for_round(page, round_number, expected_count)
+                assert float(page.locator("#chart-audio").evaluate("audio => audio.playbackRate")) == next_rate
+
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if records_path.exists() and len(json.loads(records_path.read_text(encoding="utf-8"))) == round_number - 1:
+                    break
+                time.sleep(0.02)
+            records = json.loads(records_path.read_text(encoding="utf-8"))
+            assert len(records) == round_number - 1, f"本地记录轮数错误：{len(records)}"
+            assert all(record.get("practice") is True for record in records), "练习成绩缺少隔离标记"
+            assert {record["rate"] for record in records} == set(RATES)
+
             page.reload(wait_until="domcontentloaded")
             page.wait_for_function("document.querySelector('#chart-title').textContent.includes('Loop Study')")
-            page.wait_for_function("document.querySelector('#point-a').textContent === 'A 00:00.0'")
-            assert page.locator("#point-b").inner_text() == "B 00:10.0"
-            assert float(page.locator("#rate").input_value()) == RATE
+            page.wait_for_function("document.querySelector('#point-a').textContent === 'A 00:12.0'")
+            assert page.locator("#point-b").inner_text() == "B 00:13.0"
+            assert float(page.locator("#rate").input_value()) == RATES[0]
 
             # 改动当前选择后，再从已保存入口显式打开，核对谱面关联数据恢复。
-            set_range(page, 12_000)
+            set_range(page, 15_000)
             page.locator("#mark-a").click()
-            set_range(page, 22_000)
+            set_range(page, 16_000)
             page.locator("#mark-b").click()
-            page.locator("#rate").evaluate(
-                "input => { input.value = '0.70'; input.dispatchEvent(new Event('input', {bubbles:true})); }"
-            )
+            page.locator("#rate").select_option("0.9")
             saved = page.locator("#saved-clips")
-            saved.select_option(label="冒烟十秒片段 · 00:00.0–00:10.0 · 1.15×")
+            saved.select_option(label="冒烟长按片段 · 00:12.0–00:13.0 · 0.50×")
             page.locator("#load-saved-clip").click()
-            assert page.locator("#point-a").inner_text() == "A 00:00.0"
-            assert page.locator("#point-b").inner_text() == "B 00:10.0"
-            assert float(page.locator("#rate").input_value()) == RATE
-            assert page.locator("#clip-name").input_value() == "冒烟十秒片段"
+            assert page.locator("#point-a").inner_text() == "A 00:12.0"
+            assert page.locator("#point-b").inner_text() == "B 00:13.0"
+            assert float(page.locator("#rate").input_value()) == RATES[0]
+            assert page.locator("#clip-name").input_value() == "冒烟长按片段"
             assert not page_errors, f"浏览器脚本异常：{page_errors}"
             browser.close()
 
-        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符，实际键盘输入完成 3 轮，速度 {RATE:.2f}×，音频和保存恢复正常。")
-    finally:
+        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符，键盘完成长按、暂停恢复、重新开始和选段循环，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}，练习成绩已隔离保存。")
         server.terminate()
         try:
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
             server.wait(timeout=5)
+        temporary.cleanup()
+    except BaseException:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+        temporary.cleanup()
+        raise
 
 
 if __name__ == "__main__":

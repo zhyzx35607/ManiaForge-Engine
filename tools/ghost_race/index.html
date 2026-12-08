@@ -7,6 +7,7 @@
   <title>ManiaForge · 小节循环练习</title>
   <link rel="stylesheet" href="styles.css">
   <script src="/section-practice/state.js" defer></script>
+  <script src="/practice-speed/clock.js" defer></script>
   <script src="/judgement-ledger.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -50,7 +51,13 @@
         </label>
         <label class="field rate-field">
           <span>练习速度 <output id="rate-output">1.00×</output></span>
-          <input id="rate" type="range" min="0.70" max="1.30" step="0.05" value="1">
+          <select id="rate" aria-label="练习速度">
+            <option value="0.5">0.50×</option>
+            <option value="0.75">0.75×</option>
+            <option value="0.9">0.90×</option>
+            <option value="1" selected>1.00×</option>
+          </select>
+          <small>练习音频使用浏览器变速，支持保调的浏览器会保持原音高。</small>
         </label>
         <div class="setup-action">
           <button id="start-button" class="primary">开始练习</button>
@@ -84,14 +91,14 @@
         <button id="mark-b" type="button">当前位置设为 B</button>
         <span id="point-b">B 00:10.0</span>
       </div>
-      <div id="audio-row" class="audio-row" hidden><span>原创短谱音频 · CC0</span><audio id="chart-audio" controls preload="metadata"></audio></div>
+      <div id="audio-row" class="audio-row" hidden><span>原创短谱音频 · CC0</span><audio id="chart-audio" preload="metadata"></audio></div>
       <div class="clip-save-row">
         <label class="field clip-name-field"><span>片段名称</span><input id="clip-name" type="text" maxlength="48" value="难点片段" placeholder="例如：交替连打"></label>
         <button id="save-clip" type="button">保存片段</button>
         <label class="field saved-clip-field"><span>已保存片段</span><select id="saved-clips"><option value="">暂无保存的片段</option></select></label>
         <button id="load-saved-clip" type="button" disabled>打开片段</button>
       </div>
-      <p class="setup-note">按谱面位置自由设置片段范围；短谱可按整谱练习。保存内容包含谱面关联、A/B 位置和速度；下次载入该谱面会恢复最近使用的片段。</p>
+      <p class="setup-note">按谱面位置自由设置片段范围；短谱可按整谱练习。保存内容包含谱面关联、A/B 位置和速度；下次载入该谱面会恢复最近使用的片段。练习成绩单独标记速度，不计入普通成绩分组。</p>
     </section>
 
     <section class="race-layout" aria-label="小节循环播放器">
@@ -114,7 +121,7 @@
         <div class="stat-row"><div><span>准确率</span><strong id="accuracy-value">—</strong></div><div><span>平均偏差</span><strong id="mean-value">—</strong></div></div>
         <section id="round-result" class="round-result" aria-live="polite">
           <div class="section-title"><h3>每轮片段成绩</h3><span id="round-number">尚未完成</span></div>
-          <div id="round-stats" class="round-stats">完成一轮后显示片段判定。</div>
+          <div id="round-stats" class="round-stats">完成一轮后显示片段判定和练习速度。</div>
           <p id="round-delta" class="round-delta">准确率、漏键与最高连击变化会与上一轮对照。</p>
           <div class="round-actions"><button id="retry-clip" type="button" disabled>重练片段</button><button id="exit-loop" type="button" disabled>退出循环</button></div>
         </section>

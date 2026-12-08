@@ -29,7 +29,7 @@
       objects: selected.map(object => ({
         ...object,
         time_ms: object.time_ms - startMs,
-        end_time_ms: object.end_time_ms - startMs
+        end_time_ms: Math.max(object.time_ms, Math.min(object.end_time_ms, endMs)) - startMs
       }))
     };
     const sourceEvents = Array.isArray(events) ? events : (events && events.events) || [];

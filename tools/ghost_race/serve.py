@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve Ghost Race and save finished plays to the local records file."""
+"""启动本地练习播放器并保存完成的练习成绩。"""
 
 from __future__ import annotations
 
@@ -37,6 +37,8 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
             return str(REPO_ROOT / "tools" / "personal_records" / "fixtures" / "evening-garden.osu")
         if request_path == "/section-practice/state.js":
             return str(REPO_ROOT / "tools" / "section_practice" / "state.js")
+        if request_path == "/practice-speed/clock.js":
+            return str(REPO_ROOT / "tools" / "practice_speed" / "clock.js")
         if request_path == "/judgement-ledger.js":
             return str(REPO_ROOT / "tools" / "ghost_race" / "judgement-ledger.js")
         section_sample = {
@@ -118,15 +120,21 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default="127.0.0.1", help="bind address (default: loopback only)")
-    parser.add_argument("--port", type=int, default=8765, help="HTTP port (default: 8765)")
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        usage="用法：%(prog)s [--host 地址] [--port 端口]",
+        add_help=False,
+    )
+    parser._optionals.title = "选项"
+    parser.add_argument("-h", "--help", action="help", help="显示此帮助信息并退出")
+    parser.add_argument("--host", metavar="地址", default="127.0.0.1", help="监听地址（默认仅本机可访问）")
+    parser.add_argument("--port", metavar="端口", type=int, default=8765, help="HTTP 端口（默认 8765）")
     args = parser.parse_args()
 
     handler = partial(GhostRaceHandler, directory=str(TOOL_DIR))
     server = ThreadingHTTPServer((args.host, args.port), handler)
-    print(f"Mania Ghost Race ready at http://{args.host}:{server.server_port}/")
-    print("Press Ctrl+C to stop.")
+    print(f"练习播放器已启动：http://{args.host}:{server.server_port}/")
+    print("按 Ctrl+C 停止服务。")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
