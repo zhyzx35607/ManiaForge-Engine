@@ -36,39 +36,42 @@ python3 tools/song_library/serve.py
    SMOKE_ROOT=$(mktemp -d)
    cp -R tools/section_practice/fixtures "$SMOKE_ROOT/loop-study"
    cp -R tools/song_library/fixtures/paper-satellites "$SMOKE_ROOT/paper-satellites"
-   printf '冒烟目录：%s\n' "$SMOKE_ROOT"
+   printf '冒烟目录：%s\nLoop Study 目录：%s/loop-study\nPaper Satellites 目录：%s/paper-satellites\n' "$SMOKE_ROOT" "$SMOKE_ROOT" "$SMOKE_ROOT"
    ```
 
-2. 在第一个终端启动玩家。把 `<冒烟目录>` 替换成上一步输出的路径：
+2. 在第一个终端启动玩家。把步骤 1 输出的冒烟目录路径填到 `SMOKE_ROOT`，并在其他终端重复这项设置以使用同一个目录：
 
    ```sh
-   export MANIAFORGE_PLAYLISTS_FILE=<冒烟目录>/playlists.json
-   export MANIAFORGE_SONG_LIBRARY_FILE=<冒烟目录>/song-library.json
+   SMOKE_ROOT='/tmp/tmp.example'
+   export MANIAFORGE_PLAYLISTS_FILE="$SMOKE_ROOT/playlists.json"
+   export MANIAFORGE_SONG_LIBRARY_FILE="$SMOKE_ROOT/song-library.json"
    python3 tools/ghost_race/serve.py
    ```
 
 3. 在第二个终端设置相同的两个文件路径并启动曲库：
 
    ```sh
-   export MANIAFORGE_PLAYLISTS_FILE=<冒烟目录>/playlists.json
-   export MANIAFORGE_SONG_LIBRARY_FILE=<冒烟目录>/song-library.json
+   SMOKE_ROOT='/tmp/tmp.example'
+   export MANIAFORGE_PLAYLISTS_FILE="$SMOKE_ROOT/playlists.json"
+   export MANIAFORGE_SONG_LIBRARY_FILE="$SMOKE_ROOT/song-library.json"
    python3 tools/song_library/serve.py
    ```
 
-   打开 <http://127.0.0.1:8768/>，依次将 `<冒烟目录>/loop-study` 和 `<冒烟目录>/paper-satellites` 填入“曲库目录”并点“添加目录”。
+   打开 <http://127.0.0.1:8768/>，依次将步骤 1 输出的 Loop Study 和 Paper Satellites 目录路径填入“曲库目录”并点“添加目录”。
 
 4. 在歌曲列表收藏 Loop Study 与 Paper Satellites。将“收藏”筛选设为“只看收藏”，确认列表只显示这两首，再切回“全部歌曲”。在歌单区创建歌单，输入新名称并点“创建”，然后重命名为 `我的短曲` 并点“重命名”。依次在歌曲列表选择 Loop Study 的 `Four Lanes`，点“将已选难度加入歌单”，再选择 Paper Satellites 的 `Daybreak` 并加入。点 Paper Satellites 项目的“上移”，确认列表顺序变为 Paper Satellites、Loop Study。
 
 5. 验证资源丢失时不会静默换歌。保持两个服务运行，在第三个终端从仓库根目录执行：
 
    ```sh
-   mv <冒烟目录>/paper-satellites/paper-satellites.wav <冒烟目录>/paper-satellites/paper-satellites.wav.smoke-backup
+   SMOKE_ROOT='/tmp/tmp.example'
+   mv "$SMOKE_ROOT/paper-satellites/paper-satellites.wav" "$SMOKE_ROOT/paper-satellites/paper-satellites.wav.smoke-backup"
    ```
 
    回到曲库点“重新扫描目录”，确认歌单中 Paper Satellites 的 `Daybreak` 显示缺少音频、`按此顺序开始` 被禁用，并出现包含歌曲名与难度的启动前提示。点该提示中的“从歌单移除”，确认列表中只剩 Loop Study。恢复音频并重新扫描：
 
    ```sh
-   mv <冒烟目录>/paper-satellites/paper-satellites.wav.smoke-backup <冒烟目录>/paper-satellites/paper-satellites.wav
+   mv "$SMOKE_ROOT/paper-satellites/paper-satellites.wav.smoke-backup" "$SMOKE_ROOT/paper-satellites/paper-satellites.wav"
    ```
 
    重新选择 Paper Satellites 的 `Daybreak` 并加入歌单，再次点“上移”，恢复前述顺序。
@@ -80,7 +83,8 @@ python3 tools/song_library/serve.py
 8. 退出测试后停止两个服务，并删除本次建立的临时目录：
 
    ```sh
-   rm -r <冒烟目录>
+   SMOKE_ROOT='/tmp/tmp.example'
+   rm -r "$SMOKE_ROOT"
    ```
 
    以上步骤是本地浏览器与键盘的手动端到端冒烟。当前 GitHub Actions 工作流会运行曲库单元/API 测试和 Ghost Race 代码级 smoke，但未接入曲库至玩家的浏览器实玩流程。该 E2E 项目并非 CI 跳过，而是尚未加入工作流，因此没有对应的 skip 原因或跳过记录。

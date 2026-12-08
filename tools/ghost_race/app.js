@@ -420,7 +420,7 @@
       const difficulty = item.difficulty || state.chart?.difficulty || '';
       playlistProgress.textContent = `歌单进度 ${state.playlist.index + 1} / ${state.playlist.items.length} · ${title}${difficulty ? ` · ${difficulty}` : ''}`;
       playlistNext.textContent = '播放下一首';
-      playlistNext.disabled = !playlistNextItem() || state.playlist.switching;
+      playlistNext.disabled = !state.done || !playlistNextItem() || state.playlist.switching;
       playlistExit.textContent = '退出歌单';
       playlistExit.disabled = state.playlist.switching;
       playlistCancel.textContent = '取消倒计时';
@@ -431,7 +431,7 @@
       }
     }
     function schedulePlaylistCountdown() {
-      if (!state.playlist.active || !state.playlist.autoAdvance || !playlistNextItem()) return;
+      if (!state.playlist.active || !state.done || !state.playlist.autoAdvance || !playlistNextItem()) return;
       cancelPlaylistCountdown();
       state.playlist.countdownRemaining = 5;
       playlistCancel.hidden = false;
@@ -463,7 +463,9 @@
       state.playlist.rows = rows;
       state.playlist.currentItem = items[state.playlist.index];
       state.playlist.autoAdvance = preferences.auto_advance === true;
+      playlistPreference.checked = state.playlist.autoAdvance;
       state.playlist.libraryUrl = state.playlist.libraryUrl || root.location.origin;
+      renderPlaylistResult();
       const resources = await preflightPlaylistItem(state.playlist.currentItem, rows);
       setPlaylistAudio(resources.audioUrl);
       state.practice.looping = false;
@@ -486,11 +488,80 @@
         state.playlist.pendingAutostart = true;
         startPlaylistWhenReady();
       }
+      loadLyrics(state.playlist.currentItem.song_id);
     }
     function startPlaylistWhenReady() {
       if (!state.playlist.pendingAutostart || !state.playlist.ready || !state.timingReady) return;
       state.playlist.pendingAutostart = false;
       start();
+    }
+    async function persistPlaylistPreference() {
+      const previous = state.playlist.autoAdvance;
+      const enabled = playlistPreference.checked;
+      if (!enabled) cancelPlaylistCountdown('自动续玩已关闭。');
+      try {
+        const response = await root.fetch(playlistApiUrl('/api/playlists/preferences'), {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ auto_advance: enabled })
+        });
+        if (!response.ok) throw new Error(`保存自动续玩设置失败（HTTP ${response.status}）。`);
+        const preferences = await response.json();
+        state.playlist.autoAdvance = preferences.auto_advance === true;
+        playlistPreference.checked = state.playlist.autoAdvance;
+        renderPlaylistResult();
+        if (state.playlist.autoAdvance) schedulePlaylistCountdown();
+      } catch (error) {
+        state.playlist.autoAdvance = previous;
+        playlistPreference.checked = previous;
+        if (previous && state.done) schedulePlaylistCountdown();
+        playlistStatus.textContent = error.message;
+      }
+    }
+    async function advancePlaylist() {
+      const nextIndex = state.playlist.index + 1;
+      const item = state.playlist.items[nextIndex];
+      if (!state.playlist.active || !state.done || !item || state.playlist.switching) return;
+      cancelPlaylistCountdown();
+      state.playlist.switching = true;
+      renderPlaylistResult();
+      playlistStatus.textContent = '正在检查下一首的谱面和音频…';
+      let failure = '';
+      try {
+        const resources = await preflightPlaylistItem(item, state.playlist.rows);
+        state.playlist.ready = false;
+        const loaded = await loadChartText(resources.chartText, item.title || resources.row.title || '歌单曲目', resources.chartUrl);
+        if (!loaded) throw new Error('下一首谱面无法载入，请回到曲库检查资源。');
+        state.playlist.index = nextIndex;
+        state.playlist.currentItem = item;
+        state.playlist.ready = true;
+        state.practice.looping = false;
+        state.practice.stopAfterRound = false;
+        els.loop.checked = false;
+        els.loop.disabled = true;
+        setClipRange(0, state.chart.duration_ms);
+        setPlaylistAudio(resources.audioUrl);
+        setStartAvailability();
+        renderPlaylistResult();
+        loadLyrics(item.song_id);
+        state.playlist.pendingAutostart = true;
+        startPlaylistWhenReady();
+      } catch (error) {
+        failure = `下一首暂时无法播放：${error.message} 请回到曲库检查或移除该项目。`;
+        state.playlist.ready = Boolean(state.chart && state.ghost);
+        setStartAvailability();
+        setStatus(failure, 'error');
+        notice(failure, true);
+      } finally {
+        state.playlist.switching = false;
+        renderPlaylistResult();
+        if (failure) playlistStatus.textContent = failure;
+      }
+    }
+    function exitPlaylist() {
+      cancelPlaylistCountdown();
+      state.playlist.pendingAutostart = false;
+      const library = new URL(state.playlist.libraryUrl, root.location?.href || 'http://localhost/');
+      root.location.href = library.toString();
     }
     function formatScore(value) { return Math.round(value).toLocaleString(); }
     function signed(value) { return value == null ? '—' : `${value >= 0 ? '+' : ''}${Math.round(value)} ms`; }
