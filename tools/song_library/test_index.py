@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.song_library.index import scan_root
 from tools.song_library.store import LibraryStore
@@ -36,6 +37,25 @@ CircleSize:4
 
 
 class SongLibraryIndexTests(unittest.TestCase):
+    def test_default_library_discovers_bundled_songs_until_roots_are_saved(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store_path = Path(temp) / "song-library.json"
+            with patch.dict("os.environ", {"MANIAFORGE_SONG_LIBRARY_FILE": str(store_path)}):
+                snapshot = LibraryStore().snapshot()
+                self.assertEqual(
+                    {row["title"] for row in snapshot["rows"]},
+                    {"Loop Study", "Paper Satellites"},
+                )
+                self.assertTrue(all(row["audio_exists"] for row in snapshot["rows"]))
+                self.assertEqual(
+                    snapshot["roots"],
+                    [{"path": str((REPO_ROOT / "tools/song_library/fixtures").resolve()), "exists": True}],
+                )
+
+                self.assertEqual(LibraryStore(store_path).snapshot()["roots"], [])
+                store_path.write_text('{"version": 1, "roots": []}\n', encoding="utf-8")
+                self.assertEqual(LibraryStore().snapshot(), {"roots": [], "rows": []})
+
     def test_groups_difficulties_and_rescan_tracks_moved_chart_and_audio(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

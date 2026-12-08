@@ -19,15 +19,21 @@ def _default_path() -> Path:
     return data_home / "maniaforge" / "song-library.json"
 
 
+_BUNDLED_SAMPLE_ROOT = Path(__file__).resolve().parent / "fixtures"
+
+
 class LibraryStore:
     """A small root list; chart metadata is freshly read from the source folders."""
 
     def __init__(self, path: str | Path | None = None) -> None:
+        self._use_bundled_samples = path is None
         self.path = Path(path).expanduser() if path is not None else _default_path()
         self._lock = threading.RLock()
 
     def _roots(self) -> list[str]:
         if not self.path.is_file():
+            if self._use_bundled_samples and _BUNDLED_SAMPLE_ROOT.is_dir():
+                return [str(_BUNDLED_SAMPLE_ROOT.resolve())]
             return []
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))

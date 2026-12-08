@@ -14,7 +14,7 @@ python3 tools/ghost_race/serve.py
 python3 tools/song_library/serve.py
 ```
 
-打开 <http://127.0.0.1:8768/>。选择具体谱面难度后可从曲库启动 Ghost Race；播放器默认地址为 <http://127.0.0.1:8765/>。如果播放器在其他地址运行，可用 `--player-url URL` 指定地址。`.osu` 谱面可直接游玩；`.sm` 和规范 JSON 会在启动时转换为 `.osu`。音频使用导入文件夹中的原始文件。
+打开 <http://127.0.0.1:8768/>。首次启动且曲库配置文件尚不存在时，曲库会自动索引 `tools/song_library/fixtures` 中的 Loop Study 与 Paper Satellites。添加自己的目录后，曲库会保存目录列表；可在“曲库目录”中继续添加或移除目录。选择具体谱面难度后可从曲库启动 Ghost Race；播放器默认地址为 <http://127.0.0.1:8765/>。如果播放器在其他地址运行，可用 `--player-url URL` 指定地址。`.osu` 谱面可直接游玩；`.sm` 和规范 JSON 会在启动时转换为 `.osu`。音频使用导入文件夹中的原始文件。
 
 ## 收藏和编排歌单
 
@@ -42,15 +42,27 @@ python3 tools/song_library/serve.py
 
 ## 原创示例素材与手动冒烟
 
-使用 Loop Study（`Four Lanes`）和 Paper Satellites（`Daybreak`）作为两首短曲。前者位于 `tools/section_practice/fixtures`，后者位于 `tools/song_library/fixtures/paper-satellites`。两首均为原创 CC0 素材，许可分别见 [Loop Study 素材说明](../section_practice/fixtures/LICENSE.txt) 和 [Paper Satellites 素材说明](fixtures/paper-satellites/LICENSE.txt)。下面的步骤会复制素材到临时目录，缺失资源检查不会改动仓库内的示例文件。
+使用 Loop Study（`Four Lanes`）和 Paper Satellites（`Daybreak`）作为两首短曲。两首均位于首次启动会扫描的 `tools/song_library/fixtures`，且为原创 CC0 素材，许可分别见 [Loop Study 素材说明](fixtures/loop-study/LICENSE.txt) 和 [Paper Satellites 素材说明](fixtures/paper-satellites/LICENSE.txt)。下面的步骤会将素材复制到临时目录，并使用独立的曲库与歌单数据文件。
 
-1. 在仓库根目录创建临时素材副本，并记录命令输出的临时目录路径：
+1. 在仓库根目录创建临时目录，复制两首示例曲，并将曲库目录记录指向副本：
 
    ```sh
    SMOKE_ROOT=$(mktemp -d)
-   cp -R tools/section_practice/fixtures "$SMOKE_ROOT/loop-study"
+   cp -R tools/song_library/fixtures/loop-study "$SMOKE_ROOT/loop-study"
    cp -R tools/song_library/fixtures/paper-satellites "$SMOKE_ROOT/paper-satellites"
-   printf '冒烟目录：%s\nLoop Study 目录：%s/loop-study\nPaper Satellites 目录：%s/paper-satellites\n' "$SMOKE_ROOT" "$SMOKE_ROOT" "$SMOKE_ROOT"
+   python3 - "$SMOKE_ROOT" <<'PY'
+   import json
+   import pathlib
+   import sys
+
+   root = pathlib.Path(sys.argv[1]).resolve()
+   roots = [str(root / "loop-study"), str(root / "paper-satellites")]
+   (root / "song-library.json").write_text(
+       json.dumps({"version": 1, "roots": roots}, indent=2) + "\n",
+       encoding="utf-8",
+   )
+   PY
+   printf '冒烟数据目录：%s\n' "$SMOKE_ROOT"
    ```
 
 2. 在第一个终端启动玩家。把步骤 1 输出的冒烟目录路径填到 `SMOKE_ROOT`，并在其他终端重复这项设置以使用同一个目录：
@@ -71,7 +83,7 @@ python3 tools/song_library/serve.py
    python3 tools/song_library/serve.py
    ```
 
-   打开 <http://127.0.0.1:8768/>，依次将步骤 1 输出的 Loop Study 和 Paper Satellites 目录路径填入“曲库目录”并点“添加目录”。
+   打开 <http://127.0.0.1:8768/>，确认曲库中显示 Loop Study 和 Paper Satellites。
 
 4. 在歌曲列表收藏 Loop Study 与 Paper Satellites。将“收藏”筛选设为“只看收藏”，确认列表只显示这两首，再切回“全部歌曲”。在歌单区创建歌单，输入新名称并点“创建”，然后重命名为 `我的短曲` 并点“重命名”。依次在歌曲列表选择 Loop Study 的 `Four Lanes`，点“将已选难度加入歌单”，再选择 Paper Satellites 的 `Daybreak` 并加入。点 Paper Satellites 项目的“上移”，确认列表顺序变为 Paper Satellites、Loop Study。
 

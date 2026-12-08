@@ -542,6 +542,7 @@
       }
       const first = playlistItemRow(items[0]);
       let firstResources;
+      let failedCount = 0;
       for (const item of items) {
         const row = playlistItemRow(item);
         try {
@@ -549,11 +550,16 @@
           if (sameChart(item, items[0])) firstResources = resources;
         } catch (error) {
           state.unavailablePlaylistCharts.add(playlistChartKey(item));
-          try { applySnapshot(await request('/api/rescan', { method: 'POST' })); } catch (_) {}
-          renderPlaylists();
-          throw error;
+          failedCount += 1;
+          continue;
         }
         state.unavailablePlaylistCharts.delete(playlistChartKey(item));
+      }
+      if (failedCount) {
+        opened.close();
+        renderPlaylists();
+        failureMessage = `${failedCount} 项歌单资源无法读取，请从缺失资源列表中移除后再启动。`;
+        return;
       }
       opened.location = playerTarget(first, firstResources.playerText, String(current.id));
       elements.playlistStatus.textContent = `正在启动「${current.name}」。`;
