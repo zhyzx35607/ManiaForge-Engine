@@ -4,6 +4,8 @@ const path = require('node:path');
 const GhostRace = require('../app.js');
 
 const root = path.resolve(__dirname, '../../..');
+assert.equal(GhostRace.resolveLyricsSongId('playlist-song', '?song_id=page-song'), 'playlist-song', 'playlist lyrics use the active song id');
+assert.equal(GhostRace.resolveLyricsSongId(undefined, '?song_id=page-song'), 'page-song', 'direct song playback keeps its URL song id');
 const chartText = fs.readFileSync(path.join(root, 'tools/difficulty_arranger/fixtures/phrase-chart.osu'), 'utf8');
 const replayText = fs.readFileSync(path.join(__dirname, '../fixtures/phrase-perfect.json'), 'utf8');
 const chart = GhostRace.parseOsu(chartText);

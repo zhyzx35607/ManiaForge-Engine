@@ -11,10 +11,18 @@ from pathlib import Path
 from tools.song_library.store import LibraryStore
 
 
+class ChineseArgumentParser(argparse.ArgumentParser):
+    def format_usage(self) -> str:
+        return super().format_usage().replace("usage: ", "用法：", 1)
+
+    def format_help(self) -> str:
+        return super().format_help().replace("usage: ", "用法：", 1)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ChineseArgumentParser(
         description=__doc__,
-        usage="用法：%(prog)s [选项] {scan} ...",
+        usage="%(prog)s [选项] {scan} ...",
         add_help=False,
     )
     parser._positionals.title = "位置参数"
@@ -24,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     scan = commands.add_parser(
         "scan",
         help="添加谱面目录并扫描曲库",
-        usage="用法：%(prog)s [选项] [目录 ...]",
+        usage="%(prog)s [选项] [目录 ...]",
         add_help=False,
     )
     scan._positionals.title = "位置参数"

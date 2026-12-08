@@ -74,7 +74,9 @@
       elements.lyricsPreview.append(item);
     }
     elements.lyricsLabel.textContent = record ? `${lines.length} 句` : '未导入';
-    elements.lyricsRemove.hidden = !record;
+    const hasSavedLyrics = Boolean(state.selected?.lyrics);
+    elements.lyricsRemove.hidden = !hasSavedLyrics;
+    elements.lyricsRemove.disabled = !hasSavedLyrics;
     if (!record) elements.lyricsStatus.textContent = '可选择 LRC 文件导入。歌词保存在本机设置中，不会修改谱面。';
   }
 
@@ -86,7 +88,7 @@
       const url = new URL('/api/lyrics', window.location.href);
       url.searchParams.set('song_id', row.song_id);
       const result = await request(url);
-      if (state.selected !== row) return;
+      if (state.selected !== row || state.pendingLrc !== null) return;
       row.lyrics = result.lyrics;
       renderLyrics(row.lyrics);
     } catch (error) {
@@ -335,6 +337,8 @@
     state.pendingLrc = null;
     elements.lyricsFile.value = '';
     elements.lyricsSave.disabled = true;
+    elements.lyricsRemove.hidden = true;
+    elements.lyricsRemove.disabled = true;
     elements.lyricsStatus.classList.remove('error');
     elements.empty.hidden = true;
     elements.details.hidden = false;
@@ -617,9 +621,11 @@
   elements.lyricsChoose.addEventListener('click', () => elements.lyricsFile.click());
   elements.lyricsFile.addEventListener('change', async () => {
     const file = elements.lyricsFile.files?.[0];
-    if (!file) return;
+    const row = state.selected;
+    if (!file || !row) return;
     try {
       const text = await file.text();
+      if (state.selected !== row) return;
       const lines = parseLrc(text);
       if (!lines.length) throw new Error('文件中没有有效的 LRC 时间标签和歌词。');
       state.pendingLrc = text;
@@ -628,6 +634,7 @@
       elements.lyricsStatus.textContent = `已读取 ${file.name}，共 ${lines.length} 句；点击“导入并保存”完成导入。`;
       elements.lyricsSave.disabled = false;
     } catch (error) {
+      if (state.selected !== row) return;
       state.pendingLrc = null;
       elements.lyricsLabel.textContent = '文件无效';
       elements.lyricsStatus.textContent = error.message;
@@ -653,6 +660,7 @@
       renderLyrics(row.lyrics);
       elements.lyricsStatus.textContent = `已导入并保存 ${parseLrc(row.lyrics.lrc_text).length} 句歌词。`;
     } catch (error) {
+      if (state.selected !== row) return;
       elements.lyricsStatus.textContent = error.message;
       elements.lyricsStatus.classList.add('error');
       elements.lyricsSave.disabled = false;
@@ -676,10 +684,11 @@
       elements.lyricsFile.value = '';
       elements.lyricsStatus.textContent = '已移除这首歌的同步歌词。';
     } catch (error) {
+      if (state.selected !== row) return;
       elements.lyricsStatus.textContent = error.message;
       elements.lyricsStatus.classList.add('error');
     } finally {
-      elements.lyricsRemove.disabled = false;
+      if (state.selected === row) elements.lyricsRemove.disabled = false;
     }
   });
   elements.audio.addEventListener('error', () => {

@@ -21,6 +21,10 @@
     return PRACTICE_RATES.reduce((nearest, option) => Math.abs(option - rate) < Math.abs(nearest - rate) ? option : nearest, 1);
   }
 
+  function resolveLyricsSongId(requestedSongId, search) {
+    return requestedSongId || new URLSearchParams(search || '').get('song_id') || '';
+  }
+
   function parseOsu(text) {
     const lines = String(text).replace(/^\uFEFF/, '').split(/\r?\n/);
     let section = '';
@@ -294,7 +298,7 @@
       audioUrl: playlistParams.get('audio') || '', autoAdvance: false, ready: false, loading: false,
       switching: false, countdownTimer: 0, countdownRemaining: 0
     };
-    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, lyrics: { songId: '', lines: [], offsetMs: 0, request: 0 }, playlist, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorPending: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
+    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, audioUrl: playlistParams.get('audio') || '', lyrics: { songId: '', lines: [], offsetMs: 0, request: 0 }, playlist, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorPending: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
     let audioCtx;
 
     const playlistPanel = doc.createElement('section');
@@ -386,6 +390,7 @@
     }
     function setPlaylistAudio(url) {
       state.playlist.audioUrl = url;
+      state.audioUrl = url;
       els.audio.pause();
       els.audio.muted = false;
       els.audio.src = url;
@@ -619,8 +624,8 @@
       els.lyricsOffsetControls.hidden = !state.paused;
       els.lyricsOffset.value = String(state.lyrics.offsetMs);
     }
-    async function loadLyrics() {
-      const songId = new URLSearchParams(root.location?.search || '').get('song_id') || '';
+    async function loadLyrics(requestedSongId) {
+      const songId = resolveLyricsSongId(requestedSongId, root.location?.search || '');
       const request = ++state.lyrics.request;
       state.lyrics.songId = songId;
       state.lyrics.lines = [];
@@ -731,9 +736,13 @@
       if (saved) restoreClip(saved, false);
       else renderSavedClips();
       els.loop.checked = state.practice.looping;
-      const hasAudio = state.chart.sourceUrl && state.chart.sourceUrl.includes('loop-study.osu');
-      if (hasAudio) {
+      const isSectionPracticeAudio = state.chart.sourceUrl && state.chart.sourceUrl.includes('loop-study.osu');
+      if (isSectionPracticeAudio) {
         els.audio.src = '/section-practice/fixtures/loop-study.wav';
+        els.audioRow.hidden = false;
+      } else if (state.audioUrl) {
+        els.audio.src = state.audioUrl;
+        els.audio.load();
         els.audioRow.hidden = false;
       } else {
         els.audio.pause();
@@ -1329,10 +1338,11 @@
       renderTimeline();
       draw();
     });
-    els.chartSelect.addEventListener('change', () => { state.fileReplay = null; els.chartFile.value = ''; loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text); });
+    els.chartSelect.addEventListener('change', () => { state.fileReplay = null; els.chartFile.value = ''; if (!state.playlist.active) state.audioUrl = ''; loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text); });
     els.chartFile.addEventListener('change', async () => {
       const file = els.chartFile.files[0]; if (!file) return;
       state.fileReplay = null;
+      if (!state.playlist.active) state.audioUrl = '';
       await loadChartText(await file.text(), file.name);
     });
     els.ghostSelect.addEventListener('change', () => { resetRace(); state.fileReplay = null; els.replayFile.value = ''; resolveGhost(); });
@@ -1420,5 +1430,5 @@
     return { state, start, hit, draw, updateMetrics };
   }
 
-  return { parseOsu, parseReplay, makeTarget, align, chartIdentity, resultCard, encodeChart, decodeChart, mount };
+  return { parseOsu, parseReplay, makeTarget, align, chartIdentity, resultCard, encodeChart, decodeChart, resolveLyricsSongId, mount };
 });

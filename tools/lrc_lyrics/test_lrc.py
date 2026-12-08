@@ -21,6 +21,9 @@ class LrcLyricsTest(unittest.TestCase):
                 {"time_ms": 3356, "text": "第二句"},
             ],
         )
+        repeated_cue = current_lyrics(rows, 2240)
+        self.assertEqual(repeated_cue["current"]["text"], "第一句")
+        self.assertEqual(repeated_cue["next"]["text"], "第二句")
 
     def test_current_and_next_follow_audio_time_and_offset(self) -> None:
         rows = parse_lrc("[00:01.00]第一句\n[00:02.00]第二句")
