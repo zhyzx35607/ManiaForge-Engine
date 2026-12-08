@@ -1,7 +1,24 @@
-# ManiaForge Personal Records
+# 个人记录
 
-Run `python3 tools/personal_records/serve.py` and open `http://127.0.0.1:8766/`. Start [Ghost Race](../ghost_race/README.md) separately to play; completed runs are added automatically to this dashboard.
+个人记录页按谱面查看本地成绩、速度和准确率变化。练习成绩会标记为“练习成绩”，并按练习类型、速度和判定方式分组，不会与正常成绩合并统计。较旧的 Ghost Race 成绩会依据本地判定方式识别为练习成绩，明确标记为正常成绩的记录则继续保留为正常成绩。
 
-Search charts by title, artist, difficulty, rate, or scoring mode. Select a chart group to see chronological accuracy, recent improvement, recent plays, and score personal bests. Playback rates and scoring modes have separate comparisons. Import compatible Ghost Race result JSON, then export a self-contained HTML progress card.
+## 启动
 
-The original **Evening Garden** warmup chart in `fixtures/` is dedicated under CC0 1.0. Records stay on this device in `$XDG_DATA_HOME/maniaforge/personal-records.json` (usually `~/.local/share/maniaforge/personal-records.json`). Set `MANIAFORGE_RECORDS_FILE` to use a different local JSON file. There are no accounts, online leaderboards, or chart downloads.
+在仓库根目录运行：
+
+```sh
+python3 tools/personal_records/serve.py
+```
+
+打开 <http://127.0.0.1:8766/>。启动 [Ghost Race 练习播放器](../ghost_race/README.md) 并完成一局后，成绩会自动写入本机记录。也可以从 JSON 文件导入成绩，并导出独立 HTML 成绩卡。
+
+验证记录兼容和分组：
+
+```sh
+python3 -m unittest tools.personal_records.test_store
+node tools/personal_records/tests/grouping.test.cjs
+```
+
+记录保存在 `$XDG_DATA_HOME/maniaforge/personal-records.json`，默认位置通常是 `~/.local/share/maniaforge/personal-records.json`。设置 `MANIAFORGE_RECORDS_FILE` 可以指定其他路径。
+
+仓库内原创的“晚风花园”热身谱面以 CC0 1.0 发布。此工具不需要账号，不提供线上排行榜，也不会下载谱面。

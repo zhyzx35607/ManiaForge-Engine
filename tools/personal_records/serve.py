@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve the local Personal Records dashboard and its JSON API."""
+"""启动本地个人记录页并提供成绩 API。"""
 
 from __future__ import annotations
 
@@ -31,12 +31,12 @@ class RecordsHandler(SimpleHTTPRequestHandler):
     def do_POST(self) -> None:
         route = urlsplit(self.path).path
         if route not in {"/api/import", "/api/results"}:
-            self._json_response(404, {"error": "Unknown API route."})
+            self._json_response(404, {"error": "未知的 API 路径。"})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > 2_000_000:
-                raise ValueError("Request body must be between 1 byte and 2 MB.")
+                raise ValueError("请求内容大小必须在 1 字节到 2 MB 之间。")
             body = json.loads(self.rfile.read(length))
             if route == "/api/import":
                 imported = import_plays(body.get("plays", []))
@@ -60,14 +60,20 @@ class RecordsHandler(SimpleHTTPRequestHandler):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default="127.0.0.1", help="bind address (default: loopback only)")
-    parser.add_argument("--port", type=int, default=8766, help="HTTP port (default: 8766)")
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        usage="用法：%(prog)s [--host 地址] [--port 端口]",
+        add_help=False,
+    )
+    parser._optionals.title = "选项"
+    parser.add_argument("-h", "--help", action="help", help="显示此帮助信息并退出")
+    parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认仅本机可访问）")
+    parser.add_argument("--port", type=int, default=8766, help="HTTP 端口（默认：8766）")
     args = parser.parse_args()
 
     server = ThreadingHTTPServer((args.host, args.port), partial(RecordsHandler))
-    print(f"ManiaForge Personal Records ready at http://{args.host}:{server.server_port}/")
-    print("Press Ctrl+C to stop.")
+    print(f"ManiaForge 个人记录页已启动：http://{args.host}:{server.server_port}/")
+    print("按 Ctrl+C 停止服务。")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
