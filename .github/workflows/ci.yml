@@ -18,6 +18,9 @@ jobs:
       - run: node tools/personal_records/tests/grouping.test.cjs
       - run: node tools/judgement_analysis/analysis.test.cjs
       - run: node tools/ghost_race/tests/judgement-ledger.test.cjs
+      - run: python tools/judgement_analysis/smoke.py
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
       - run: node tools/input_calibration/smoke.test.cjs
       - uses: actions/setup-python@v5
         with:

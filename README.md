@@ -48,11 +48,12 @@ python3 tools/section_practice/smoke.py
 node tools/personal_records/tests/grouping.test.cjs
 node tools/judgement_analysis/analysis.test.cjs
 node tools/ghost_race/tests/judgement-ledger.test.cjs
+python3 tools/judgement_analysis/smoke.py
 node tools/input_calibration/smoke.test.cjs
 node tools/input_calibration/flow_smoke.test.cjs
 ```
 
-`tools/section_practice/smoke.py` 使用 Playwright 和 Chromium 验证真实播放器，需要先安装 `playwright` Python 包和浏览器；CI 会自动配置这两项。
+`tools/section_practice/smoke.py` 与 `tools/judgement_analysis/smoke.py` 使用 Playwright 和 Chromium 验证真实播放器，需要先安装 `playwright` Python 包和浏览器；CI 会自动配置这两项。逐键分析冒烟会实际演奏原创 CC0 短谱，检查提前、滞后、漏击、偏移设置、逐轨道统计和建议片段入口。
 
 ## 工作区导航
 
