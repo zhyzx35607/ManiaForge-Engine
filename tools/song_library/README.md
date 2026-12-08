@@ -26,6 +26,20 @@ python3 tools/song_library/serve.py
 
 收藏、歌单和自动继续设置保存在本机。默认数据文件位于 `$XDG_DATA_HOME/maniaforge/playlists.json`；未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/maniaforge/playlists.json`。可通过 `MANIAFORGE_PLAYLISTS_FILE` 指定其他文件。曲库目录记录单独保存在 ManiaForge 本地数据目录中，也可用 `MANIAFORGE_SONG_LIBRARY_FILE` 指定文件。
 
+## 导入 LRC、预览与定位
+
+在曲库添加歌曲所在目录并选中歌曲，在详情中的“同步歌词（LRC）”区域选择 `.lrc` 文件。预览时间标签和歌词后点“导入并保存”。再次选择歌曲时会读取已保存的歌词；点“移除歌词”可删除该歌曲的歌词设置。游玩时从 Ghost Race 打开此曲并勾选“显示歌词”，画面会显示当前句和下一句。按暂停键后可在暂停菜单中用毫秒数调节“歌词提前 / 延后”，点“保存偏移”后再打开曲目仍会保留设置。偏移保存在本机歌曲设置中。
+
+原创演示曲“窗沿的晨光”位于 `tools/lrc_lyrics/fixtures`，包括 `skyline-demo.osu`、`skyline-demo.wav` 和 `skyline-demo.lrc`，许可见该目录的 [素材说明](../lrc_lyrics/fixtures/LICENSE.txt)。偏移为 0 时，在音频时间 00:02、00:06、00:12 可分别核对以下当前句和下一句。
+
+| 音频时间 | 当前句 | 下一句 |
+| --- | --- | --- |
+| 00:02 | 晨光顺着窗沿醒来 | 指尖敲亮一颗节拍 |
+| 00:06 | 指尖敲亮一颗节拍 | 晨光顺着窗沿醒来 |
+| 00:12 | 星光沿着掌心盛开 | 我们向着天边继续走 |
+
+2026-12-08 的本机操作记录通过曲库 HTTP 服务实际完成，使用临时数据文件并在结束后清理。服务索引 `tools/lrc_lyrics/fixtures` 后找到“窗沿的晨光”，从配套 LRC 文件读取文本并经 `POST /api/lyrics` 导入，随后 `GET /api/lyrics?song_id=…` 读回内容与 `offset_ms: 0`。读取的时间标签按音频时间定位得到上表三组句子。再经 `POST /api/lyrics` 保存 `offset_ms: 500`，重新读取仍为 `500`，在 00:04.2 定位时当前句为“晨光顺着窗沿醒来”。最后经 `DELETE /api/lyrics` 移除歌词，再次 GET 返回 `lyrics: null`。这条记录验证了本机 HTTP 导入、读取、歌曲级偏移保存和移除流程；播放画面的键盘操作应按前述步骤在浏览器中完成。
+
 ## 原创示例素材与手动冒烟
 
 使用 Loop Study（`Four Lanes`）和 Paper Satellites（`Daybreak`）作为两首短曲。前者位于 `tools/section_practice/fixtures`，后者位于 `tools/song_library/fixtures/paper-satellites`。两首均为原创 CC0 素材，许可分别见 [Loop Study 素材说明](../section_practice/fixtures/LICENSE.txt) 和 [Paper Satellites 素材说明](fixtures/paper-satellites/LICENSE.txt)。下面的步骤会复制素材到临时目录，缺失资源检查不会改动仓库内的示例文件。

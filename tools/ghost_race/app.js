@@ -1095,7 +1095,11 @@
       if (state.clock >= state.practice.startMs && !state.practice.audioStarted && !els.audioRow.hidden) {
         state.practice.audioStarted = true;
         state.practice.audioAnchorPending = true;
-        const audioStartSeconds = state.practice.startMs / 1000;
+        const audioStartSeconds = practiceClock.audioTimeAtChartMs(
+          state.practice.startMs,
+          (state.chart.origin_ms || 0) / 1000,
+          0
+        );
         els.audio.currentTime = audioStartSeconds;
         anchorAudio(state.practice.startMs, audioStartSeconds);
         state.clock = state.practice.startMs;
@@ -1373,7 +1377,7 @@
         if (state.running && state.paused && !els.audioRow.hidden) {
           const audioSeconds = state.practice.audioStarted
             ? practiceClock.audioTimeAtChartMs(position, state.practice.audioAnchorSeconds, state.practice.audioAnchorChartMs)
-            : position / 1000;
+            : practiceClock.audioTimeAtChartMs(position, (state.chart.origin_ms || 0) / 1000, 0);
           state.practice.audioStarted = true;
           state.practice.audioAnchorPending = true;
           anchorAudio(position, audioSeconds);

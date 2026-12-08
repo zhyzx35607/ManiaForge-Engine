@@ -22,6 +22,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from tools.song_library.store import LibraryStore  # noqa: E402
 from tools.lrc_lyrics.store import LyricsStore  # noqa: E402
+from tools.lrc_lyrics.parser import parse_lrc  # noqa: E402
 from tools.playlists.store import PlaylistStore  # noqa: E402
 
 
@@ -144,7 +145,7 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
         request = urlsplit(self.path)
         if request.path == "/api/lyrics":
             try:
-                self._json(200, {"lyrics": self.lyrics_store.get(self._query_song_id())})
+                self._json(200, self._lyrics_payload(self.lyrics_store.get(self._query_song_id())))
             except (OSError, ValueError) as error:
                 self._json(400, {"error": str(error)})
             return
@@ -349,7 +350,7 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
                         raise ValueError("这首歌尚未导入歌词") from error
                 else:
                     lyrics = self.lyrics_store.save(body.get("song_id"), body.get("lrc_text"))
-                self._json(200, {"lyrics": lyrics})
+                self._json(200, self._lyrics_payload(lyrics))
                 return
             else:
                 snapshot = self.library_store.rescan()
@@ -432,16 +433,29 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
             raise ValueError("必须提供唯一的 song_id")
         return values[0]
 
+    @staticmethod
+    def _lyrics_payload(lyrics: dict | None) -> dict:
+        lines = parse_lrc(lyrics["lrc_text"]) if lyrics else []
+        return {"lyrics": lyrics, "lines": lines}
+
     def log_message(self, format: str, *args: object) -> None:
         # Keep chart folder paths out of normal request logs.
         if not self.path.startswith("/api/audio?") and not self.path.startswith("/api/chart?"):
             super().log_message(format, *args)
 
 
+class ChineseArgumentParser(argparse.ArgumentParser):
+    def format_usage(self) -> str:
+        return super().format_usage().replace("usage: ", "用法：", 1)
+
+    def format_help(self) -> str:
+        return super().format_help().replace("usage: ", "用法：", 1)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ChineseArgumentParser(
         description="启动本机曲库浏览器，管理谱面和同步歌词。",
-        usage="用法：%(prog)s [--port 端口] [--player-url 地址]",
+        usage="%(prog)s [--port 端口] [--player-url 地址]",
         add_help=False,
     )
     parser._optionals.title = "选项"

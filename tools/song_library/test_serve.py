@@ -126,7 +126,13 @@ class SongLibraryServeTests(unittest.TestCase):
         self.assertEqual(saved, {"lrc_text": lrc_text, "offset_ms": 0})
 
         with self.call(f"/api/lyrics?song_id={quote(song_id)}") as response:
-            self.assertEqual(json.load(response)["lyrics"], saved)
+            payload = json.load(response)
+        self.assertEqual(payload["lyrics"], saved)
+        self.assertEqual(payload["lines"], [
+            {"time_ms": 1200, "text": "第一句"},
+            {"time_ms": 2500, "text": "第二句"},
+            {"time_ms": 3000, "text": "第二句"},
+        ])
 
         with self.call("/api/lyrics", method="POST", value={"song_id": song_id, "offset_ms": -350}, headers={"Content-Type": "application/json"}) as response:
             adjusted = json.load(response)["lyrics"]
