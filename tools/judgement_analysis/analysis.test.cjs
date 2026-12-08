@@ -18,6 +18,7 @@ CircleSize: 2
 64,192,1600,1,0
 `;
 const chart = GhostRace.parseOsu(chartText);
+assert.equal(chart.duration_ms, 601, '谱面播放区间包含最后一音符，避免结算前被片段边界排除');
 const alignment = GhostRace.align(chart, { events: [
   { time_ms: -30, column: 0, action: 'down' },
   { time_ms: 365, column: 1, action: 'down' }

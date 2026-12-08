@@ -72,7 +72,7 @@
       creator: metadata.creator,
       difficulty: metadata.version || 'Mania',
       origin_ms: origin,
-      duration_ms: Math.max(...objects.map(object => object.end_time_ms)),
+      duration_ms: Math.max(...objects.map(object => object.end_time_ms)) + 1,
       objects
     };
   }

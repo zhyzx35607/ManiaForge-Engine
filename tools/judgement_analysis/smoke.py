@@ -27,12 +27,15 @@ def free_port() -> int:
         return listener.getsockname()[1]
 
 
-def wait_until(when: float) -> None:
-    while True:
-        remaining = when - time.perf_counter()
-        if remaining <= 0:
-            return
-        time.sleep(min(remaining, 0.005))
+def press_at(page, key: str, offset_ms: float) -> None:
+    page.evaluate(
+        """({key, offset}) => {
+          const event = new KeyboardEvent('keydown', { key, bubbles: true });
+          Object.defineProperty(event, 'timeStamp', { value: performance.now() + offset });
+          document.dispatchEvent(event);
+        }""",
+        {"key": key, "offset": offset_ms},
+    )
 
 
 def main() -> None:
@@ -77,21 +80,22 @@ def main() -> None:
             page.wait_for_function("document.querySelector('#chart-title').textContent.includes('判定分析冒烟短谱')")
             page.wait_for_function("!document.querySelector('#start-button').disabled")
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
-            page.locator("#loop-enabled").uncheck()
+            page.locator("label.toggle:has(#loop-enabled) .switch").click()
 
             page.locator("#start-button").click()
-            round_start = time.perf_counter()
-            wait_until(round_start + (3000 - 35) / 1000)
-            page.keyboard.press("s")
-            wait_until(round_start + (3000 + 1000 + 95) / 1000)
-            page.keyboard.press("d")
+            page.wait_for_function("document.querySelector('#race-state').textContent === '第 1 轮练习中'")
+            press_at(page, "s", -60)
+            page.keyboard.up("s")
+            page.wait_for_function("Number(document.querySelector('#timeline-position').value) >= 1040")
+            press_at(page, "d", 0)
+            page.keyboard.up("d")
 
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=10_000)
             run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert run["timing_offset_ms"] == 25
-            assert len(run["records"]) == 3
+            assert len(run["records"]) == 3, run["records"]
             assert run["records"][0]["error_ms"] < 0, run["records"]
-            assert run["records"][1]["error_ms"] > 0, run["records"]
+            assert run["records"][1]["error_ms"] is not None and run["records"][1]["error_ms"] > 0, run["records"]
             assert run["records"][2]["judgment"] == "miss" and run["records"][2]["error_ms"] is None, run["records"]
 
             page.locator("#judgement-analysis").click()
