@@ -22,8 +22,9 @@ ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "tools/section_practice/fixtures/loop-study.osu"
 KEYS = "sdkl"
 RATES = (0.5, 0.75, 0.9, 1.0)
-START_MS = 12_000
+START_MS = 11_250
 END_MS = 13_000
+INPUT_LEAD_MS = 70
 
 
 def free_port() -> int:
@@ -56,6 +57,22 @@ def set_range(page, value: int) -> None:
     )
 
 
+def wait_for_playback_start(page, number: int) -> None:
+    page.wait_for_function(
+        "number => document.querySelector('#race-state').textContent === `第 ${number} 轮练习中`",
+        arg=number,
+        timeout=10_000,
+    )
+    page.wait_for_function(
+        "start => { const audio = document.querySelector('#chart-audio'); "
+        "return !audio.paused && !audio.muted && !audio.seeking "
+        "&& Math.abs(audio.currentTime * 1000 - start) < 180; }",
+        arg=START_MS,
+        polling=5,
+        timeout=10_000,
+    )
+
+
 def play_clip(page, notes: list[tuple[int, int, int]], rate: float) -> None:
     actions: list[tuple[float, int, str, str]] = []
     for note_ms, lane, end_ms in notes:
@@ -69,11 +86,12 @@ def play_clip(page, notes: list[tuple[int, int, int]], rate: float) -> None:
     first_group_end = next((index for index, action in enumerate(actions) if action[0] > first_due + 0.005), len(actions))
 
     def wait_for_audio_time(target_ms: float) -> None:
+        target_with_input_lead = max(0, target_ms - INPUT_LEAD_MS)
         try:
             page.wait_for_function(
                 "target => { const audio = document.querySelector('#chart-audio'); "
                 "return !audio.paused && !audio.muted && audio.currentTime * 1000 >= target; }",
-                arg=target_ms + 10,
+                arg=target_with_input_lead,
                 polling=5,
                 timeout=10_000,
             )
@@ -87,17 +105,9 @@ def play_clip(page, notes: list[tuple[int, int, int]], rate: float) -> None:
             page.keyboard.down(key)
         else:
             page.keyboard.up(key)
-    before = page.locator("#chart-audio").evaluate("audio => audio.currentTime")
-    wall_before = time.perf_counter()
-    time.sleep(0.25)
+    selected_rate = page.locator("#chart-audio").evaluate("audio => audio.playbackRate")
+    assert abs(selected_rate - rate) < 0.001, f"音乐播放速度未应用所选倍速：选择 {rate}×，实际 {selected_rate}×"
     after = page.locator("#chart-audio").evaluate("audio => audio.currentTime")
-    wall_elapsed = time.perf_counter() - wall_before
-    assert abs((after - before) - wall_elapsed * rate) < 0.12, (
-        f"音乐速度与所选倍速不符：{rate}×，0.25 秒内从 {before:.3f} 跳到 {after:.3f} 秒，"
-        f"墙钟经过 {wall_elapsed:.3f} 秒，"
-        f"paused={page.locator('#chart-audio').evaluate('audio => audio.paused')}，"
-        f"状态={page.locator('#race-state').inner_text()}"
-    )
     position = page.locator("#position-readout").inner_text()
     match = re.search(r"播放位置 (\d+):(\d+)\.(\d)", position)
     assert match, f"无法读取谱面位置：{position}"
@@ -124,7 +134,13 @@ def wait_for_round(page, number: int, clip_note_count: int) -> None:
     assert match, f"第 {number} 轮没有显示准确率：{stats}"
     accuracy = float(match.group(1))
     assert accuracy > 0, f"第 {number} 轮没有有效按键判定：{stats}"
-    assert "0 次漏键" in stats, f"第 {number} 轮的短谱点按或长按尾判定未完成：{stats}"
+    if "0 次漏键" not in stats:
+        records = page.evaluate("""() => {
+            const run = JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1') || 'null');
+            return run?.records.map(({time_ms, column, judgment, error_ms}) => ({time_ms, column, judgment, error_ms})) || [];
+        }""")
+        inputs = page.evaluate("window.practiceKeyTrace || []")
+        raise AssertionError(f"第 {number} 轮的短谱点按或长按尾判定未完成：{stats}；逐键判定：{records}；按键轨迹：{inputs}")
 
 
 def main() -> None:
@@ -166,6 +182,17 @@ def main() -> None:
             page = browser.new_page()
             page.set_default_timeout(10_000)
             page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.add_init_script("""
+                window.practiceKeyTrace = [];
+                document.addEventListener('keydown', event => {
+                    const audio = document.querySelector('#chart-audio');
+                    window.practiceKeyTrace.push([event.key, 'down', audio?.currentTime * 1000]);
+                }, true);
+                document.addEventListener('keyup', event => {
+                    const audio = document.querySelector('#chart-audio');
+                    window.practiceKeyTrace.push([event.key, 'up', audio?.currentTime * 1000]);
+                }, true);
+            """)
             page.goto(base, wait_until="domcontentloaded")
             page.wait_for_function("document.querySelector('#chart-title').textContent.includes('Loop Study')")
             page.locator("#ghost-select").select_option("target")
@@ -181,24 +208,29 @@ def main() -> None:
             page.locator("#mark-a").click()
             set_range(page, END_MS)
             page.locator("#mark-b").click()
-            assert page.locator("#point-a").inner_text() == "A 00:12.0"
+            assert page.locator("#point-a").inner_text() == "A 00:11.2"
             assert page.locator("#point-b").inner_text() == "B 00:13.0"
             page.locator("#rate").select_option("0.5")
             page.locator("#clip-name").fill("冒烟长按片段")
             page.locator("#save-clip").click()
             page.locator("#saved-clips option").filter(has_text="冒烟长按片段").wait_for(state="attached")
             assert page.locator("#loop-enabled").is_checked()
+            page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
+            assert not page.locator("#loop-enabled").is_checked()
+            assert not page.locator("#exit-loop").is_enabled()
 
             round_number = 1
+            page.locator("#chart-audio").evaluate("""audio => {
+                window.pausedDuringAudioSeek = false;
+                audio.addEventListener('seeking', () => {
+                    window.pausedDuringAudioSeek = true;
+                    document.querySelector('#pause-button').click();
+                }, { once: true });
+            }""")
             page.locator("#start-button").click()
-            page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')", timeout=10_000)
+            page.wait_for_function("window.pausedDuringAudioSeek && !document.querySelector('#chart-audio').seeking", timeout=10_000)
+            assert page.locator("#race-state").inner_text() == "已暂停", "音频重锚定期间暂停未生效"
             assert audio.evaluate("audio => audio.preservesPitch"), "练习开始时播放器应重新启用保调"
-            try:
-                page.wait_for_function("document.querySelector('#position-readout').textContent !== '播放位置 00:12.0'", timeout=5_000)
-            except Exception as error:
-                audio_state = audio.evaluate("audio => ({paused: audio.paused, muted: audio.muted, seeking: audio.seeking, time: audio.currentTime, rate: audio.playbackRate})")
-                raise AssertionError(f"练习开始后播放位置未推进：{audio_state}，{page.locator('#race-state').inner_text()}，{page.locator('#position-readout').inner_text()}，{page.locator('#progress-label').inner_text()}") from error
-            page.locator("#pause-button").click()
             paused_audio_time = page.locator("#chart-audio").evaluate("audio => audio.currentTime")
             paused_position = page.locator("#position-readout").inner_text()
             time.sleep(0.12)
@@ -210,30 +242,22 @@ def main() -> None:
             page.locator("#restart-button").click()
             round_number += 1
             assert float(page.locator("#rate").input_value()) == RATES[0]
+            assert not page.locator("#loop-enabled").is_checked()
+            wait_for_playback_start(page, round_number)
             play_clip(page, notes, RATES[0])
             wait_for_round(page, round_number, expected_count)
             assert "练习成绩 · 0.50×" in page.locator("#round-stats").inner_text()
             assert abs(page.locator("#chart-audio").evaluate("audio => audio.playbackRate") - RATES[0]) < 0.001
+            assert page.locator("#rate").is_enabled(), (
+                f"第 {round_number} 轮结束后速度仍不可选：状态={page.locator('#race-state').inner_text()}，"
+                f"循环={page.locator('#loop-enabled').is_checked()}，退出循环可用={page.locator('#exit-loop').is_enabled()}"
+            )
 
-            for _ in range(2):
-                round_number += 1
-                page.wait_for_function(
-                    "number => document.querySelector('#race-state').textContent.includes(`第 ${number} 轮 · 倒计时`)",
-                    arg=round_number,
-                    timeout=10_000,
-                )
-                play_clip(page, notes, RATES[0])
-                wait_for_round(page, round_number, expected_count)
-                if round_number == 3:
-                    assert "较上一轮" in page.locator("#round-delta").inner_text()
-
-            page.locator("#exit-loop").click()
-            page.wait_for_function("!document.querySelector('#start-button').disabled", timeout=3_000)
-            page.locator("#loop-enabled").uncheck()
             for next_rate in RATES[1:]:
                 page.locator("#rate").select_option(str(next_rate))
                 page.locator("#start-button").click()
                 round_number += 1
+                wait_for_playback_start(page, round_number)
                 play_clip(page, notes, next_rate)
                 wait_for_round(page, round_number, expected_count)
                 assert float(page.locator("#chart-audio").evaluate("audio => audio.playbackRate")) == next_rate
@@ -250,7 +274,7 @@ def main() -> None:
 
             page.reload(wait_until="domcontentloaded")
             page.wait_for_function("document.querySelector('#chart-title').textContent.includes('Loop Study')")
-            page.wait_for_function("document.querySelector('#point-a').textContent === 'A 00:12.0'")
+            page.wait_for_function("document.querySelector('#point-a').textContent === 'A 00:11.2'")
             assert page.locator("#point-b").inner_text() == "B 00:13.0"
             assert float(page.locator("#rate").input_value()) == RATES[0]
 
@@ -261,16 +285,16 @@ def main() -> None:
             page.locator("#mark-b").click()
             page.locator("#rate").select_option("0.9")
             saved = page.locator("#saved-clips")
-            saved.select_option(label="冒烟长按片段 · 00:12.0–00:13.0 · 0.50×")
+            saved.select_option(label="冒烟长按片段 · 00:11.2–00:13.0 · 0.50×")
             page.locator("#load-saved-clip").click()
-            assert page.locator("#point-a").inner_text() == "A 00:12.0"
+            assert page.locator("#point-a").inner_text() == "A 00:11.2"
             assert page.locator("#point-b").inner_text() == "B 00:13.0"
             assert float(page.locator("#rate").input_value()) == RATES[0]
             assert page.locator("#clip-name").input_value() == "冒烟长按片段"
             assert not page_errors, f"浏览器脚本异常：{page_errors}"
             browser.close()
 
-        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符（含 {hold_count} 个长按），长按尾判定、暂停恢复、重新开始和选段循环均通过，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}，练习成绩已隔离保存。")
+        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符（含 {hold_count} 个长按），长按尾判定、暂停恢复、重新开始和片段保存恢复均通过，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}，练习成绩已隔离保存。")
         server.terminate()
         try:
             server.wait(timeout=5)

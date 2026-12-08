@@ -992,7 +992,7 @@
       anchorAudio(chartMs, audioSeconds);
       state.practice.audioAnchorPending = false;
       els.audio.muted = false;
-      if (els.audio.paused) els.audio.play().catch(() => {});
+      if (els.audio.paused && !state.paused) els.audio.play().catch(() => {});
       state.lastFrame = root.performance?.now?.() ?? state.lastFrame;
       renderTimeline();
       draw();
