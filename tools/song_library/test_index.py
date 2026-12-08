@@ -77,8 +77,8 @@ class SongLibraryIndexTests(unittest.TestCase):
             )
             self.assertIn("Paper Lanterns — Factory", result.stdout)
             self.assertIn("Amber Sky — Factory", result.stdout)
-            self.assertIn("Easy · 4K · Mapper", result.stdout)
-            self.assertIn("Hard · 4K · Mapper", result.stdout)
+            self.assertIn("Easy · 4K · 谱师：Mapper", result.stdout)
+            self.assertIn("Hard · 4K · 谱师：Mapper", result.stdout)
             self.assertEqual(result.stdout.count("Paper Lanterns — Factory"), 1)
             self.assertEqual(
                 json.loads(store_path.read_text(encoding="utf-8"))["roots"],
@@ -166,8 +166,8 @@ class SongLibraryIndexTests(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            self.assertIn("Notice: Unreadable chart:", result.stdout)
-            self.assertIn("Notice: No audio filename", result.stdout)
+            self.assertIn("提示：Unreadable chart:", result.stdout)
+            self.assertIn("提示：No audio filename", result.stdout)
 
     def test_fractional_key_count_is_reported_as_unreadable(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
