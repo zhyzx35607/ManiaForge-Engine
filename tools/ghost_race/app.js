@@ -285,11 +285,213 @@
     const ctx = els.stage.getContext('2d');
     const sectionPractice = root.SectionPractice || (typeof require === 'function' ? require('../section_practice/state.js') : null);
     const practiceClock = root.PracticeSpeedClock || (typeof require === 'function' ? require('../practice_speed/clock.js') : null);
-    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, lyrics: { songId: '', lines: [], offsetMs: 0, request: 0 }, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorPending: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
+    const playlistParams = new URLSearchParams(root.location?.search || '');
+    const playlistId = playlistParams.get('playlist_id') || '';
+    const playlistIndex = Number(playlistParams.get('playlist_index'));
+    const playlist = {
+      active: Boolean(playlistId), id: playlistId, index: Number.isInteger(playlistIndex) && playlistIndex >= 0 ? playlistIndex : 0,
+      libraryUrl: playlistParams.get('library_url') || '', items: [], rows: [], currentItem: null,
+      audioUrl: playlistParams.get('audio') || '', autoAdvance: false, ready: false, loading: false,
+      switching: false, countdownTimer: 0, countdownRemaining: 0
+    };
+    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, lyrics: { songId: '', lines: [], offsetMs: 0, request: 0 }, playlist, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorPending: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
     let audioCtx;
+
+    const playlistPanel = doc.createElement('section');
+    playlistPanel.className = 'playlist-round-result';
+    playlistPanel.hidden = true;
+    playlistPanel.setAttribute('aria-live', 'polite');
+    const playlistProgress = doc.createElement('p');
+    const playlistStatus = doc.createElement('p');
+    const playlistPreferenceLabel = doc.createElement('label');
+    playlistPreferenceLabel.className = 'playlist-auto-advance';
+    const playlistPreference = doc.createElement('input');
+    playlistPreference.type = 'checkbox';
+    playlistPreference.checked = false;
+    playlistPreferenceLabel.append(playlistPreference, doc.createTextNode('完成后 5 秒倒计时自动续玩'));
+    const playlistActions = doc.createElement('div');
+    playlistActions.className = 'round-actions';
+    const playlistNext = doc.createElement('button');
+    playlistNext.type = 'button';
+    const playlistExit = doc.createElement('button');
+    playlistExit.type = 'button';
+    const playlistCancel = doc.createElement('button');
+    playlistCancel.type = 'button';
+    playlistCancel.hidden = true;
+    playlistActions.append(playlistNext, playlistExit, playlistCancel);
+    playlistPanel.append(playlistProgress, playlistPreferenceLabel, playlistStatus, playlistActions);
+    doc.getElementById('round-result')?.appendChild(playlistPanel);
 
     function notice(message = '', isError = false) { els.notice.textContent = message; els.notice.style.color = isError ? 'var(--red)' : 'var(--amber)'; }
     function setStatus(message, kind = '') { els.ghostStatus.textContent = message; els.ghostStatus.className = `status ${kind}`; }
+    function playlistApiUrl(path) {
+      const library = new URL(state.playlist.libraryUrl, root.location?.href || 'http://localhost/');
+      if (!['http:', 'https:'].includes(library.protocol)) throw new Error('歌库地址无效，无法读取歌单资源。');
+      return new URL(path, library.origin).toString();
+    }
+    function playlistAssetUrl(endpoint, path, chartIndex) {
+      const url = new URL(playlistApiUrl(endpoint));
+      url.searchParams.set('path', path);
+      if (Number.isInteger(chartIndex)) url.searchParams.set('chart_index', String(chartIndex));
+      return url.toString();
+    }
+    async function responseJson(url, message) {
+      const response = await root.fetch(url, { cache: 'no-store' });
+      if (!response.ok) throw new Error(`${message}（HTTP ${response.status}）。`);
+      return response.json();
+    }
+    function playlistRowFor(item, rows) {
+      return rows.find(row => row.chart_path === item.chart_path && (row.chart_index ?? null) === (item.chart_index ?? null));
+    }
+    function probePlaylistAudio(url) {
+      if (els.audio.canPlayType && typeof doc.createElement('audio').load !== 'function') return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const probe = doc.createElement('audio');
+        let settled = false;
+        const finishProbe = error => {
+          if (settled) return;
+          settled = true;
+          root.clearTimeout(timeout);
+          probe.removeAttribute('src');
+          probe.load();
+          if (error) reject(error);
+          else resolve();
+        };
+        const timeout = root.setTimeout(() => finishProbe(new Error('音频无法在播放器中解码，请检查音频文件。')), 15000);
+        probe.preload = 'metadata';
+        probe.addEventListener('loadedmetadata', () => finishProbe(), { once: true });
+        probe.addEventListener('error', () => finishProbe(new Error('音频无法在播放器中解码，请检查音频文件。')), { once: true });
+        probe.src = url;
+        probe.load();
+        if (probe.readyState >= 1) finishProbe();
+      });
+    }
+    async function preflightPlaylistItem(item, rows) {
+      const row = playlistRowFor(item, rows);
+      if (!row || !row.audio_exists || !row.audio_path) throw new Error(`${item.title || '歌曲'} — ${item.difficulty || '未命名难度'} 缺少谱面或音频资源。`);
+      const chartUrl = playlistAssetUrl('/api/chart', row.chart_path, row.chart_index);
+      const audioUrl = playlistAssetUrl('/api/audio', row.audio_path);
+      const [chartResponse, audioResponse] = await Promise.all([
+        root.fetch(chartUrl, { cache: 'no-store' }),
+        root.fetch(audioUrl, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' })
+      ]);
+      if (!chartResponse.ok) throw new Error(`${item.title || '歌曲'} — ${item.difficulty || '未命名难度'} 的谱面资源不可用。`);
+      if (!audioResponse.ok) throw new Error(`${item.title || '歌曲'} — ${item.difficulty || '未命名难度'} 的音频资源不可用。`);
+      const chartText = await chartResponse.text();
+      const parsed = parseOsu(chartText);
+      const target = makeTarget(parsed);
+      if (target.keys !== parsed.keys || !target.events.some(event => event.action === 'down')) throw new Error(`${item.title || '歌曲'} 的谱面无法开始游玩。`);
+      await probePlaylistAudio(audioUrl);
+      return { row, chartText, chartUrl, audioUrl };
+    }
+    function setPlaylistAudio(url) {
+      state.playlist.audioUrl = url;
+      els.audio.pause();
+      els.audio.muted = false;
+      els.audio.src = url;
+      els.audio.load();
+      els.audioRow.hidden = false;
+    }
+    function setStartAvailability() {
+      if (state.playlist.active && !state.playlist.ready) {
+        els.start.disabled = true;
+        return;
+      }
+      els.start.disabled = !state.chart || !state.ghost || state.running;
+    }
+    function playlistNextItem(items = state.playlist.items) {
+      return items[state.playlist.index + 1] || null;
+    }
+    function cancelPlaylistCountdown(message = '') {
+      if (state.playlist.countdownTimer) root.clearTimeout(state.playlist.countdownTimer);
+      state.playlist.countdownTimer = 0;
+      state.playlist.countdownRemaining = 0;
+      playlistCancel.hidden = true;
+      if (message) playlistStatus.textContent = message;
+    }
+    function renderPlaylistResult() {
+      if (!state.playlist.active || !state.playlist.currentItem) {
+        playlistPanel.hidden = true;
+        return;
+      }
+      playlistPanel.hidden = false;
+      const item = state.playlist.currentItem;
+      const title = item.title || state.chart?.title || '歌曲';
+      const difficulty = item.difficulty || state.chart?.difficulty || '';
+      playlistProgress.textContent = `歌单进度 ${state.playlist.index + 1} / ${state.playlist.items.length} · ${title}${difficulty ? ` · ${difficulty}` : ''}`;
+      playlistNext.textContent = '播放下一首';
+      playlistNext.disabled = !playlistNextItem() || state.playlist.switching;
+      playlistExit.textContent = '退出歌单';
+      playlistExit.disabled = state.playlist.switching;
+      playlistCancel.textContent = '取消倒计时';
+      if (!playlistNextItem()) {
+        cancelPlaylistCountdown('已到歌单末尾。');
+      } else if (!state.playlist.countdownTimer && !state.playlist.switching) {
+        playlistStatus.textContent = state.playlist.autoAdvance ? '自动续玩已开启。' : '自动续玩已关闭，可手动播放下一首。';
+      }
+    }
+    function schedulePlaylistCountdown() {
+      if (!state.playlist.active || !state.playlist.autoAdvance || !playlistNextItem()) return;
+      cancelPlaylistCountdown();
+      state.playlist.countdownRemaining = 5;
+      playlistCancel.hidden = false;
+      const tick = () => {
+        state.playlist.countdownTimer = 0;
+        if (!state.playlist.active || state.playlist.switching) return;
+        if (state.playlist.countdownRemaining <= 0) {
+          playlistStatus.textContent = '正在准备下一首…';
+          advancePlaylist();
+          return;
+        }
+        playlistStatus.textContent = `自动续玩将在 ${state.playlist.countdownRemaining} 秒后开始。`;
+        state.playlist.countdownRemaining -= 1;
+        state.playlist.countdownTimer = root.setTimeout(tick, 1000);
+      };
+      tick();
+    }
+    async function loadPlaylistContext() {
+      const [playlistData, libraryData, preferences] = await Promise.all([
+        responseJson(playlistApiUrl(`/api/playlists/${encodeURIComponent(state.playlist.id)}`), '无法读取歌单'),
+        responseJson(playlistApiUrl('/api/library'), '无法读取曲库'),
+        responseJson(playlistApiUrl('/api/playlists'), '无法读取歌单设置')
+      ]);
+      const items = Array.isArray(playlistData.items) ? playlistData.items : [];
+      const rows = Array.isArray(libraryData.rows) ? libraryData.rows : [];
+      if (!items.length) throw new Error('歌单没有歌曲，请回到曲库添加谱面后重试。');
+      if (state.playlist.index >= items.length) throw new Error('当前歌曲序号已超出歌单范围，请回到曲库重新启动。');
+      state.playlist.items = items;
+      state.playlist.rows = rows;
+      state.playlist.currentItem = items[state.playlist.index];
+      state.playlist.autoAdvance = preferences.auto_advance === true;
+      state.playlist.libraryUrl = state.playlist.libraryUrl || root.location.origin;
+      const resources = await preflightPlaylistItem(state.playlist.currentItem, rows);
+      setPlaylistAudio(resources.audioUrl);
+      state.practice.looping = false;
+      state.practice.stopAfterRound = false;
+      els.loop.checked = false;
+      els.loop.disabled = true;
+      els.ghostSelect.value = 'target';
+      const loaded = await loadChartText(resources.chartText, state.playlist.currentItem.title || resources.row.title || '歌单曲目', resources.chartUrl);
+      if (!loaded) throw new Error('谱面无法载入，请检查曲库中的资源。');
+      state.practice.looping = false;
+      state.practice.stopAfterRound = false;
+      els.loop.checked = false;
+      els.loop.disabled = true;
+      setClipRange(0, state.chart.duration_ms);
+      setPlaylistAudio(resources.audioUrl);
+      state.playlist.ready = true;
+      setStartAvailability();
+      renderPlaylistResult();
+      if (playlistParams.get('autostart') === '1') {
+        state.playlist.pendingAutostart = true;
+        startPlaylistWhenReady();
+      }
+    }
+    function startPlaylistWhenReady() {
+      if (!state.playlist.pendingAutostart || !state.playlist.ready || !state.timingReady) return;
+      state.playlist.pendingAutostart = false;
+      start();
+    }
     function formatScore(value) { return Math.round(value).toLocaleString(); }
     function signed(value) { return value == null ? '—' : `${value >= 0 ? '+' : ''}${Math.round(value)} ms`; }
     function rate() { return Number(els.rate.value); }

@@ -28,9 +28,62 @@ python3 tools/song_library/serve.py
 
 ## 原创示例素材与手动冒烟
 
-可导入 `tools/section_practice/fixtures` 中的 Loop Study（`Four Lanes`）和 `tools/song_library/fixtures/paper-satellites` 中的 Paper Satellites（`Daybreak`）。两首均为原创 CC0 素材，许可分别见 [Loop Study 素材说明](../section_practice/fixtures/LICENSE.txt) 和 [Paper Satellites 素材说明](fixtures/paper-satellites/LICENSE.txt)。
+使用 Loop Study（`Four Lanes`）和 Paper Satellites（`Daybreak`）作为两首短曲。前者位于 `tools/section_practice/fixtures`，后者位于 `tools/song_library/fixtures/paper-satellites`。两首均为原创 CC0 素材，许可分别见 [Loop Study 素材说明](../section_practice/fixtures/LICENSE.txt) 和 [Paper Satellites 素材说明](fixtures/paper-satellites/LICENSE.txt)。下面的步骤会复制素材到临时目录，缺失资源检查不会改动仓库内的示例文件。
 
-把这两个文件夹加入曲库并扫描后，收藏两首歌，创建歌单，把以上指定难度加入歌单并交换顺序。启动歌单，实际按键完成首曲；在结算页检查 `1/2` 进度并进入下一首，再完成游玩确认 `2/2`。开启自动继续后重玩并等待倒计时加载下一首，再测试倒计时取消；关闭该选项并在结算页等待，确认不会自动切歌。重启服务，确认收藏、歌单名称、曲目顺序、难度和自动继续设置恢复。
+1. 在仓库根目录创建临时素材副本，并记录命令输出的临时目录路径：
+
+   ```sh
+   SMOKE_ROOT=$(mktemp -d)
+   cp -R tools/section_practice/fixtures "$SMOKE_ROOT/loop-study"
+   cp -R tools/song_library/fixtures/paper-satellites "$SMOKE_ROOT/paper-satellites"
+   printf '冒烟目录：%s\n' "$SMOKE_ROOT"
+   ```
+
+2. 在第一个终端启动玩家。把 `<冒烟目录>` 替换成上一步输出的路径：
+
+   ```sh
+   export MANIAFORGE_PLAYLISTS_FILE=<冒烟目录>/playlists.json
+   export MANIAFORGE_SONG_LIBRARY_FILE=<冒烟目录>/song-library.json
+   python3 tools/ghost_race/serve.py
+   ```
+
+3. 在第二个终端设置相同的两个文件路径并启动曲库：
+
+   ```sh
+   export MANIAFORGE_PLAYLISTS_FILE=<冒烟目录>/playlists.json
+   export MANIAFORGE_SONG_LIBRARY_FILE=<冒烟目录>/song-library.json
+   python3 tools/song_library/serve.py
+   ```
+
+   打开 <http://127.0.0.1:8768/>，依次将 `<冒烟目录>/loop-study` 和 `<冒烟目录>/paper-satellites` 填入“曲库目录”并点“添加目录”。
+
+4. 在歌曲列表收藏 Loop Study 与 Paper Satellites。将“收藏”筛选设为“只看收藏”，确认列表只显示这两首，再切回“全部歌曲”。在歌单区创建歌单，输入新名称并点“创建”，然后重命名为 `我的短曲` 并点“重命名”。依次在歌曲列表选择 Loop Study 的 `Four Lanes`，点“将已选难度加入歌单”，再选择 Paper Satellites 的 `Daybreak` 并加入。点 Paper Satellites 项目的“上移”，确认列表顺序变为 Paper Satellites、Loop Study。
+
+5. 验证资源丢失时不会静默换歌。保持两个服务运行，在第三个终端从仓库根目录执行：
+
+   ```sh
+   mv <冒烟目录>/paper-satellites/paper-satellites.wav <冒烟目录>/paper-satellites/paper-satellites.wav.smoke-backup
+   ```
+
+   回到曲库点“重新扫描目录”，确认歌单中 Paper Satellites 的 `Daybreak` 显示缺少音频、`按此顺序开始` 被禁用，并出现包含歌曲名与难度的启动前提示。点该提示中的“从歌单移除”，确认列表中只剩 Loop Study。恢复音频并重新扫描：
+
+   ```sh
+   mv <冒烟目录>/paper-satellites/paper-satellites.wav.smoke-backup <冒烟目录>/paper-satellites/paper-satellites.wav
+   ```
+
+   重新选择 Paper Satellites 的 `Daybreak` 并加入歌单，再次点“上移”，恢复前述顺序。
+
+6. 点“按此顺序开始”。玩家载入 Paper Satellites 后，按 `S`、`D`、`K`、`L` 对应的轨道键完成这首短曲。结算页确认显示 `歌单进度 1 / 2`、当前歌曲信息，以及默认未勾选的自动续玩选项。等待超过 5 秒，确认仍停在当前结算页；点“播放下一首”，完成 Loop Study 并确认显示 `歌单进度 2 / 2`。在末曲结算页点“退出歌单”，确认玩家留在结算页且不会再自动切换曲目。
+
+7. 回到曲库重启歌单，完成第一首后在结算页勾选“完成后 5 秒倒计时自动续玩”。确认出现 5 秒倒计时，点“取消倒计时”，确认停留在结算页，再点“播放下一首”完成第二首。再次启动歌单并完成第一首，等待倒计时结束，确认玩家自动载入并开始歌单第二首。重启曲库和玩家服务后确认收藏、歌单名、曲目顺序、具体难度和自动续玩开关仍然保存。
+
+8. 退出测试后停止两个服务，并删除本次建立的临时目录：
+
+   ```sh
+   rm -r <冒烟目录>
+   ```
+
+   以上步骤是本地浏览器与键盘的手动端到端冒烟。当前 GitHub Actions 工作流会运行曲库单元/API 测试和 Ghost Race 代码级 smoke，但未接入曲库至玩家的浏览器实玩流程。该 E2E 项目并非 CI 跳过，而是尚未加入工作流，因此没有对应的 skip 原因或跳过记录。
 
 曲库不会复制已导入的谱面或音频，只在本地读取文件进行索引、预览和启动。仅导入你有权使用的曲谱与音乐；仓库示例之外的素材仍由使用者负责确认许可。
 

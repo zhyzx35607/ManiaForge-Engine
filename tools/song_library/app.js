@@ -18,7 +18,7 @@
     playlistMissing: $('playlist-missing'), playlistItems: $('playlist-items'), playlistStart: $('playlist-start-button')
   };
 
-  const state = { roots: [], rows: [], selected: null, playerUrl: 'http://127.0.0.1:8765/', pendingLrc: null, playlists: [], favorites: new Set(), selectedPlaylistId: '' };
+  const state = { roots: [], rows: [], selected: null, playerUrl: 'http://127.0.0.1:8765/', pendingLrc: null, playlists: [], favorites: new Set(), selectedPlaylistId: '', unavailablePlaylistCharts: new Set() };
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -122,6 +122,10 @@
     return left?.chart_path === right?.chart_path && (left?.chart_index ?? null) === (right?.chart_index ?? null);
   }
 
+  function playlistChartKey(item) {
+    return `${item.chart_path}\n${item.chart_index ?? ''}`;
+  }
+
   function selectedPlaylist() {
     return state.playlists.find(playlist => String(playlist.id) === state.selectedPlaylistId) || null;
   }
@@ -165,11 +169,12 @@
 
     for (const [index, item] of items.entries()) {
       const row = playlistItemRow(item);
-      if (!row || !row.audio_exists || !row.audio_path) missing.push({ item, index, row });
-      const entry = node('li', `playlist-item${row && row.audio_exists ? '' : ' missing'}`);
+      const unavailable = state.unavailablePlaylistCharts.has(playlistChartKey(item));
+      if (!row || !row.audio_exists || !row.audio_path || unavailable) missing.push({ item, index, row });
+      const entry = node('li', `playlist-item${row && row.audio_exists && !unavailable ? '' : ' missing'}`);
       const label = node('div', 'playlist-item-label');
       label.append(node('strong', '', `${index + 1}. ${item.title || row?.title || '歌曲'}`));
-      label.append(node('span', '', `${item.difficulty || row?.difficulty || '未命名难度'} · ${row ? (row.audio_exists ? '资源可用' : '缺少音频') : '找不到谱面文件'}`));
+      label.append(node('span', '', `${item.difficulty || row?.difficulty || '未命名难度'} · ${unavailable ? '资源检查失败' : row ? (row.audio_exists ? '资源可用' : '缺少音频') : '找不到谱面文件'}`));
       const actions = node('div', 'playlist-item-actions');
       const up = node('button', 'quiet-button', '上移');
       up.type = 'button';
@@ -192,9 +197,10 @@
     elements.playlistMissing.hidden = !missing.length;
     if (missing.length) {
       elements.playlistMissing.append(node('strong', '', '启动前需要处理这些资源：'));
-      for (const { item } of missing) {
+      for (const { item, row } of missing) {
         const warning = node('div', 'playlist-missing-row');
-        const name = node('span', '', `${item.title || '歌曲'} — ${item.difficulty || '未命名难度'}（${playlistItemRow(item) ? '缺少音频' : '谱面文件不可用'}）`);
+        const reason = state.unavailablePlaylistCharts.has(playlistChartKey(item)) ? '资源检查失败' : row ? '缺少音频' : '谱面文件不可用';
+        const name = node('span', '', `${item.title || '歌曲'} — ${item.difficulty || '未命名难度'}（${reason}）`);
         const remove = node('button', 'quiet-button', '从歌单移除');
         remove.type = 'button';
         remove.addEventListener('click', () => removePlaylistItem(item));
@@ -488,6 +494,22 @@
     return `${url.toString()}#osu=${encodeChart(playerText)}`;
   }
 
+  async function verifyPlaylistItem(item, row) {
+    if (!row || !row.audio_exists || !row.audio_path) {
+      throw new Error(`${item.title || '歌曲'} — ${item.difficulty || '未命名难度'} 缺少谱面或音频资源`);
+    }
+    const chartResponse = await fetch(chartUrl(row), { cache: 'no-store' });
+    if (!chartResponse.ok) {
+      throw new Error(`${item.title || '歌曲'} — ${item.difficulty || '未命名难度'} 的谱面不可用`);
+    }
+    const audioUrl = sourceUrl('/api/audio', row.audio_path);
+    const audioResponse = await fetch(audioUrl, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
+    if (!audioResponse.ok) {
+      throw new Error(`${item.title || '歌曲'} — ${item.difficulty || '未命名难度'} 的音频不可用`);
+    }
+    return { playerText: await chartResponse.text(), audioUrl };
+  }
+
   async function startPlaylist() {
     const playlist = selectedPlaylist();
     if (!playlist) return;
@@ -500,7 +522,7 @@
     elements.playlistStart.disabled = true;
     elements.playlistStatus.textContent = '正在检查歌单资源…';
     try {
-      applySnapshot(await request('/api/library'));
+      applySnapshot(await request('/api/rescan', { method: 'POST' }));
       const current = selectedPlaylist();
       const items = Array.isArray(current?.items) ? current.items : [];
       const unavailable = items.filter(item => {
@@ -513,14 +535,21 @@
         return;
       }
       const first = playlistItemRow(items[0]);
-      const response = await fetch(chartUrl(first));
-      if (!response.ok) {
-        let body = {};
-        try { body = await response.json(); } catch (_) {}
-        throw new Error(body.error || `无法准备谱面（${response.status}）`);
+      let firstResources;
+      for (const item of items) {
+        const row = playlistItemRow(item);
+        try {
+          const resources = await verifyPlaylistItem(item, row);
+          if (sameChart(item, items[0])) firstResources = resources;
+        } catch (error) {
+          state.unavailablePlaylistCharts.add(playlistChartKey(item));
+          try { applySnapshot(await request('/api/rescan', { method: 'POST' })); } catch (_) {}
+          renderPlaylists();
+          throw error;
+        }
+        state.unavailablePlaylistCharts.delete(playlistChartKey(item));
       }
-      const playerText = await response.text();
-      opened.location = playerTarget(first, playerText, String(current.id));
+      opened.location = playerTarget(first, firstResources.playerText, String(current.id));
       elements.playlistStatus.textContent = `正在启动「${current.name}」。`;
     } catch (error) {
       opened.close();
