@@ -11,7 +11,8 @@ jobs:
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo fmt --check
-      - run: python3 -m unittest tools.song_library.test_index tools.setlist_builder.test_setlist_store tools.input_calibration.test_settings tools.personal_records.test_store
+      - run: python3 -m unittest tools.song_library.test_index tools.song_library.test_serve tools.setlist_builder.test_setlist_store tools.input_calibration.test_settings tools.personal_records.test_store
+      - run: python3 -m unittest tools.lrc_lyrics.test_lrc
       - run: node tools/input_calibration/flow_smoke.test.cjs
       - run: node tools/ghost_race/tests/smoke.test.cjs
       - run: node tools/practice_speed/clock.test.cjs

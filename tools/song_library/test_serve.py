@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 
 from tools.song_library.serve import SongLibraryHandler
 from tools.song_library.store import LibraryStore
+from tools.lrc_lyrics.store import LyricsStore
 
 
 def chart_text() -> str:
@@ -47,10 +48,12 @@ class SongLibraryServeTests(unittest.TestCase):
         self.audio = self.root / "track.wav"
         self.audio.write_bytes(b"RIFF0123456789")
         self.store = LibraryStore(base / "settings.json")
+        self.lyrics_store = LyricsStore(base / "lyrics.json")
         handler = partial(
             SongLibraryHandler,
             directory=str(Path(__file__).resolve().parent),
             library_store=self.store,
+            lyrics_store=self.lyrics_store,
             player_url="http://127.0.0.1:8765/",
         )
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -108,6 +111,29 @@ class SongLibraryServeTests(unittest.TestCase):
             converted = response.read().decode("utf-8")
         self.assertIn("Version:Hard", converted)
         self.assertNotIn("Version:Easy", converted)
+
+    def test_lyrics_api_saves_reads_and_removes_song_lyrics(self) -> None:
+        with self.call("/api/roots", method="POST", value={"path": str(self.root)}, headers={"Content-Type": "application/json"}) as response:
+            song_id = json.load(response)["rows"][0]["song_id"]
+
+        lrc_text = "[00:01.20]第一句\n[00:02.50][00:03.00]第二句"
+        with self.call("/api/lyrics", method="POST", value={"song_id": song_id, "lrc_text": lrc_text}, headers={"Content-Type": "application/json"}) as response:
+            saved = json.load(response)["lyrics"]
+        self.assertEqual(saved, {"lrc_text": lrc_text, "offset_ms": 0})
+
+        with self.call(f"/api/lyrics?song_id={quote(song_id)}") as response:
+            self.assertEqual(json.load(response)["lyrics"], saved)
+
+        with self.call("/api/lyrics", method="POST", value={"song_id": song_id, "offset_ms": -350}, headers={"Content-Type": "application/json"}) as response:
+            adjusted = json.load(response)["lyrics"]
+        self.assertEqual(adjusted, {"lrc_text": lrc_text, "offset_ms": -350})
+        with self.call(f"/api/lyrics?song_id={quote(song_id)}") as response:
+            self.assertEqual(json.load(response)["lyrics"], adjusted)
+
+        with self.call("/api/lyrics", method="DELETE", value={"song_id": song_id}, headers={"Content-Type": "application/json"}) as response:
+            self.assertIsNone(json.load(response)["lyrics"])
+        with self.call(f"/api/lyrics?song_id={quote(song_id)}") as response:
+            self.assertIsNone(json.load(response)["lyrics"])
 
 
 if __name__ == "__main__":

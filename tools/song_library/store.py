@@ -36,6 +36,7 @@ class LibraryStore:
         roots = value.get("roots") if isinstance(value, dict) and value.get("version") == 1 else None
         if not isinstance(roots, list) or any(not isinstance(root, str) for root in roots):
             raise ValueError(f"invalid song-library root file: {self.path}")
+
         return roots
 
     def _save_roots(self, roots: list[str]) -> None:

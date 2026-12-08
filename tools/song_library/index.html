@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>ManiaForge Song Library</title>
+  <title>ManiaForge 曲库</title>
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
 </head>
@@ -12,66 +12,77 @@
   <main class="shell">
     <header class="topbar">
       <div>
-        <p class="eyebrow">MANIAFORGE · LOCAL COLLECTION</p>
-        <h1>Song Library</h1>
-        <p class="subhead">Keep your charts where they are. Find a song, preview its audio, and play a difficulty.</p>
+        <p class="eyebrow">MANIAFORGE · 本地曲库</p>
+        <h1>歌曲库</h1>
+        <p class="subhead">谱面保留在原目录中。搜索歌曲、试听音频，并直接游玩选中的难度。</p>
       </div>
-      <nav class="top-actions" aria-label="ManiaForge tools">
-        <a id="player-link" class="button-link primary" href="http://127.0.0.1:8765/">Open Player</a>
-        <a id="editor-link" class="button-link" href="http://127.0.0.1:8765/editor/">Chart Editor</a>
+      <nav class="top-actions" aria-label="ManiaForge 工具">
+        <a id="player-link" class="button-link primary" href="http://127.0.0.1:8765/">打开玩家</a>
+        <a id="editor-link" class="button-link" href="http://127.0.0.1:8765/editor/">谱面编辑器</a>
       </nav>
     </header>
 
     <section class="roots-panel panel" aria-labelledby="roots-title">
       <div class="section-heading">
-        <div><p class="eyebrow">YOUR FOLDERS</p><h2 id="roots-title">Library roots</h2></div>
-        <button id="rescan-button" type="button">Rescan folders</button>
+        <div><p class="eyebrow">你的目录</p><h2 id="roots-title">曲库目录</h2></div>
+        <button id="rescan-button" type="button">重新扫描目录</button>
       </div>
       <form id="root-form" class="root-form">
-        <label class="sr-only" for="root-path">Chart folder path</label>
-        <input id="root-path" name="path" required autocomplete="off" placeholder="/path/to/your/chart/folder" aria-label="Chart folder path">
-        <button class="primary" type="submit">Add folder</button>
+        <label class="sr-only" for="root-path">谱面目录路径</label>
+        <input id="root-path" name="path" required autocomplete="off" placeholder="/你的/谱面/目录" aria-label="谱面目录路径">
+        <button class="primary" type="submit">添加目录</button>
       </form>
-      <p class="hint">Enter a folder path on this computer. The library stores its location and reads charts and audio in place.</p>
+      <p class="hint">输入此电脑上的目录路径。曲库只保存目录位置，并直接读取其中的谱面与音频。</p>
       <ul id="root-list" class="root-list" aria-live="polite"></ul>
     </section>
 
-    <section class="library-layout" aria-label="Searchable song library">
+    <section class="library-layout" aria-label="可搜索的歌曲库">
       <div class="library-panel panel">
         <div class="section-heading library-heading">
-          <div><p class="eyebrow">BROWSE</p><h2>Your songs</h2></div>
-          <span id="result-count" class="count">Loading…</span>
+          <div><p class="eyebrow">浏览</p><h2>全部歌曲</h2></div>
+          <span id="result-count" class="count">正在载入…</span>
         </div>
         <div class="filters">
-          <label class="search-field"><span>Search title, artist, or mapper</span><input id="search-input" type="search" placeholder="Try a song or mapper name" autocomplete="off"></label>
-          <label><span>Keys</span><select id="key-filter"><option value="all">All keys</option></select></label>
-          <label><span>Sort by</span><select id="sort-select"><option value="title">Title</option><option value="artist">Artist</option><option value="mapper">Mapper</option><option value="difficulty">Difficulty</option><option value="keys">Key count</option></select></label>
+          <label class="search-field"><span>搜索歌曲、艺术家或谱师</span><input id="search-input" type="search" placeholder="输入歌曲名或谱师名" autocomplete="off"></label>
+          <label><span>键数</span><select id="key-filter"><option value="all">全部键数</option></select></label>
+          <label><span>排序方式</span><select id="sort-select"><option value="title">歌曲名</option><option value="artist">艺术家</option><option value="mapper">谱师</option><option value="difficulty">难度</option><option value="keys">键数</option></select></label>
         </div>
         <p id="library-status" class="status" role="status" aria-live="polite"></p>
         <div id="song-list" class="song-list" aria-live="polite"></div>
       </div>
 
-      <aside id="selection-panel" class="selection-panel panel" aria-label="Selected difficulty">
-        <p class="eyebrow">SELECTED DIFFICULTY</p>
-        <div id="selection-empty" class="selection-empty"><strong>Choose a chart</strong><span>Its metadata, source path, audio preview, and player action will appear here.</span></div>
+      <aside id="selection-panel" class="selection-panel panel" aria-label="已选难度">
+        <p class="eyebrow">已选难度</p>
+        <div id="selection-empty" class="selection-empty"><strong>选择一个谱面</strong><span>这里会显示谱面信息、源文件路径、音频试听和启动游戏入口。</span></div>
         <div id="selection-details" hidden>
           <h2 id="selected-title"></h2>
           <p id="selected-byline" class="muted"></p>
           <div class="metadata-pills"><span id="selected-difficulty"></span><span id="selected-keys"></span><span id="selected-format"></span></div>
-          <p class="source-label">Chart source</p>
+          <p class="source-label">谱面文件</p>
           <code id="selected-path" class="source-path"></code>
           <div id="selected-notices" class="notices"></div>
           <div class="preview-block">
-            <div class="section-heading"><strong>Audio preview</strong><span id="audio-label" class="muted"></span></div>
+            <div class="section-heading"><strong>音频试听</strong><span id="audio-label" class="muted"></span></div>
             <audio id="audio-preview" controls preload="none" hidden></audio>
-            <p id="audio-empty" class="muted">Select a chart with audio to preview it here.</p>
+            <p id="audio-empty" class="muted">选择包含音频的谱面，即可在此试听。</p>
           </div>
-          <button id="launch-button" class="primary launch-button" type="button" disabled>Prepare chart…</button>
-          <p id="launch-hint" class="hint">Opens the selected chart in Ghost Race.</p>
+          <section class="lyrics-block" aria-labelledby="lyrics-title">
+            <div class="section-heading"><strong id="lyrics-title">同步歌词（LRC）</strong><span id="lyrics-label" class="muted">未导入</span></div>
+            <div class="lyrics-actions">
+              <input id="lyrics-file" type="file" accept=".lrc,text/plain" hidden>
+              <button id="lyrics-choose" type="button">选择 LRC 文件</button>
+              <button id="lyrics-save" class="primary" type="button" disabled>导入并保存</button>
+              <button id="lyrics-remove" class="quiet-button" type="button" hidden>移除歌词</button>
+            </div>
+            <p id="lyrics-status" class="hint" role="status" aria-live="polite">歌词保存在本机歌库设置中，不会修改谱面文件。</p>
+            <ol id="lyrics-preview" class="lyrics-preview" aria-label="歌词预览"></ol>
+          </section>
+          <button id="launch-button" class="primary launch-button" type="button" disabled>准备谱面…</button>
+          <p id="launch-hint" class="hint">在 Ghost Race 中打开所选谱面。</p>
         </div>
       </aside>
     </section>
-    <footer>Runs locally on this device. The library never copies or deletes your music or charts.</footer>
+    <footer>曲库仅在本机运行，不会复制或删除你的音乐与谱面文件。</footer>
   </main>
 </body>
 </html>

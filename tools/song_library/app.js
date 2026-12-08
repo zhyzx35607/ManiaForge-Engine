@@ -9,10 +9,12 @@
     title: $('selected-title'), byline: $('selected-byline'), difficulty: $('selected-difficulty'), keys: $('selected-keys'),
     format: $('selected-format'), path: $('selected-path'), notices: $('selected-notices'), audio: $('audio-preview'),
     audioEmpty: $('audio-empty'), audioLabel: $('audio-label'), launch: $('launch-button'), launchHint: $('launch-hint'),
+    lyricsFile: $('lyrics-file'), lyricsChoose: $('lyrics-choose'), lyricsSave: $('lyrics-save'),
+    lyricsRemove: $('lyrics-remove'), lyricsLabel: $('lyrics-label'), lyricsStatus: $('lyrics-status'), lyricsPreview: $('lyrics-preview'),
     playerLink: $('player-link'), editorLink: $('editor-link')
   };
 
-  const state = { roots: [], rows: [], selected: null, playerUrl: 'http://127.0.0.1:8765/' };
+  const state = { roots: [], rows: [], selected: null, playerUrl: 'http://127.0.0.1:8765/', pendingLrc: null };
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -26,8 +28,69 @@
     let result;
     try { result = await response.json(); }
     catch (_) { result = {}; }
-    if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+    if (!response.ok) throw new Error(result.error || `请求失败（${response.status}）`);
     return result;
+  }
+
+  function parseLrc(text) {
+    let sourceOffset = 0;
+    for (const match of text.matchAll(/\[offset:([+-]?\d+)\]/gi)) sourceOffset = Number(match[1]);
+    const rows = [];
+    const tagPattern = /\[(\d+):([0-5]\d)(?:[.:](\d{1,3}))?\]/g;
+    for (const rawLine of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      const firstTag = line.match(/^\[\d+:[0-5]\d(?:[.:]\d{1,3})?\]/);
+      if (!firstTag) continue;
+      const tags = line.match(/^(?:\[\d+:[0-5]\d(?:[.:]\d{1,3})?\])+/)[0];
+      const lyric = line.slice(tags.length).trim();
+      if (!lyric) continue;
+      for (const match of tags.matchAll(tagPattern)) {
+        const fraction = match[3] || '';
+        const milliseconds = Number(fraction.padEnd(3, '0'));
+        rows.push({ time: (Number(match[1]) * 60 + Number(match[2])) * 1000 + milliseconds + sourceOffset, text: lyric });
+      }
+    }
+    return rows.sort((a, b) => a.time - b.time);
+  }
+
+  function formatTime(milliseconds) {
+    const time = Math.max(0, milliseconds);
+    const minutes = Math.floor(time / 60000);
+    const seconds = Math.floor(time / 1000) % 60;
+    const hundredths = Math.floor(time % 1000 / 10);
+    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
+  }
+
+  function renderLyrics(record) {
+    const lines = record ? parseLrc(record.lrc_text) : [];
+    elements.lyricsPreview.replaceChildren();
+    for (const line of lines.slice(0, 12)) {
+      const item = node('li', 'lyrics-preview-line');
+      item.append(node('time', '', formatTime(line.time)), node('span', '', line.text));
+      elements.lyricsPreview.append(item);
+    }
+    elements.lyricsLabel.textContent = record ? `${lines.length} 句` : '未导入';
+    elements.lyricsRemove.hidden = !record;
+    if (!record) elements.lyricsStatus.textContent = '可选择 LRC 文件导入。歌词保存在本机设置中，不会修改谱面。';
+  }
+
+  async function loadLyrics(row) {
+    elements.lyricsPreview.replaceChildren();
+    elements.lyricsLabel.textContent = '读取中…';
+    elements.lyricsStatus.textContent = '正在读取这首歌保存的歌词…';
+    try {
+      const url = new URL('/api/lyrics', window.location.href);
+      url.searchParams.set('song_id', row.song_id);
+      const result = await request(url);
+      if (state.selected !== row) return;
+      row.lyrics = result.lyrics;
+      renderLyrics(row.lyrics);
+    } catch (error) {
+      if (state.selected !== row) return;
+      elements.lyricsLabel.textContent = '读取失败';
+      elements.lyricsStatus.textContent = error.message;
+      elements.lyricsStatus.classList.add('error');
+    }
   }
 
   function showStatus(message, isError = false) {
@@ -50,7 +113,7 @@
   function renderRoots() {
     elements.rootList.replaceChildren();
     if (!state.roots.length) {
-      const empty = node('li', 'root-empty', 'No folders added yet. Add a chart folder to build your library.');
+      const empty = node('li', 'root-empty', '尚未添加文件夹。添加谱面目录以建立曲库。');
       elements.rootList.append(empty);
       return;
     }
@@ -58,16 +121,16 @@
       const item = node('li', `root-item${root.exists ? '' : ' missing'}`);
       const info = node('div', 'root-info');
       info.append(node('code', '', root.path));
-      info.append(node('span', 'root-state', root.exists ? 'Available' : 'Folder not found'));
-      const remove = node('button', 'quiet-button', 'Remove');
+      info.append(node('span', 'root-state', root.exists ? '可用' : '未找到目录'));
+      const remove = node('button', 'quiet-button', '移除');
       remove.type = 'button';
-      remove.setAttribute('aria-label', `Remove ${root.path} from the library`);
+      remove.setAttribute('aria-label', `从曲库移除 ${root.path}`);
       remove.addEventListener('click', async () => {
         try {
           const snapshot = await request('/api/roots', {
             method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: root.path })
           });
-          applySnapshot(snapshot, `Removed folder from the library: ${root.path}`);
+          applySnapshot(snapshot, `已从曲库移除目录：${root.path}`);
         } catch (error) { showStatus(error.message, true); }
       });
       item.append(info, remove);
@@ -107,19 +170,23 @@
   function renderKeyFilter() {
     const previous = elements.keyFilter.value;
     const keys = [...new Set(state.rows.map(row => row.keys).filter(Number.isInteger))].sort((a, b) => a - b);
-    elements.keyFilter.replaceChildren(new Option('All keys', 'all'));
-    for (const key of keys) elements.keyFilter.add(new Option(`${key}K`, String(key)));
+    elements.keyFilter.replaceChildren(new Option('全部键数', 'all'));
+    for (const key of keys) elements.keyFilter.add(new Option(`${key} 键`, String(key)));
     if ([...elements.keyFilter.options].some(option => option.value === previous)) elements.keyFilter.value = previous;
   }
 
   function selectRow(row) {
     state.selected = row;
+    state.pendingLrc = null;
+    elements.lyricsFile.value = '';
+    elements.lyricsSave.disabled = true;
+    elements.lyricsStatus.classList.remove('error');
     elements.empty.hidden = true;
     elements.details.hidden = false;
-    elements.title.textContent = row.title || 'Untitled song';
-    elements.byline.textContent = [row.artist, row.mapper ? `Mapped by ${row.mapper}` : ''].filter(Boolean).join(' · ');
-    elements.difficulty.textContent = row.difficulty || 'Unlabelled difficulty';
-    elements.keys.textContent = row.keys ? `${row.keys}K` : 'Key count unknown';
+    elements.title.textContent = row.title || '未命名歌曲';
+    elements.byline.textContent = [row.artist, row.mapper ? `谱师：${row.mapper}` : ''].filter(Boolean).join(' · ');
+    elements.difficulty.textContent = row.difficulty || '未命名难度';
+    elements.keys.textContent = row.keys ? `${row.keys} 键` : '键数未知';
     elements.format.textContent = String(row.format || '').toUpperCase();
     elements.path.textContent = row.chart_path;
 
@@ -133,22 +200,23 @@
     elements.audio.removeAttribute('src');
     elements.audio.hidden = !row.audio_exists || !row.audio_path;
     elements.audioEmpty.hidden = elements.audio.hidden;
-    elements.audioLabel.textContent = row.audio_exists && row.audio_path ? row.audio_path.split(/[\\/]/).pop() : 'No audio available';
+    elements.audioLabel.textContent = row.audio_exists && row.audio_path ? row.audio_path.split(/[\\/]/).pop() : '没有可用音频';
     if (!elements.audio.hidden) {
       elements.audio.src = sourceUrl('/api/audio', row.audio_path);
       elements.audio.load();
     }
 
     elements.launch.disabled = true;
-    elements.launch.textContent = 'Preparing chart…';
-    elements.launchHint.textContent = 'Preparing a player-ready chart from its source file…';
+    elements.launch.textContent = '正在准备谱面…';
+    elements.launchHint.textContent = '正在从源文件准备可游玩的谱面…';
     elements.launchHint.classList.remove('error');
+    loadLyrics(row);
     fetch(chartUrl(row))
       .then(async response => {
         if (!response.ok) {
           let body = {};
           try { body = await response.json(); } catch (_) {}
-          throw new Error(body.error || `Could not prepare chart (${response.status}).`);
+          throw new Error(body.error || `无法准备谱面（${response.status}）`);
         }
         return response.text();
       })
@@ -156,13 +224,13 @@
         if (state.selected !== row) return;
         row.playerText = text;
         elements.launch.disabled = false;
-        elements.launch.textContent = 'Play in Ghost Race';
-        elements.launchHint.textContent = row.format === 'osu' ? 'Opens this chart in Ghost Race.' : 'Converts this chart to osu!mania, then opens it in Ghost Race.';
+        elements.launch.textContent = '在 Ghost Race 中游玩';
+        elements.launchHint.textContent = row.format === 'osu' ? '将在 Ghost Race 中打开此谱面。' : '将谱面转换为 osu!mania 格式后在 Ghost Race 中打开。';
       })
       .catch(error => {
         if (state.selected !== row) return;
         elements.launch.disabled = true;
-        elements.launch.textContent = 'Cannot launch chart';
+        elements.launch.textContent = '无法打开谱面';
         elements.launchHint.textContent = error.message;
         elements.launchHint.classList.add('error');
       });
@@ -175,17 +243,17 @@
   function renderSongs() {
     const songs = groupedRows();
     elements.songs.replaceChildren();
-    elements.count.textContent = `${songs.length} song${songs.length === 1 ? '' : 's'}`;
+    elements.count.textContent = `${songs.length} 首歌曲`;
     if (!songs.length) {
-      const empty = node('div', 'empty-state', state.rows.length ? 'No songs match these filters.' : 'No charts indexed yet. Add a folder or rescan to look for supported charts.');
+      const empty = node('div', 'empty-state', state.rows.length ? '没有符合筛选条件的歌曲。' : '尚未索引谱面。添加目录或重新扫描以查找支持的谱面。');
       elements.songs.append(empty);
       return;
     }
     for (const group of songs) {
       const card = node('article', 'song-card');
       const heading = node('div', 'song-heading');
-      const title = node('h3', '', group.song.title || 'Untitled song');
-      const artist = node('p', 'muted', group.song.artist || 'Artist unknown');
+      const title = node('h3', '', group.song.title || '未命名歌曲');
+      const artist = node('p', 'muted', group.song.artist || '艺术家未知');
       heading.append(title, artist);
       card.append(heading);
       const difficulties = node('div', 'difficulty-list');
@@ -194,16 +262,16 @@
         const select = node('button', 'difficulty-select', '');
         select.type = 'button';
         select.dataset.chartPath = row.chart_path;
-        select.setAttribute('aria-label', `Select ${row.difficulty}, ${row.keys ? `${row.keys} key` : 'unknown keys'}`);
+        select.setAttribute('aria-label', `选择 ${row.difficulty}，${row.keys ? `${row.keys} 键` : '键数未知'}`);
         const labels = node('span', 'difficulty-main');
-        labels.append(node('strong', '', row.difficulty || 'Unlabelled'), node('small', '', `${row.keys ? `${row.keys}K` : '?K'} · ${row.mapper || 'Mapper unknown'} · ${String(row.format || '').toUpperCase()}`));
+        labels.append(node('strong', '', row.difficulty || '未命名难度'), node('small', '', `${row.keys ? `${row.keys} 键` : '? 键'} · ${row.mapper || '谱师未知'} · ${String(row.format || '').toUpperCase()}`));
         select.append(labels);
         select.classList.toggle('selected', state.selected?.chart_path === row.chart_path);
         select.addEventListener('click', () => selectRow(row));
         item.append(select);
-        if (row.audio_exists) item.append(node('span', 'availability audio-available', 'Audio'));
-        else item.append(node('span', 'availability audio-missing', 'No audio'));
-        if ((row.warnings || []).length) item.append(node('span', 'availability has-notice', `${row.warnings.length} notice${row.warnings.length === 1 ? '' : 's'}`));
+        if (row.audio_exists) item.append(node('span', 'availability audio-available', '有音频'));
+        else item.append(node('span', 'availability audio-missing', '无音频'));
+        if ((row.warnings || []).length) item.append(node('span', 'availability has-notice', `${row.warnings.length} 条提示`));
         difficulties.append(item);
       }
       card.append(difficulties);
@@ -228,15 +296,15 @@
       selectRow(state.selected);
     }
     const missing = state.roots.filter(root => !root.exists).length;
-    showStatus(message || (missing ? `${missing} folder${missing === 1 ? '' : 's'} unavailable. Rescan after reconnecting or moving them.` : 'Library is up to date.'));
+    showStatus(message || (missing ? `${missing} 个目录不可用。重新连接或移动后请重新扫描。` : '曲库已更新。'));
   }
 
   async function refresh(message = '') {
     elements.rescan.disabled = true;
-    elements.rescan.textContent = 'Scanning…';
-    try { applySnapshot(await request('/api/rescan', { method: 'POST' }), message || 'Folders rescanned.'); }
+    elements.rescan.textContent = '正在扫描…';
+    try { applySnapshot(await request('/api/rescan', { method: 'POST' }), message || '目录扫描完成。'); }
     catch (error) { showStatus(error.message, true); }
-    finally { elements.rescan.disabled = false; elements.rescan.textContent = 'Rescan folders'; }
+    finally { elements.rescan.disabled = false; elements.rescan.textContent = '重新扫描目录'; }
   }
 
   function encodeChart(text) {
@@ -257,7 +325,7 @@
     try {
       applySnapshot(await request('/api/roots', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path })
-      }), `Added folder: ${path}`);
+      }), `已添加目录：${path}`);
       elements.rootPath.value = '';
     } catch (error) { showStatus(error.message, true); }
     finally { submit.disabled = false; }
@@ -267,15 +335,88 @@
   elements.search.addEventListener('input', renderSongs);
   elements.keyFilter.addEventListener('change', renderSongs);
   elements.sort.addEventListener('change', renderSongs);
+  elements.lyricsChoose.addEventListener('click', () => elements.lyricsFile.click());
+  elements.lyricsFile.addEventListener('change', async () => {
+    const file = elements.lyricsFile.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const lines = parseLrc(text);
+      if (!lines.length) throw new Error('文件中没有有效的 LRC 时间标签和歌词。');
+      state.pendingLrc = text;
+      renderLyrics({ lrc_text: text });
+      elements.lyricsStatus.classList.remove('error');
+      elements.lyricsStatus.textContent = `已读取 ${file.name}，共 ${lines.length} 句；点击“导入并保存”完成导入。`;
+      elements.lyricsSave.disabled = false;
+    } catch (error) {
+      state.pendingLrc = null;
+      elements.lyricsLabel.textContent = '文件无效';
+      elements.lyricsStatus.textContent = error.message;
+      elements.lyricsStatus.classList.add('error');
+      elements.lyricsSave.disabled = true;
+    }
+  });
+  elements.lyricsSave.addEventListener('click', async () => {
+    const row = state.selected;
+    if (!row || state.pendingLrc == null) return;
+    elements.lyricsSave.disabled = true;
+    elements.lyricsStatus.classList.remove('error');
+    elements.lyricsStatus.textContent = '正在保存歌词…';
+    try {
+      const result = await request('/api/lyrics', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ song_id: row.song_id, lrc_text: state.pendingLrc })
+      });
+      if (state.selected !== row) return;
+      row.lyrics = result.lyrics;
+      state.pendingLrc = null;
+      elements.lyricsFile.value = '';
+      renderLyrics(row.lyrics);
+      elements.lyricsStatus.textContent = `已导入并保存 ${parseLrc(row.lyrics.lrc_text).length} 句歌词。`;
+    } catch (error) {
+      elements.lyricsStatus.textContent = error.message;
+      elements.lyricsStatus.classList.add('error');
+      elements.lyricsSave.disabled = false;
+    }
+  });
+  elements.lyricsRemove.addEventListener('click', async () => {
+    const row = state.selected;
+    if (!row) return;
+    elements.lyricsRemove.disabled = true;
+    elements.lyricsStatus.classList.remove('error');
+    elements.lyricsStatus.textContent = '正在移除歌词…';
+    try {
+      await request('/api/lyrics', {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ song_id: row.song_id })
+      });
+      if (state.selected !== row) return;
+      row.lyrics = null;
+      state.pendingLrc = null;
+      renderLyrics(null);
+      elements.lyricsFile.value = '';
+      elements.lyricsStatus.textContent = '已移除这首歌的同步歌词。';
+    } catch (error) {
+      elements.lyricsStatus.textContent = error.message;
+      elements.lyricsStatus.classList.add('error');
+    } finally {
+      elements.lyricsRemove.disabled = false;
+    }
+  });
   elements.audio.addEventListener('error', () => {
-    elements.audioLabel.textContent = 'This browser could not play the source audio format.';
+    elements.audioLabel.textContent = '此浏览器无法播放该音频格式。';
   });
   elements.launch.addEventListener('click', () => {
     if (!state.selected?.playerText) return;
-    const target = `${state.playerUrl}#osu=${encodeChart(state.selected.playerText)}`;
+    const url = new URL(state.playerUrl);
+    url.searchParams.set('song_id', state.selected.song_id);
+    if (state.selected.audio_exists && state.selected.audio_path) {
+      url.searchParams.set('audio', sourceUrl('/api/audio', state.selected.audio_path));
+    }
+    const target = `${url.toString()}#osu=${encodeChart(state.selected.playerText)}`;
     const opened = window.open(target, '_blank', 'noopener');
     if (!opened) {
-      elements.launchHint.textContent = 'Allow pop-ups for this local page to open the player.';
+      elements.launchHint.textContent = '请允许此本地页面打开弹出窗口，以启动游戏。';
       elements.launchHint.classList.add('error');
     }
   });

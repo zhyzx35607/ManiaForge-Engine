@@ -28,6 +28,7 @@
           <span>谱面难度</span>
           <select id="chart-select" aria-label="谱面难度">
             <option value="/section-practice/fixtures/loop-study.osu">循环练习 · 原创短谱（CC0）</option>
+            <option value="/lrc-demo/skyline-demo.osu">窗沿的晨光 · 同步歌词演示（CC0）</option>
             <option value="sample/evening-garden.osu">晚风花园 · 短谱样例（CC0）</option>
             <option value="fixtures/phrase-chart.osu">乐句练习 · 标准</option>
             <option value="fixtures/phrase-chart-gentle.osu">乐句练习 · 轻松</option>
@@ -112,6 +113,20 @@
           <div id="lane-buttons" class="lane-buttons" aria-label="点击轨道按键"></div>
           <div class="hit-label">判定线</div>
         </div>
+        <section id="lyrics-panel" class="lyrics-panel" aria-label="同步歌词" hidden>
+          <div class="lyrics-heading">
+            <strong>同步歌词</strong>
+            <label class="toggle"><input id="lyrics-visible" type="checkbox" checked><span class="switch"></span><span>显示歌词</span></label>
+          </div>
+          <p id="lyrics-current" class="lyrics-current" aria-live="polite">等待歌词…</p>
+          <p id="lyrics-next" class="lyrics-next"></p>
+          <div id="lyrics-offset-controls" class="lyrics-offset-controls" hidden>
+            <label for="lyrics-offset">歌词提前 / 延后（毫秒）</label>
+            <input id="lyrics-offset" type="number" min="-10000" max="10000" step="10" value="0">
+            <button id="save-lyrics-offset" type="button">保存偏移</button>
+            <small>负值提前，正值延后；仅暂停时可调整。</small>
+          </div>
+        </section>
         <div class="play-footer"><span id="progress-label">载入谱面后开始。</span><span id="key-hint">S · D · K · L</span></div>
       </div>
       <aside class="metrics panel" aria-label="练习统计">

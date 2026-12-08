@@ -9,6 +9,7 @@ ManiaForge Engine 是一套开源的 osu!mania 谱面分析与本地练习工具
 - **小节循环练习**：在播放器时间轴标记 A/B 区间，可选 0.5、0.75、0.9 或 1.0 倍速度循环练习。音乐、音符位置、按键与长按头尾判定共用谱面毫秒时钟；暂停恢复和重练会重新对齐时钟。每轮显示速度、准确率、漏键和最高连击，练习成绩与普通成绩分组保存。
 - **Ghost Race 本地对练**：对照已保存演奏或理想目标线练习，查看逐键时差、统计和小节表现，并导出 JSON 或独立成绩卡。
 - **输入偏移校准**：在本地播放器中跟随程序生成的节拍敲键，查看每次敲击提前或延后多少，并用中位数估算建议；可试听、手动微调、恢复默认、保存并进入原创短谱试玩。
+- **同步歌词**：可在歌库曲目详情导入、预览或移除本机 LRC 文件；游玩时显示当前句和下一句，歌词区域可以关闭。歌词位置跟随播放器真实音频时间，暂停、继续和片段跳转后会自动重新定位；提前或延后的毫秒偏移按歌曲保存，不改变现有谱面格式。
 - **逐键判定分析**：每轮结算后可按轨道查看提前、滞后、漏击与命中分布，查看本局应用的输入偏移，并从失误记录跳到谱面时间和建议片段。分析数据只保存在浏览器会话中。
 - **配套浏览器工具**：包括谱面编辑器、个人记录看板、歌库、本地难度编排器和输入偏移校准器。它们使用 Python 标准库提供本地页面，不需要额外前端依赖。
 - **隐私与素材**：导入的谱面、回放和练习成绩默认留在本机；不要导入或分发你无权使用的谱面与音频。
@@ -22,6 +23,14 @@ python3 tools/ghost_race/serve.py
 ```
 
 然后打开 <http://127.0.0.1:8765/>。选择“循环练习示例 · CC0”，在时间轴用播放位置设置 A、B 点，选择练习速度，打开循环并开始练习。可使用 S、D、K、L 键或点击轨道；长按音符需按住对应按键至尾判定。完成片段后可暂停恢复、重练、退出循环，或保存命名片段以便下次继续。默认示例使用 `tools/section_practice/fixtures/loop-study.osu` 和配套 `loop-study.wav`，均为原创 CC0 1.0 素材，许可见该目录的 [素材说明](tools/section_practice/fixtures/LICENSE.txt)。Chromium 等提供 `preservesPitch` 属性的浏览器会在变速时保留音高；未提供该属性的浏览器会随速度改变音高。也可从播放器顶部打开“输入偏移校准”，跟随节拍完成校准并保存，然后回到播放器试打原创短谱。
+
+使用歌库导入歌曲的 LRC 歌词时，在另一个终端启动歌库：
+
+```sh
+python3 tools/song_library/serve.py
+```
+
+打开 <http://127.0.0.1:8768/>，把 `tools/lrc_lyrics/fixtures` 加入曲库，选择“窗沿的晨光”，在歌曲详情中点“选择 LRC 文件”，选择 `skyline-demo.lrc`，再点“导入并保存”。详情会列出歌词预览；从歌库启动曲目后，在 Ghost Race 中开启“显示歌词”。演示素材为原创 CC0 音频、谱面和歌词，说明见 [素材许可](tools/lrc_lyrics/fixtures/LICENSE.txt)。默认偏移为 0 时，可在音频播放时间 00:02、00:06 和 00:12 核对当前句与下一句：分别是“晨光顺着窗沿醒来”与“指尖敲亮一颗节拍”、“指尖敲亮一颗节拍”与“晨光顺着窗沿醒来”、“星光沿着掌心盛开”与“我们向着天边继续走”。播放过程中暂停再继续、拖动到新位置或进入 A/B 片段循环时，歌词都会按音频时间重新定位。暂停菜单中的“歌词提前 / 延后”以毫秒调整显示位置，点“保存偏移”后重新打开曲目，设置仍会保留。歌词设置保存在本机，不会写入谱面或音频文件。
 
 ## 输入偏移与耳机
 
@@ -41,7 +50,8 @@ cargo build --release -p mania-cli
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
-python3 -m unittest tools.song_library.test_index tools.setlist_builder.test_setlist_store tools.input_calibration.test_settings tools.personal_records.test_store
+python3 -m unittest tools.song_library.test_index tools.song_library.test_serve tools.setlist_builder.test_setlist_store tools.input_calibration.test_settings tools.personal_records.test_store
+python3 -m unittest tools.lrc_lyrics.test_lrc
 node tools/ghost_race/tests/smoke.test.cjs
 node tools/practice_speed/clock.test.cjs
 python3 tools/section_practice/smoke.py
@@ -64,6 +74,7 @@ node tools/input_calibration/flow_smoke.test.cjs
 - `tools/section_practice`：片段范围和逐轮统计逻辑，以及 CC0 循环练习示例素材。
 - `tools/practice_speed`：播放器使用的谱面毫秒时钟、音频时间换算和重锚定函数。
 - `tools/ghost_race`：本地练习播放器与小节循环界面，使用 `python3 tools/ghost_race/serve.py` 启动。
+- `tools/lrc_lyrics`：LRC 时间标签解析、按音频时间定位当前/下一句、歌曲歌词偏移保存与原创同步歌词演示曲目。
 - `tools/chart_editor`、`tools/personal_records`、`tools/song_library`：谱面编辑、练习记录和本地歌库。歌库可用 `python3 -m tools.song_library.cli scan CHART_FOLDER` 扫描已有曲库。
 - `tools/difficulty_arranger`、`tools/difficulty_lab`：谱面难度编排与分析报告。
 - `tools/input_calibration`：节拍输入偏移校准页与设置，通常由 Ghost Race 播放器顶部的“输入偏移校准”入口打开；也可运行 `python3 tools/input_calibration/serve.py` 启动。

@@ -1,0 +1,74 @@
+osu file format v14
+
+[General]
+AudioFilename: skyline-demo.wav
+AudioLeadIn: 0
+PreviewTime: 0
+Countdown: 0
+SampleSet: Soft
+Mode: 3
+
+[Editor]
+DistanceSpacing: 1
+BeatDivisor: 4
+GridSize: 4
+TimelineZoom: 1
+
+[Metadata]
+Title: 窗沿的晨光
+TitleUnicode: 窗沿的晨光
+Artist: ManiaForge
+ArtistUnicode: ManiaForge
+Creator: ManiaForge contributors
+Version: 四键轻松版
+Source: 原创 LRC 功能演示曲，CC0 1.0
+Tags: original lrc lyrics demo cc0
+
+[Difficulty]
+HPDrainRate: 4
+CircleSize: 4
+OverallDifficulty: 5
+ApproachRate: 8
+SliderMultiplier: 1.4
+SliderTickRate: 1
+
+[Events]
+//Background and video events
+//Break Periods
+
+[TimingPoints]
+0,500,4,2,1,60,1,0
+
+[HitObjects]
+64,192,0,1,0,0:0:0:0:
+192,192,500,1,0,0:0:0:0:
+320,192,1000,1,0,0:0:0:0:
+448,192,1500,1,0,0:0:0:0:
+320,192,2000,1,0,0:0:0:0:
+192,192,2500,1,0,0:0:0:0:
+64,192,3000,1,0,0:0:0:0:
+448,192,3500,1,0,0:0:0:0:
+64,192,4000,1,0,0:0:0:0:
+192,192,4500,1,0,0:0:0:0:
+320,192,5000,1,0,0:0:0:0:
+448,192,5500,1,0,0:0:0:0:
+320,192,6000,1,0,0:0:0:0:
+192,192,6500,1,0,0:0:0:0:
+64,192,7000,1,0,0:0:0:0:
+448,192,7500,1,0,0:0:0:0:
+64,192,8000,1,0,0:0:0:0:
+192,192,8500,1,0,0:0:0:0:
+320,192,9000,1,0,0:0:0:0:
+448,192,9500,1,0,0:0:0:0:
+320,192,10000,1,0,0:0:0:0:
+192,192,10500,1,0,0:0:0:0:
+64,192,11000,1,0,0:0:0:0:
+448,192,11500,1,0,0:0:0:0:
+64,192,12000,1,0,0:0:0:0:
+192,192,12500,1,0,0:0:0:0:
+320,192,13000,1,0,0:0:0:0:
+448,192,13500,1,0,0:0:0:0:
+320,192,14000,1,0,0:0:0:0:
+192,192,14500,1,0,0:0:0:0:
+64,192,15000,1,0,0:0:0:0:
+448,192,15500,1,0,0:0:0:0:

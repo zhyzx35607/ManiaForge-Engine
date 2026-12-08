@@ -11,7 +11,7 @@ import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 
 TOOL_DIR = Path(__file__).resolve().parent
@@ -20,9 +20,14 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from tools.personal_records.store import save_play  # noqa: E402
 from tools.input_calibration.settings import read_preferences, write_preferences  # noqa: E402
+from tools.lrc_lyrics.store import LyricsStore  # noqa: E402
 
 
 class GhostRaceHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, lyrics_store: LyricsStore | None = None, **kwargs):
+        self.lyrics_store = lyrics_store or LyricsStore()
+        super().__init__(*args, **kwargs)
+
     def translate_path(self, path: str) -> str:
         request_path = urlsplit(path).path
         if request_path in {"/input-calibration", "/input-calibration/", "/input-calibration/index.html"}:
@@ -36,6 +41,9 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
             return str(REPO_ROOT / "tools" / "judgement_analysis" / "index.html")
         if request_path == "/sample/evening-garden.osu":
             return str(REPO_ROOT / "tools" / "personal_records" / "fixtures" / "evening-garden.osu")
+        if request_path in {"/lrc-demo/skyline-demo.osu", "/lrc-demo/skyline-demo.wav"}:
+            asset = request_path.removeprefix("/lrc-demo/")
+            return str(REPO_ROOT / "tools" / "lrc_lyrics" / "fixtures" / asset)
         if request_path == "/section-practice/state.js":
             return str(REPO_ROOT / "tools" / "section_practice" / "state.js")
         if request_path == "/practice-speed/clock.js":
@@ -67,13 +75,23 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         request_path = urlsplit(self.path).path
+        if request_path == "/api/lyrics":
+            try:
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                song_ids = query.get("song_id", [])
+                if len(song_ids) != 1 or not song_ids[0].strip():
+                    raise ValueError("必须提供唯一的 song_id")
+                self._json(200, {"lyrics": self.lyrics_store.get(song_ids[0])})
+            except (OSError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+            return
         if request_path == "/api/settings":
             try:
                 self._json(200, read_preferences())
             except (OSError, ValueError, RuntimeError) as error:
                 self._json(500, {"error": f"读取本机输入设置失败：{error}"})
             return
-        if request_path == "/section-practice/fixtures/loop-study.wav":
+        if request_path in {"/section-practice/fixtures/loop-study.wav", "/lrc-demo/skyline-demo.wav"}:
             self._serve_audio_range()
             return
         super().do_GET()
@@ -136,6 +154,26 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         request_path = urlsplit(self.path).path
+        if request_path == "/api/lyrics":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                request = json.loads(self.rfile.read(length)) if length else {}
+                if not isinstance(request, dict):
+                    raise ValueError("歌词设置请求必须是 JSON 对象")
+                song_id = request.get("song_id")
+                offset_ms = request.get("offset_ms")
+                lyrics = self.lyrics_store.set_offset(song_id, offset_ms)
+            except json.JSONDecodeError:
+                self._json(400, {"error": "歌词设置请求格式无效"})
+                return
+            except KeyError:
+                self._json(404, {"error": "这首歌尚未导入歌词"})
+                return
+            except (OSError, TypeError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(200, {"lyrics": lyrics})
+            return
         if request_path == "/api/results":
             try:
                 length = int(self.headers.get("Content-Length", "0"))

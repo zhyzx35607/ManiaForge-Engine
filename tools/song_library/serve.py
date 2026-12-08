@@ -21,16 +21,18 @@ REPO_ROOT = TOOL_DIR.parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 from tools.song_library.store import LibraryStore  # noqa: E402
+from tools.lrc_lyrics.store import LyricsStore  # noqa: E402
 
 
-MAX_REQUEST_BYTES = 64 * 1024
+MAX_REQUEST_BYTES = 128 * 1024
 MAX_CHART_BYTES = 16 * 1024 * 1024
 SM_NOTES = re.compile(r"#NOTES\s*:\s*.*?;", re.IGNORECASE | re.DOTALL)
 
 
 class SongLibraryHandler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, library_store: LibraryStore, player_url: str, **kwargs):
+    def __init__(self, *args, library_store: LibraryStore, lyrics_store: LyricsStore | None = None, player_url: str, **kwargs):
         self.library_store = library_store
+        self.lyrics_store = lyrics_store or LyricsStore()
         self.player_url = player_url.rstrip("/") + "/"
         super().__init__(*args, **kwargs)
 
@@ -46,7 +48,7 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length", "0"))
         if length < 1 or length > MAX_REQUEST_BYTES:
-            raise ValueError("request body must be between 1 byte and 64 KB")
+            raise ValueError("请求正文必须为 1 字节至 128 KB")
         body = json.loads(self.rfile.read(length))
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
@@ -117,6 +119,12 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         request = urlsplit(self.path)
+        if request.path == "/api/lyrics":
+            try:
+                self._json(200, {"lyrics": self.lyrics_store.get(self._query_song_id())})
+            except (OSError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+            return
         if request.path == "/api/config":
             self._json(200, {"player_url": self.player_url})
             return
@@ -214,7 +222,7 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         request_path = urlsplit(self.path).path
-        if request_path not in {"/api/roots", "/api/rescan"}:
+        if request_path not in {"/api/roots", "/api/rescan", "/api/lyrics"}:
             self.send_error(404)
             return
         try:
@@ -223,6 +231,17 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
                 if not isinstance(path, str) or not path.strip():
                     raise ValueError("path is required")
                 snapshot = self.library_store.add_root(path.strip())
+            elif request_path == "/api/lyrics":
+                body = self._body()
+                if "offset_ms" in body:
+                    try:
+                        lyrics = self.lyrics_store.set_offset(body.get("song_id"), body.get("offset_ms"))
+                    except KeyError as error:
+                        raise ValueError("这首歌尚未导入歌词") from error
+                else:
+                    lyrics = self.lyrics_store.save(body.get("song_id"), body.get("lrc_text"))
+                self._json(200, {"lyrics": lyrics})
+                return
             else:
                 snapshot = self.library_store.rescan()
         except (OSError, TypeError, ValueError) as error:
@@ -231,18 +250,31 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
         self._json(200, snapshot)
 
     def do_DELETE(self) -> None:
-        if urlsplit(self.path).path != "/api/roots":
+        request_path = urlsplit(self.path).path
+        if request_path not in {"/api/roots", "/api/lyrics"}:
             self.send_error(404)
             return
         try:
-            path = self._body().get("path")
-            if not isinstance(path, str) or not path.strip():
-                raise ValueError("path is required")
-            snapshot = self.library_store.remove_root(path.strip())
+            body = self._body()
+            if request_path == "/api/lyrics":
+                self.lyrics_store.remove(body.get("song_id"))
+                self._json(200, {"lyrics": None})
+                return
+            else:
+                path = body.get("path")
+                if not isinstance(path, str) or not path.strip():
+                    raise ValueError("path is required")
+                snapshot = self.library_store.remove_root(path.strip())
         except (OSError, TypeError, ValueError) as error:
             self._json(400, {"error": str(error)})
             return
         self._json(200, snapshot)
+
+    def _query_song_id(self) -> str:
+        values = parse_qs(urlsplit(self.path).query, keep_blank_values=True).get("song_id", [])
+        if len(values) != 1 or not values[0]:
+            raise ValueError("必须提供唯一的 song_id")
+        return values[0]
 
     def log_message(self, format: str, *args: object) -> None:
         # Keep chart folder paths out of normal request logs.
@@ -251,12 +283,19 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8768, help="HTTP port (default: 8768)")
+    parser = argparse.ArgumentParser(
+        description="启动本机曲库浏览器，管理谱面和同步歌词。",
+        usage="用法：%(prog)s [--port 端口] [--player-url 地址]",
+        add_help=False,
+    )
+    parser._optionals.title = "选项"
+    parser.add_argument("-h", "--help", action="help", help="显示此帮助信息并退出")
+    parser.add_argument("--port", metavar="端口", type=int, default=8768, help="本机 HTTP 端口（默认：8768）")
     parser.add_argument(
         "--player-url",
         default="http://127.0.0.1:8765/",
-        help="existing Ghost Race URL used by the launch button",
+        metavar="地址",
+        help="启动按钮使用的 Ghost Race 地址",
     )
     args = parser.parse_args(argv)
 
@@ -267,9 +306,9 @@ def main(argv: list[str] | None = None) -> int:
         player_url=args.player_url,
     )
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
-    print(f"Mania Song Library ready at http://127.0.0.1:{server.server_port}/")
-    print(f"Ghost Race launch target: {args.player_url}")
-    print("Press Ctrl+C to stop.")
+    print(f"ManiaForge 曲库已启动：http://127.0.0.1:{server.server_port}/")
+    print(f"Ghost Race 启动地址：{args.player_url}")
+    print("按 Ctrl+C 停止。")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
