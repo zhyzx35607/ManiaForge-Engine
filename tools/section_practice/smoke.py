@@ -254,7 +254,7 @@ def main() -> None:
             )
 
             for next_rate in RATES[1:]:
-                page.locator("#rate").select_option(str(next_rate))
+                page.locator("#rate").select_option(format(next_rate, "g"))
                 page.locator("#start-button").click()
                 round_number += 1
                 wait_for_playback_start(page, round_number)
