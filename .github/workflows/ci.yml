@@ -32,3 +32,6 @@ jobs:
       - run: python tools/judgement_analysis/smoke.py
         env:
           PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
+      - run: python tools/song_library/smoke.py
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
