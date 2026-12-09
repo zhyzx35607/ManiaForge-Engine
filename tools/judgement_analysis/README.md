@@ -19,4 +19,4 @@ node tools/ghost_race/tests/judgement-ledger.test.cjs
 python3 tools/judgement_analysis/smoke.py
 ```
 
-实机手动检查：运行 `python3 tools/ghost_race/serve.py`，打开 <http://127.0.0.1:8765/>，选择 target 对手并上传 `fixtures/judgement-short.osu`。开始后在前两个音符处按 `S`、`D`，漏掉第三个；结算时打开“本局乐段时机”，确认命中和漏击分别统计、时间轴标记显示毫秒和方向，并点击标记确认播放器跳至对应谱面时间。
+主 README 的[实机手动冒烟步骤](../../README.md#实机手动冒烟)使用隔离的零偏移设置，检查一次提前、一次滞后、一次漏击以及时间轴定位。

@@ -6,7 +6,7 @@ ManiaForge Engine 是一套开源的 osu!mania 谱面工具，包含谱面分析
 
 - **MIDI 制谱**：选择本机 MIDI 和旋律轨，查看轨道信息、试听旋律并预览四键分布；选择简单或标准密度及长音阈值，生成可由播放器加载的 osu!mania 谱面和 WAV 试听音频。
 - **谱面处理**：解析、验证、规范化和比较谱面；支持 osu!mania、StepMania dance-single 与版本化 JSON 之间的转换，并提供难度分析工具。
-- **本地游玩和练习**：浏览器播放器支持四键游玩、长按判定、A/B 区间循环和逐轮统计。谱面与配套音频可从本地曲库选择。
+- **本地游玩和练习**：浏览器播放器支持四键游玩、长按判定、A/B 区间循环、逐轮统计和结算后的乐段时机复盘。谱面与配套音频可从本地曲库选择。
 - **曲库和歌单**：扫描本机曲目目录、收藏歌曲、选择难度并编排歌单；也可为歌曲导入 LRC 歌词。
 - **辅助工具**：包括谱面编辑器、输入偏移校准、个人记录、逐键判定分析和难度编排等浏览器工具。
 - **本地素材**：示例素材为原创或明确许可内容。请只导入和分享自己有权使用的 MIDI、谱面及音频。
@@ -68,7 +68,14 @@ python3 tools/midi_chart_maker/smoke.py
 
 曲目详情页可以导入本机 `.lrc` 歌词；进入播放器后启用歌词显示。歌词依音频时间定位，也可按歌曲调整毫秒偏移。播放器顶部的输入偏移校准会根据节拍敲击给出建议，偏移只用于判定输入，不会改动谱面。
 
-Ghost Race 每轮结算后可以打开“本局乐段时机”，按固定乐段汇总本局真实命中的提前数、滞后数和命中样本数，漏击单独计数。时间轴上的判定可点击回到该谱面时间继续练习；标签显示提前或滞后方向及毫秒偏差。统计数据只在当前浏览器会话中保存。
+Ghost Race 每轮结算后可以打开“本局乐段时机”，按固定乐段汇总本局真实命中的提前数、滞后数和命中样本数，漏击单独计数且不计入时间偏差。时间轴上的判定可点击回到该谱面时间继续练习；标签显示提前或滞后方向及毫秒偏差。统计数据只在当前浏览器会话中保存。
+
+首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
+
+```sh
+python3 -m pip install playwright
+PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+```
 
 运行逐键分析的统计测试和真实浏览器冒烟：
 
@@ -78,14 +85,17 @@ node tools/ghost_race/tests/judgement-ledger.test.cjs
 python3 tools/judgement_analysis/smoke.py
 ```
 
-浏览器冒烟需要先安装 Playwright 与 Chromium：
+### 实机手动冒烟
+
+实机冒烟可用隔离的零偏移设置启动播放器。在终端执行以下命令，并保持服务运行：
 
 ```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+SMOKE_SETTINGS_DIR=$(mktemp -d)
+printf '{"timing_offset_ms":0}\n' > "$SMOKE_SETTINGS_DIR/settings.json"
+MANIAFORGE_SETTINGS_PATH="$SMOKE_SETTINGS_DIR/settings.json" python3 tools/ghost_race/serve.py
 ```
 
-也可实机确认结算入口：启动 `python3 tools/ghost_race/serve.py` 并打开 <http://127.0.0.1:8765/>，选择 Ghost Race 的 target 对手并上传 `tools/judgement_analysis/fixtures/judgement-short.osu`。开始游玩后在前两个音符处分别按 `S`、`D`，故意漏掉第三个；结算时打开“本局乐段时机”，检查漏击单列、命中时间轴上的毫秒与提前/滞后方向，并点击一个命中标记确认播放器定位到对应谱面时间。
+打开 <http://127.0.0.1:8765/>，确认当前输入偏移为 `0 ms`，选择 Ghost Race 的 target 对手并上传 `tools/judgement_analysis/fixtures/judgement-short.osu`。谱面三个音符时间分别为 1000、2000、3000 ms。开始后在第一个音符到达判定线前约 50 ms 按 `S`，在第二个音符经过判定线后约 50 ms 按 `D`，故意漏掉第三个音符。结算时打开“本局乐段时机”，检查同一乐段显示提前 1、滞后 1、样本 2、漏击 1；时间轴应显示带方向的毫秒标记和无偏差的漏击标记。点击任一命中标记，确认播放器定位到该音符附近并保留本局结算结果。完成后按 `Ctrl+C` 结束服务，再在原终端执行 `rm -r "$SMOKE_SETTINGS_DIR"` 清理临时设置目录。
 
 可用仓库自带的原创曲目“窗沿的晨光”体验歌词导入：分别在两个终端启动曲库和播放器，将 `tools/lrc_lyrics/fixtures` 添加为曲库目录并扫描；在歌曲详情中选择 `skyline-demo.lrc` 预览并保存，再启动该曲目。播放器中勾选“显示歌词”，按 `S`、`D`、`K`、`L` 游玩。演示谱面、WAV、LRC 和 CC0 授权说明都在 `tools/lrc_lyrics/fixtures`，无需下载外部歌曲或歌词。播放器使用音频当前播放时间定位歌词；暂停菜单可以保存该歌曲的歌词提前/延后毫秒数。
 
