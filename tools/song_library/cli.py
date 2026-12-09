@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""将本地 Mania 谱面目录加入曲库，或重新扫描已保存的目录。"""
+"""将本地 Mania 谱面目录加入曲库，或重新扫描已保存的目录。
+
+导入和管理 LRC 歌词请启动曲库网页，并在歌曲详情中操作。
+"""
 
 from __future__ import annotations
 
