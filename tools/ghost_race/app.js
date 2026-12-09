@@ -624,7 +624,8 @@
         const audioSeconds = practiceClock.audioTimeAtChartMs(state.clock, state.practice.audioAnchorSeconds, state.practice.audioAnchorChartMs);
         if (Number.isFinite(audioSeconds)) return audioSeconds * 1000;
       }
-      if (state.practice.audioStarted && Number.isFinite(els.audio.currentTime)) return els.audio.currentTime * 1000;
+      // Muted countdown playback also has a media clock, before audioStarted is set.
+      if ((state.running || state.practice.audioStarted) && !els.audioRow.hidden && Number.isFinite(els.audio.currentTime)) return els.audio.currentTime * 1000;
       return state.clock + (state.chart?.origin_ms || 0);
     }
     function renderLyrics() {
