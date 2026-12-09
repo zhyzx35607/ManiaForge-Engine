@@ -25,7 +25,6 @@ class ChineseArgumentParser(argparse.ArgumentParser):
 def main(argv: list[str] | None = None) -> int:
     parser = ChineseArgumentParser(
         description=__doc__,
-        usage="%(prog)s [选项] {scan} ...",
         add_help=False,
     )
     parser._positionals.title = "位置参数"
