@@ -96,6 +96,11 @@
               <button id="lyrics-save" class="primary" type="button" disabled>导入并保存</button>
               <button id="lyrics-remove" class="quiet-button" type="button" hidden>移除歌词</button>
             </div>
+            <div class="lyrics-offset-controls">
+              <label for="lyrics-offset">歌词提前 / 延后（毫秒）</label>
+              <input id="lyrics-offset" type="number" min="-10000" max="10000" step="10" value="0" disabled>
+              <button id="lyrics-offset-save" type="button" disabled>保存偏移</button>
+            </div>
             <p id="lyrics-status" class="hint" role="status" aria-live="polite">歌词保存在本机歌库设置中，不会修改谱面文件。</p>
             <ol id="lyrics-preview" class="lyrics-preview" aria-label="歌词预览"></ol>
           </section>

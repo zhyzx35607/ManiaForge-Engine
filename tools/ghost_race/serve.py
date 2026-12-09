@@ -221,10 +221,18 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
         self._json(200, preferences)
 
 
+class ChineseArgumentParser(argparse.ArgumentParser):
+    def format_usage(self) -> str:
+        return super().format_usage().replace("usage: ", "用法：", 1)
+
+    def format_help(self) -> str:
+        return super().format_help().replace("usage: ", "用法：", 1)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(
+    parser = ChineseArgumentParser(
         description=__doc__,
-        usage="用法：%(prog)s [--host 地址] [--port 端口]",
+        usage="%(prog)s [--host 地址] [--port 端口]",
         add_help=False,
     )
     parser._optionals.title = "选项"

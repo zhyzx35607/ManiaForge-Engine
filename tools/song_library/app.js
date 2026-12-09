@@ -11,6 +11,7 @@
     audioEmpty: $('audio-empty'), audioLabel: $('audio-label'), launch: $('launch-button'), launchHint: $('launch-hint'),
     lyricsFile: $('lyrics-file'), lyricsChoose: $('lyrics-choose'), lyricsSave: $('lyrics-save'),
     lyricsRemove: $('lyrics-remove'), lyricsLabel: $('lyrics-label'), lyricsStatus: $('lyrics-status'), lyricsPreview: $('lyrics-preview'),
+    lyricsOffset: $('lyrics-offset'), lyricsOffsetSave: $('lyrics-offset-save'),
     playerLink: $('player-link'), editorLink: $('editor-link'),
     playlistCount: $('playlist-count'), playlistCreate: $('playlist-create-form'), playlistName: $('playlist-name'),
     playlistSelect: $('playlist-select'), playlistRename: $('playlist-rename-form'), playlistRenameInput: $('playlist-rename'),
@@ -77,6 +78,11 @@
     const hasSavedLyrics = Boolean(state.selected?.lyrics);
     elements.lyricsRemove.hidden = !hasSavedLyrics;
     elements.lyricsRemove.disabled = !hasSavedLyrics;
+    const offsetMs = record?.offset_ms ?? state.selected?.lyrics?.offset_ms ?? 0;
+    elements.lyricsOffset.value = String(offsetMs);
+    const canAdjustOffset = hasSavedLyrics && state.pendingLrc === null;
+    elements.lyricsOffset.disabled = !canAdjustOffset;
+    elements.lyricsOffsetSave.disabled = !canAdjustOffset;
     if (!record) elements.lyricsStatus.textContent = '可选择 LRC 文件导入。歌词保存在本机设置中，不会修改谱面。';
   }
 
@@ -339,6 +345,9 @@
     elements.lyricsSave.disabled = true;
     elements.lyricsRemove.hidden = true;
     elements.lyricsRemove.disabled = true;
+    elements.lyricsOffset.value = '0';
+    elements.lyricsOffset.disabled = true;
+    elements.lyricsOffsetSave.disabled = true;
     elements.lyricsStatus.classList.remove('error');
     elements.empty.hidden = true;
     elements.details.hidden = false;
@@ -698,6 +707,39 @@
       elements.lyricsStatus.classList.add('error');
     } finally {
       if (state.selected === row) elements.lyricsRemove.disabled = false;
+    }
+  });
+  elements.lyricsOffsetSave.addEventListener('click', async () => {
+    const row = state.selected;
+    const offsetMs = Number(elements.lyricsOffset.value);
+    if (!row?.lyrics || state.pendingLrc !== null) return;
+    if (!Number.isInteger(offsetMs) || offsetMs < -10000 || offsetMs > 10000) {
+      elements.lyricsStatus.textContent = '歌词偏移必须是 −10000 至 +10000 的整数毫秒。';
+      elements.lyricsStatus.classList.add('error');
+      return;
+    }
+    elements.lyricsOffset.disabled = true;
+    elements.lyricsOffsetSave.disabled = true;
+    elements.lyricsStatus.classList.remove('error');
+    elements.lyricsStatus.textContent = '正在保存歌词偏移…';
+    try {
+      const result = await request('/api/lyrics', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ song_id: row.song_id, offset_ms: offsetMs })
+      });
+      if (state.selected !== row) return;
+      row.lyrics = result.lyrics;
+      renderLyrics(row.lyrics);
+      elements.lyricsStatus.textContent = `已为这首歌保存 ${offsetMs >= 0 ? '+' : ''}${offsetMs} ms 偏移。`;
+    } catch (error) {
+      if (state.selected !== row) return;
+      elements.lyricsStatus.textContent = error.message;
+      elements.lyricsStatus.classList.add('error');
+    } finally {
+      if (state.selected === row) {
+        elements.lyricsOffset.disabled = !row.lyrics;
+        elements.lyricsOffsetSave.disabled = !row.lyrics;
+      }
     }
   });
   elements.audio.addEventListener('error', () => {
