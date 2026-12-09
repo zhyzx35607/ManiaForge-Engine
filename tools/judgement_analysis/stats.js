@@ -8,6 +8,7 @@
   const BIN_WIDTH_MS = 20;
   const FIRST_BIN_MS = -120;
   const BIN_COUNT = 12;
+  const PHRASE_INTERVAL_MS = 10000;
   const PRACTICE_HALF_WINDOW_MS = 2500;
   const MIN_CLIP_MS = 250;
 
@@ -46,6 +47,37 @@
       misses: lanes.reduce((sum, lane) => sum + lane.misses, 0),
       hits: lanes.reduce((sum, lane) => sum + lane.hits, 0)
     };
+  }
+
+  function summarizePhrases(run) {
+    const phrases = new Map();
+    for (const record of run.records) {
+      const timeMs = Number(record.time_ms);
+      if (!Number.isFinite(timeMs) || timeMs < 0) continue;
+      const index = Math.floor(timeMs / PHRASE_INTERVAL_MS);
+      if (!phrases.has(index)) {
+        const startMs = index * PHRASE_INTERVAL_MS;
+        phrases.set(index, {
+          index,
+          start_ms: startMs,
+          end_ms: startMs + PHRASE_INTERVAL_MS,
+          early: 0,
+          late: 0,
+          samples: 0,
+          misses: 0
+        });
+      }
+      const phrase = phrases.get(index);
+      if (record.judgment === 'miss') {
+        phrase.misses++;
+        continue;
+      }
+      if (record.error_ms == null || !Number.isFinite(Number(record.error_ms))) continue;
+      phrase.samples++;
+      if (record.error_ms < 0) phrase.early++;
+      if (record.error_ms > 0) phrase.late++;
+    }
+    return Array.from(phrases.values()).sort((left, right) => left.index - right.index);
   }
 
   function recommendedClip(timeMs, durationMs) {
@@ -98,5 +130,5 @@
     return `/?${query.toString()}#osu=${encodeChart(run.chart_text)}`;
   }
 
-  return { analyzeRun, recommendedClip, formatTime, formatError, judgmentLabel, encodeChart, practiceUrl };
+  return { analyzeRun, summarizePhrases, PHRASE_INTERVAL_MS, recommendedClip, formatTime, formatError, judgmentLabel, encodeChart, practiceUrl };
 });

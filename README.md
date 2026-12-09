@@ -68,6 +68,25 @@ python3 tools/midi_chart_maker/smoke.py
 
 曲目详情页可以导入本机 `.lrc` 歌词；进入播放器后启用歌词显示。歌词依音频时间定位，也可按歌曲调整毫秒偏移。播放器顶部的输入偏移校准会根据节拍敲击给出建议，偏移只用于判定输入，不会改动谱面。
 
+Ghost Race 每轮结算后可以打开“本局乐段时机”，按固定乐段汇总本局真实命中的提前数、滞后数和命中样本数，漏击单独计数。时间轴上的判定可点击回到该谱面时间继续练习；标签显示提前或滞后方向及毫秒偏差。统计数据只在当前浏览器会话中保存。
+
+运行逐键分析的统计测试和真实浏览器冒烟：
+
+```sh
+node tools/judgement_analysis/analysis.test.cjs
+node tools/ghost_race/tests/judgement-ledger.test.cjs
+python3 tools/judgement_analysis/smoke.py
+```
+
+浏览器冒烟需要先安装 Playwright 与 Chromium：
+
+```sh
+python3 -m pip install playwright
+PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+```
+
+也可实机确认结算入口：启动 `python3 tools/ghost_race/serve.py` 并打开 <http://127.0.0.1:8765/>，选择 Ghost Race 的 target 对手并上传 `tools/judgement_analysis/fixtures/judgement-short.osu`。开始游玩后在前两个音符处分别按 `S`、`D`，故意漏掉第三个；结算时打开“本局乐段时机”，检查漏击单列、命中时间轴上的毫秒与提前/滞后方向，并点击一个命中标记确认播放器定位到对应谱面时间。
+
 可用仓库自带的原创曲目“窗沿的晨光”体验歌词导入：分别在两个终端启动曲库和播放器，将 `tools/lrc_lyrics/fixtures` 添加为曲库目录并扫描；在歌曲详情中选择 `skyline-demo.lrc` 预览并保存，再启动该曲目。播放器中勾选“显示歌词”，按 `S`、`D`、`K`、`L` 游玩。演示谱面、WAV、LRC 和 CC0 授权说明都在 `tools/lrc_lyrics/fixtures`，无需下载外部歌曲或歌词。播放器使用音频当前播放时间定位歌词；暂停菜单可以保存该歌曲的歌词提前/延后毫秒数。
 
 ## 构建与检查
