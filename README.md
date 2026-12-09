@@ -43,7 +43,7 @@ python3 -m tools.midi_chart_maker.cli generate tools/midi_chart_maker/examples/o
 python3 -m tools.midi_chart_maker.cli generate tools/midi_chart_maker/examples/original-melody.mid --track 2 --difficulty hard --hold-threshold-ms 250 --output-dir /tmp/maniaforge-midi-demo --title "原创旋律示例" --artist "ManiaForge"
 ```
 
-命令会显示选中轨道、按键分布和长按数量。也可在曲库页面打开“MIDI 制谱”面板，选择本机 MIDI，试听轨道、设置旋律轨和难度，并查看按键分布预览。将生成目录 `/tmp/maniaforge-midi-demo` 加入曲库并扫描，即可从普通曲库入口加载新谱面。示例 MIDI 与生成脚本为原创 CC0 素材，许可见 [示例许可](tools/midi_chart_maker/examples/LICENSE.txt)。
+命令会显示选中轨道、按键分布和长按数量。也可先启动曲库，再点页面顶部的“本地 MIDI 制谱”进入导入页面：选择本机 MIDI 后，可以试听所选轨道、设置旋律轨和难度，并查看按键分布预览。网页生成时可直接选择已登记的曲库目录，完成后重新扫描即可从普通曲库入口加载新谱面；使用命令行时，将输出目录添加到曲库目录后扫描。示例 MIDI 与生成脚本为原创 CC0 素材，许可见 [示例许可](tools/midi_chart_maker/examples/LICENSE.txt)。
 
 运行端到端转换冒烟检查：
 

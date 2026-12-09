@@ -15,7 +15,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
-from tools.midi_chart_maker.generator import read_midi  # noqa: E402
+from tools.midi_chart_maker.generator import MidiNote, _thin_notes, read_midi  # noqa: E402
 from tools.song_library.index import scan_root  # noqa: E402
 
 
@@ -33,14 +33,23 @@ EXPECTED_NOTE_TIMES = [
 ]
 
 
-def _verify_audio(path: Path) -> None:
+def _verify_audio(path: Path, note_times_ms: list[int]) -> None:
     with wave.open(str(path), "rb") as audio:
         assert audio.getnchannels() == 1
         assert audio.getsampwidth() == 2
-        assert audio.getframerate() >= 8000
-        assert audio.getnframes() > audio.getframerate() * 4
+        sample_rate = audio.getframerate()
+        assert sample_rate >= 8000
+        assert audio.getnframes() > sample_rate * 4
         samples = audio.readframes(audio.getnframes())
-    assert any(sample[0] for sample in struct.iter_unpack("<h", samples)), f"{path.name} 是静音文件"
+    decoded = [sample[0] for sample in struct.iter_unpack("<h", samples)]
+    assert any(decoded), f"{path.name} 是静音文件"
+    for note_time_ms in note_times_ms:
+        # 读谱面事件本身，而不是 MIDI 输入，核对合成 WAV 在对应位置确有声音。
+        start = round(note_time_ms * sample_rate / 1000)
+        window = decoded[start + sample_rate // 200 : start + sample_rate * 35 // 1000]
+        assert window and max(map(abs, window)) > 100, (
+            f"{path.name} 在谱面 {note_time_ms}ms 音符附近没有试听声音"
+        )
 
 
 def _read_osu_objects(path: Path) -> list[dict[str, int | bool]]:
@@ -70,7 +79,35 @@ def _read_osu_objects(path: Path) -> list[dict[str, int | bool]]:
     return objects
 
 
+def _read_osu_timing_points(path: Path) -> list[tuple[int, float, int]]:
+    text = path.read_text(encoding="utf-8")
+    section = False
+    points = []
+    for line in text.splitlines():
+        if line == "[TimingPoints]":
+            section = True
+            continue
+        if section and line.startswith("["):
+            break
+        if section and line.strip() and not line.startswith("//"):
+            fields = line.split(",")
+            if len(fields) >= 8 and fields[6] == "1":
+                points.append((int(fields[0]), float(fields[1]), int(fields[2])))
+    return points
+
+
 def main() -> None:
+    boundary_notes = [
+        MidiNote(0, 40, 60, 20),
+        MidiNote(219, 259, 62, 127),
+        MidiNote(220, 260, 64, 80),
+        MidiNote(440, 480, 65, 80),
+    ]
+    thinned = _thin_notes(boundary_notes, 220)
+    assert [note.start_ms for note in thinned] == [219, 440], (
+        "简单档密度筛选应按力度取样，并保证相邻保留音至少间隔阈值"
+    )
+
     document = read_midi(DEMO_MIDI)
     melody_tracks = [track for track in document.tracks if track.notes]
     assert len(melody_tracks) == 1, "原创示例应包含一条旋律轨"
@@ -119,9 +156,12 @@ def main() -> None:
             assert len(generated["lane_counts"]) == 4
             assert all(count > 0 for count in generated["lane_counts"])
             objects = _read_osu_objects(chart_path)
+            assert _read_osu_timing_points(chart_path) == [(0, 500.0, 4), (2000, 400.0, 4)], (
+                "osu! timing points 应保留 120 BPM 到 150 BPM 的速度变化和 4/4 拍号"
+            )
             assert len(objects) == generated["note_count"]
             assert [sum(item["column"] == lane for item in objects) for lane in range(4)] == generated["lane_counts"]
-            _verify_audio(audio_path)
+            _verify_audio(audio_path, [int(item["time_ms"]) for item in objects])
             assert any(item["is_hold"] for item in objects), "谱面应包含长音"
             charts[difficulty] = objects
             chart_paths.add(chart_path.resolve())

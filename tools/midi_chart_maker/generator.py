@@ -32,6 +32,7 @@ class MidiDocument:
     ticks_per_beat: int
     tracks: tuple[MidiTrack, ...]
     duration_ms: int
+    tempo_changes_ms: tuple[tuple[int, int], ...] = ((0, 500_000),)
 
 
 class MidiFormatError(ValueError):
@@ -178,6 +179,15 @@ def read_midi(path: str | Path) -> MidiDocument:
         base_tick, tempo = collapsed[index]
         return round(tempo_ms[index] + (tick - base_tick) * tempo / division / 1000)
 
+    # 保留绝对时间上的速度图，后续写入 osu! timing points。
+    tempo_changes_ms: list[tuple[int, int]] = []
+    for tick, tempo in collapsed:
+        time_ms = milliseconds(tick)
+        if tempo_changes_ms and tempo_changes_ms[-1][0] == time_ms:
+            tempo_changes_ms[-1] = (time_ms, tempo)
+        else:
+            tempo_changes_ms.append((time_ms, tempo))
+
     tracks = []
     last_tick = 0
     for index, (name, _, raw_notes, track_end) in enumerate(parsed):
@@ -187,24 +197,36 @@ def read_midi(path: str | Path) -> MidiDocument:
             for start, end, pitch, velocity in sorted(raw_notes, key=lambda note: (note[0], note[2]))
         )
         tracks.append(MidiTrack(index, name or f"轨道 {index + 1}", notes))
-    return MidiDocument(Path(path).stem, division, tuple(tracks), milliseconds(last_tick))
+    return MidiDocument(
+        Path(path).stem,
+        division,
+        tuple(tracks),
+        milliseconds(last_tick),
+        tuple(tempo_changes_ms),
+    )
 
 
 def _thin_notes(notes: list[MidiNote], minimum_gap_ms: int) -> list[MidiNote]:
-    """按最小间隔合并密集旋律片段，每段保留力度最高的音符。"""
+    """按密度窗口保留力度最高的音符，并确保保留音之间达到最小间隔。"""
     if minimum_gap_ms <= 0:
         return notes
     result: list[MidiNote] = []
-    group: list[MidiNote] = []
-    group_end = -1
-    for note in notes:
-        if group and note.start_ms - group_end >= minimum_gap_ms:
-            result.append(max(group, key=lambda item: (item.velocity, -item.start_ms)))
-            group = []
-        group.append(note)
-        group_end = note.start_ms
-    if group:
-        result.append(max(group, key=lambda item: (item.velocity, -item.start_ms)))
+    start = 0
+    while start < len(notes):
+        window_end = start + 1
+        window_start_ms = notes[start].start_ms
+        while (window_end < len(notes)
+               and notes[window_end].start_ms - window_start_ms < minimum_gap_ms):
+            window_end += 1
+
+        # 按窗口首音切分，避免用相邻音作边界时把连续快音链式并成
+        # 一个无限长片段；从胜出音开始计最小间隔，避免窗口边界挤音。
+        winner = max(notes[start:window_end], key=lambda item: (item.velocity, -item.start_ms))
+        result.append(winner)
+        next_start_ms = winner.start_ms + minimum_gap_ms
+        start = window_end
+        while start < len(notes) and notes[start].start_ms < next_start_ms:
+            start += 1
     return result
 
 
@@ -230,6 +252,19 @@ def generate_chart(
     minimum_gap_ms = 220 if difficulty == "easy" else 72
     selected = _thin_notes(source_notes, minimum_gap_ms)
     origin_ms = selected[0].start_ms
+    active_tempo = document.tempo_changes_ms[0][1]
+    timing_points = [{"time_ms": 0, "beat_length_ms": active_tempo / 1000}]
+    for time_ms, tempo in document.tempo_changes_ms[1:]:
+        if time_ms <= origin_ms:
+            active_tempo = tempo
+            timing_points[0]["beat_length_ms"] = active_tempo / 1000
+        else:
+            relative_ms = time_ms - origin_ms
+            point = {"time_ms": relative_ms, "beat_length_ms": tempo / 1000}
+            if timing_points[-1]["time_ms"] == relative_ms:
+                timing_points[-1] = point
+            else:
+                timing_points.append(point)
     low_pitch = min(note.pitch for note in selected)
     high_pitch = max(note.pitch for note in selected)
     lane_busy_until = [-1, -1, -1, -1]
@@ -286,6 +321,7 @@ def generate_chart(
         "track_name": document.tracks[track_index].name,
         "origin_ms": origin_ms,
         "duration_ms": max(item["end_time_ms"] for item in objects) + 1,
+        "timing_points": timing_points,
         "hit_objects": objects,
         "audio_notes": audio_notes,
         "preview": {
@@ -297,9 +333,21 @@ def generate_chart(
     }
 
 
+def _osu_metadata(value: object) -> str:
+    """将元数据压成单行，避免 MIDI 轨道名打断谱面结构。"""
+    return "".join(
+        character if ord(character) >= 32 and ord(character) != 127 else " "
+        for character in str(value)
+    ).strip()
+
+
 def to_osu(chart: dict, audio_filename: str) -> str:
     """序列化为 Ghost Race 与曲库可直接加载的 osu!mania v14 文本。"""
     safe_audio = Path(audio_filename).name
+    title = _osu_metadata(chart.get("title", "MIDI 旋律"))
+    artist = _osu_metadata(chart.get("artist", ""))
+    creator = _osu_metadata(chart.get("creator", "ManiaForge MIDI 制谱器"))
+    track_name = _osu_metadata(chart.get("track_name", ""))
     lines = [
         "osu file format v14",
         "",
@@ -313,13 +361,13 @@ def to_osu(chart: dict, audio_filename: str) -> str:
         "[Editor]",
         "",
         "[Metadata]",
-        f"Title:{chart.get('title', 'MIDI 旋律')}",
-        f"TitleUnicode:{chart.get('title', 'MIDI 旋律')}",
-        f"Artist:{chart.get('artist', '')}",
-        f"ArtistUnicode:{chart.get('artist', '')}",
-        f"Creator:{chart.get('creator', 'ManiaForge MIDI 制谱器')}",
+        f"Title:{title}",
+        f"TitleUnicode:{title}",
+        f"Artist:{artist}",
+        f"ArtistUnicode:{artist}",
+        f"Creator:{creator}",
         f"Version:{chart.get('difficulty', '简单')}",
-        f"Source:MIDI {chart.get('track_name', '')}",
+        f"Source:MIDI {track_name}",
         "Tags: MIDI 本地生成 四键练习",
         "",
         "[Difficulty]",
@@ -335,10 +383,12 @@ def to_osu(chart: dict, audio_filename: str) -> str:
         "0,0,\"\",0,0",
         "",
         "[TimingPoints]",
-        "0,500,4,2,1,100,1,0",
-        "",
-        "[HitObjects]",
     ]
+    for point in chart.get("timing_points", [{"time_ms": 0, "beat_length_ms": 500}]):
+        lines.append(
+            f"{int(point['time_ms'])},{point['beat_length_ms']:g},4,2,1,100,1,0"
+        )
+    lines.extend(["", "[HitObjects]"])
     for item in chart["hit_objects"]:
         x = round((item["column"] + 0.5) * 512 / 4)
         start = int(item["time_ms"])
