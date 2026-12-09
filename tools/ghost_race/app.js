@@ -450,7 +450,7 @@
       }
     }
     function schedulePlaylistCountdown() {
-      if (!state.playlist.active || !state.done || !state.playlist.autoAdvance || !playlistNextItem()) return;
+      if (!state.playlist.active || !state.done || state.playlist.switching || !state.playlist.autoAdvance || !playlistNextItem()) return;
       cancelPlaylistCountdown();
       state.playlist.countdownRemaining = 5;
       playlistCancel.hidden = false;
@@ -510,7 +510,7 @@
       loadLyrics(state.playlist.currentItem.song_id);
     }
     function startPlaylistWhenReady() {
-      if (!state.playlist.pendingAutostart || !state.playlist.ready || !state.timingReady) return;
+      if (!state.playlist.pendingAutostart || !state.playlist.ready || !state.timingReady || state.playlist.switching) return;
       state.playlist.pendingAutostart = false;
       start();
     }
@@ -564,10 +564,9 @@
         setStartAvailability();
         renderPlaylistResult();
         loadLyrics(item.song_id);
-        state.playlist.pendingAutostart = true;
-        startPlaylistWhenReady();
       } catch (error) {
         failure = `下一首暂时无法播放：${error.message} 请回到曲库检查或移除该项目。`;
+        state.playlist.pendingAutostart = false;
         state.playlist.ready = Boolean(state.chart && state.ghost);
         setStartAvailability();
         setStatus(failure, 'error');
@@ -576,7 +575,13 @@
         state.playlist.switching = false;
         setStartAvailability();
         renderPlaylistResult();
-        if (failure) playlistStatus.textContent = failure;
+        if (failure) {
+          state.playlist.pendingAutostart = false;
+          playlistStatus.textContent = failure;
+        } else {
+          state.playlist.pendingAutostart = true;
+          startPlaylistWhenReady();
+        }
       }
     }
     function exitPlaylist() {
