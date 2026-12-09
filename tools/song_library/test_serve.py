@@ -171,13 +171,14 @@ class SongLibraryServeTests(unittest.TestCase):
             with self.call(
                 f"/api/playlists/{playlist['id']}/items",
                 method="POST",
-                value={key: row.get(key) for key in ("song_id", "chart_path", "chart_index", "title", "artist", "difficulty", "format")},
+                value={key: row.get(key) for key in ("song_id", "chart_path", "chart_index", "title", "artist", "difficulty", "format", "audio_path", "audio_exists")},
                 headers=headers,
             ):
                 pass
         with self.call(f"/api/playlists/{playlist['id']}") as response:
             saved = json.load(response)
         self.assertEqual([item["chart_index"] for item in saved["items"]], [1, 2])
+        self.assertEqual([item["audio_path"] for item in saved["items"]], [str(self.audio.resolve()), str(self.audio.resolve())])
         with self.call(f"/api/playlists/{playlist['id']}/items/order", method="PATCH", value={"from_index": 0, "to_index": 1}, headers=headers):
             pass
         with self.call(

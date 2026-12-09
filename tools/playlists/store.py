@@ -58,8 +58,12 @@ class PlaylistStore:
         return (
             isinstance(item, dict)
             and isinstance(item.get("song_id"), str)
+            and bool(item["song_id"].strip())
             and isinstance(item.get("chart_path"), str)
+            and bool(item["chart_path"].strip())
             and isinstance(item.get("difficulty"), str)
+            and bool(item["difficulty"].strip())
+            and (item.get("audio_path") is None or isinstance(item.get("audio_path"), str))
             and (
                 item.get("chart_index") is None
                 or (
@@ -151,9 +155,16 @@ class PlaylistStore:
         """按当前曲库记录加入具体谱面；歌曲编号、谱面路径和难度均持久保存。"""
         if not isinstance(item, dict) or not self._valid_item(item):
             raise ValueError("歌单项目必须包含歌曲编号、谱面路径和难度")
+        if item.get("audio_path") is not None and not item["audio_path"].strip():
+            raise ValueError("音频路径必须是非空路径或空值")
         stored = {
             "song_id": item["song_id"],
             "chart_path": str(Path(item["chart_path"]).expanduser()),
+            "audio_path": (
+                str(Path(item["audio_path"]).expanduser())
+                if item.get("audio_path")
+                else None
+            ),
             "title": str(item.get("title") or ""),
             "artist": str(item.get("artist") or ""),
             "difficulty": item["difficulty"],
@@ -216,10 +227,20 @@ class PlaylistStore:
         return enabled
 
     def missing_items(self, playlist_id: str) -> list[dict[str, Any]]:
-        """列出源谱面已不可用的项目，供启动前提示玩家处理。"""
+        """列出谱面或配套音频已不可用的项目，供启动前提示玩家处理。"""
         with self._lock:
             playlist = self._find(self._read(), playlist_id)
-            return [dict(item) for item in playlist["items"] if not Path(item["chart_path"]).is_file()]
+            missing = []
+            for item in playlist["items"]:
+                resources = []
+                if not Path(item["chart_path"]).is_file():
+                    resources.append("谱面")
+                audio_path = item.get("audio_path")
+                if not audio_path or not Path(audio_path).is_file():
+                    resources.append("音频")
+                if resources:
+                    missing.append({**item, "missing_resources": resources})
+            return missing
 
     @staticmethod
     def _name(name: str) -> str:

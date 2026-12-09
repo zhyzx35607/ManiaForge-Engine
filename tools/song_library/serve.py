@@ -533,6 +533,8 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
                         "artist": row["artist"],
                         "difficulty": row["difficulty"],
                         "format": row["format"],
+                        "audio_path": row.get("audio_path"),
+                        "audio_exists": row.get("audio_exists", False),
                     },
                 )
             except KeyError as error:

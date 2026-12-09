@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,8 +17,8 @@ class PlaylistStoreTests(unittest.TestCase):
             self.assertTrue(first.set_favorite("song-a", True))
             playlist = first.create_playlist("每日练习")
             charts = [
-                {"song_id": "song-a", "chart_path": "/charts/a.osu", "title": "A", "difficulty": "Hard"},
-                {"song_id": "song-b", "chart_path": "/charts/b.osu", "title": "B", "difficulty": "Insane"},
+                {"song_id": "song-a", "chart_path": "/charts/a.osu", "audio_path": "/audio/a.wav", "title": "A", "difficulty": "Hard"},
+                {"song_id": "song-b", "chart_path": "/charts/b.osu", "audio_path": "/audio/b.wav", "title": "B", "difficulty": "Insane"},
             ]
             first.add_item(playlist["id"], charts[0])
             first.add_item(playlist["id"], charts[1])
@@ -32,18 +33,53 @@ class PlaylistStoreTests(unittest.TestCase):
             self.assertEqual(saved["playlists"][0]["name"], "热身歌单")
             self.assertEqual([item["difficulty"] for item in saved["playlists"][0]["items"]], ["Insane", "Hard"])
             self.assertEqual([item["chart_path"] for item in saved["playlists"][0]["items"]], ["/charts/b.osu", "/charts/a.osu"])
+            self.assertEqual([item["audio_path"] for item in saved["playlists"][0]["items"]], ["/audio/b.wav", "/audio/a.wav"])
 
-    def test_item_removal_is_by_chart_and_missing_items_are_reported(self) -> None:
+    def test_item_removal_is_by_chart_and_missing_resources_are_reported(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             chart = Path(directory) / "present.osu"
             chart.write_text("chart", encoding="utf-8")
+            missing_audio = Path(directory) / "gone.wav"
+            missing_chart = Path(directory) / "gone.osu"
             store = PlaylistStore(Path(directory) / "state.json")
             playlist = store.create_playlist("本地曲目")
-            store.add_item(playlist["id"], {"song_id": "song", "chart_path": str(chart), "difficulty": "Normal"})
-            store.add_item(playlist["id"], {"song_id": "song", "chart_path": str(Path(directory) / "gone.osu"), "difficulty": "Hard"})
-            self.assertEqual(len(store.missing_items(playlist["id"])), 1)
+            store.add_item(playlist["id"], {
+                "song_id": "song", "chart_path": str(chart), "audio_path": str(missing_audio), "difficulty": "Normal"
+            })
+            store.add_item(playlist["id"], {
+                "song_id": "song", "chart_path": str(missing_chart), "audio_path": str(missing_audio), "difficulty": "Hard"
+            })
+            missing = store.missing_items(playlist["id"])
+            self.assertEqual([item["missing_resources"] for item in missing], [["音频"], ["谱面", "音频"]])
             result = store.remove_item(playlist["id"], str(chart))
             self.assertEqual([item["difficulty"] for item in result["items"]], ["Hard"])
+
+    def test_older_items_without_audio_path_remain_readable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            chart = Path(directory) / "older.osu"
+            chart.write_text("chart", encoding="utf-8")
+            path = Path(directory) / "playlists.json"
+            path.write_text(
+                '{"version":1,"favorites":[],"playlists":[{"id":"old","name":"旧歌单",'
+                f'"items":[{{"song_id":"song","chart_path":{json.dumps(str(chart))},"difficulty":"Normal"}}]}}],'
+                '"auto_advance":false}',
+                encoding="utf-8",
+            )
+            store = PlaylistStore(path)
+            saved_item = store.snapshot()["playlists"][0]["items"][0]
+            self.assertNotIn("audio_path", saved_item)
+            self.assertEqual(store.missing_items("old")[0]["missing_resources"], ["音频"])
+
+    def test_add_item_rejects_non_string_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = PlaylistStore(Path(directory) / "state.json")
+            playlist = store.create_playlist("路径校验")
+            item = {"song_id": "song", "chart_path": "/charts/a.osu", "difficulty": "Hard"}
+            for invalid_path in (None, 3, Path("/charts/a.osu")):
+                with self.subTest(chart_path=invalid_path), self.assertRaises(ValueError):
+                    store.add_item(playlist["id"], {**item, "chart_path": invalid_path})
+            with self.assertRaises(ValueError):
+                store.add_item(playlist["id"], {**item, "audio_path": 3})
 
     def test_stepmania_difficulties_share_path_but_keep_distinct_indexes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -31,6 +31,15 @@ python3 tools/ghost_race/serve.py
 
 打开 <http://127.0.0.1:8765/>，使用 `S`、`D`、`K`、`L` 键或点击轨道游玩。循环练习示例位于 `tools/section_practice/fixtures`，素材许可见该目录的 [说明](tools/section_practice/fixtures/LICENSE.txt)。
 
+也可以在一个终端中同时启动曲库和播放器，按 `Ctrl+C` 结束两个服务：
+
+```sh
+python3 tools/ghost_race/serve.py &
+MANIAFORGE_PLAYER_PID=$!
+trap 'kill "$MANIAFORGE_PLAYER_PID" 2>/dev/null || true' EXIT
+python3 tools/song_library/serve.py
+```
+
 ## 从 MIDI 生成四键谱面
 
 制谱命令不依赖额外 Python 套件或商业音源。先查看 MIDI 的轨道编号、名称和音符数；轨道编号从 1 开始。然后选择旋律轨、难度和长音阈值：
@@ -55,7 +64,7 @@ python3 tools/midi_chart_maker/smoke.py
 
 ## 其他练习功能
 
-曲库支持收藏和连续歌单。添加歌曲时可指定谱面难度；结算后可以手动进入下一首或退出。自动续玩默认关闭，可在设置中启用。收藏、歌单和续玩偏好保存在本机；歌单数据位置可通过 `MANIAFORGE_PLAYLISTS_FILE` 设置。
+曲库支持收藏和连续歌单。添加歌曲时可指定谱面难度；结算后可以手动进入下一首或退出。自动续玩默认关闭，可在设置中启用。收藏、歌单和续玩偏好保存在本机；歌单数据位置可通过 `MANIAFORGE_PLAYLISTS_FILE` 设置。两首原创短曲的[歌单实玩冒烟步骤](tools/song_library/README.md#原创示例素材与手动冒烟)涵盖排序、续玩、取消倒计时和重启恢复。
 
 曲目详情页可以导入本机 `.lrc` 歌词；进入播放器后启用歌词显示。歌词依音频时间定位，也可按歌曲调整毫秒偏移。播放器顶部的输入偏移校准会根据节拍敲击给出建议，偏移只用于判定输入，不会改动谱面。
 

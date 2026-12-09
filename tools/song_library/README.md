@@ -26,54 +26,11 @@ python3 tools/song_library/serve.py
 
 收藏、歌单和自动继续设置保存在本机。默认数据文件位于 `$XDG_DATA_HOME/maniaforge/playlists.json`；未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/maniaforge/playlists.json`。可通过 `MANIAFORGE_PLAYLISTS_FILE` 指定其他文件。曲库目录记录单独保存在 ManiaForge 本地数据目录中，也可用 `MANIAFORGE_SONG_LIBRARY_FILE` 指定文件。
 
-## 导入 LRC、预览与定位
+## 导入和显示同步歌词
 
-在曲库添加歌曲所在目录并选中歌曲，在详情中的“同步歌词（LRC）”区域选择 `.lrc` 文件。预览时间标签和歌词后点“导入并保存”。再次选择歌曲时会读取已保存的歌词；点“移除歌词”可删除该歌曲的歌词设置。游玩时从 Ghost Race 打开此曲并勾选“显示歌词”，画面会显示当前句和下一句。按暂停键后可在暂停菜单中用毫秒数调节“歌词提前 / 延后”，点“保存偏移”后再打开曲目仍会保留设置。偏移保存在本机歌曲设置中。
+先在曲库添加歌曲目录并选中歌曲，再于详情中的“同步歌词（LRC）”区域选择 `.lrc` 文件。预览后点“导入并保存”。游玩时勾选“显示歌词”，播放器会显示当前句和下一句。暂停后可调整歌词提前或延后的毫秒数并保存。再次打开歌曲时会恢复歌词和偏移；点“移除歌词”可清除该歌曲的歌词设置。
 
-原创演示曲“窗沿的晨光”位于 `tools/lrc_lyrics/fixtures`，包括 `skyline-demo.osu`、`skyline-demo.wav` 和 `skyline-demo.lrc`，许可见该目录的 [素材说明](../lrc_lyrics/fixtures/LICENSE.txt)。偏移为 0 时，在音频时间 00:02、00:06、00:12 可分别核对以下当前句和下一句。
-
-| 音频时间 | 当前句 | 下一句 |
-| --- | --- | --- |
-| 00:02 | 晨光顺着窗沿醒来 | 指尖敲亮一颗节拍 |
-| 00:06 | 指尖敲亮一颗节拍 | 晨光顺着窗沿醒来 |
-| 00:12 | 星光沿着掌心盛开 | 我们向着天边继续走 |
-
-2026-12-09，独立工作者 `/root/timing_demo` 用 `tools/lrc_lyrics/fixtures/skyline-demo.lrc` 运行解析器时间定位演示。结果与上表的三个时间点一致，并用偏移边界演示歌曲级修正方向：
-
-| 音频时间 | 偏移 | 当前句 | 下一句 |
-| ---: | ---: | --- | --- |
-| 2000 ms | 0 ms | 晨光顺着窗沿醒来 | 指尖敲亮一颗节拍 |
-| 6000 ms | 0 ms | 指尖敲亮一颗节拍 | 晨光顺着窗沿醒来 |
-| 12000 ms | 0 ms | 星光沿着掌心盛开 | 我们向着天边继续走 |
-| 4300 ms | 0 ms | 指尖敲亮一颗节拍 | 晨光顺着窗沿醒来 |
-| 4300 ms | +500 ms | 晨光顺着窗沿醒来 | 指尖敲亮一颗节拍 |
-| 3800 ms | 0 ms | 晨光顺着窗沿醒来 | 指尖敲亮一颗节拍 |
-| 3800 ms | −500 ms | 指尖敲亮一颗节拍 | 晨光顺着窗沿醒来 |
-
-这是解析器演示，覆盖 LRC 文本、音频时间和偏移到当前句/下一句的计算，不代表浏览器播放或真实游戏验收。
-
-在仓库根目录可用以下命令复现七组定位输入：
-
-```sh
-python3 - <<'PY'
-from pathlib import Path
-from tools.lrc_lyrics.parser import current_lyrics, parse_lrc
-
-lines = parse_lrc(
-    Path("tools/lrc_lyrics/fixtures/skyline-demo.lrc").read_text(encoding="utf-8")
-)
-for time_ms, offset_ms in (
-    (2000, 0), (6000, 0), (12000, 0),
-    (4300, 0), (4300, 500), (3800, 0), (3800, -500),
-):
-    pair = current_lyrics(lines, time_ms, offset_ms)
-    print(time_ms, offset_ms, pair["current"]["text"], pair["next"]["text"], sep=" | ")
-PY
-```
-
-2026-12-08 的本机 HTTP 操作记录使用临时数据文件并在结束后清理。服务索引 `tools/lrc_lyrics/fixtures` 后找到“窗沿的晨光”，从配套 LRC 文件读取文本并经 `POST /api/lyrics` 导入，随后 `GET /api/lyrics?song_id=…` 读回歌词与 `offset_ms: 0`。经 `POST /api/lyrics` 保存 `offset_ms: 500` 后重新读取仍为 `500`，音频时间 00:04.2 时当前句为“晨光顺着窗沿醒来”。最后经 `DELETE /api/lyrics` 移除歌词，再次 GET 返回 `lyrics: null`。
-
-2026-12-09 的曲库浏览器操作使用临时设置文件并在结束后清理。选择“窗沿的晨光”和“四键轻松版”，载入 `skyline-demo.lrc` 后确认预览包含 5 句，点击“导入并保存”；输入 `−120 ms` 并保存，刷新后重新选中该歌曲，确认歌词与偏移仍已保存。移除歌词并再次刷新后，状态显示“未导入”，移除按钮隐藏，偏移控件禁用，谱面启动按钮仍可用。
+原创演示曲“窗沿的晨光”位于 `tools/lrc_lyrics/fixtures`，其中包含谱面、音频和 LRC 文件，许可见该目录的[素材说明](../lrc_lyrics/fixtures/LICENSE.txt)。
 
 ## 原创示例素材与手动冒烟
 
@@ -82,7 +39,7 @@ PY
 1. 在仓库根目录创建临时目录，复制两首示例曲，并将曲库目录记录指向副本：
 
    ```sh
-   SMOKE_ROOT=$(mktemp -d)
+   SMOKE_ROOT=$(mktemp -d ./.tmp-playlist-smoke.XXXXXX)
    cp -R tools/song_library/fixtures/loop-study "$SMOKE_ROOT/loop-study"
    cp -R tools/song_library/fixtures/paper-satellites "$SMOKE_ROOT/paper-satellites"
    python3 - "$SMOKE_ROOT" <<'PY'
@@ -103,7 +60,7 @@ PY
 2. 在第一个终端启动玩家。把步骤 1 输出的冒烟目录路径填到 `SMOKE_ROOT`，并在其他终端重复这项设置以使用同一个目录：
 
    ```sh
-   SMOKE_ROOT='/tmp/tmp.example'
+   SMOKE_ROOT='./.tmp-playlist-smoke.XXXXXX'  # 替换为步骤 1 输出的实际目录名
    export MANIAFORGE_PLAYLISTS_FILE="$SMOKE_ROOT/playlists.json"
    export MANIAFORGE_SONG_LIBRARY_FILE="$SMOKE_ROOT/song-library.json"
    python3 tools/ghost_race/serve.py
@@ -112,7 +69,7 @@ PY
 3. 在第二个终端设置相同的两个文件路径并启动曲库：
 
    ```sh
-   SMOKE_ROOT='/tmp/tmp.example'
+   SMOKE_ROOT='./.tmp-playlist-smoke.XXXXXX'  # 替换为步骤 1 输出的实际目录名
    export MANIAFORGE_PLAYLISTS_FILE="$SMOKE_ROOT/playlists.json"
    export MANIAFORGE_SONG_LIBRARY_FILE="$SMOKE_ROOT/song-library.json"
    python3 tools/song_library/serve.py
@@ -125,7 +82,7 @@ PY
 5. 验证资源丢失时不会静默换歌。保持两个服务运行，在第三个终端从仓库根目录执行：
 
    ```sh
-   SMOKE_ROOT='/tmp/tmp.example'
+   SMOKE_ROOT='./.tmp-playlist-smoke.XXXXXX'  # 替换为步骤 1 输出的实际目录名
    mv "$SMOKE_ROOT/paper-satellites/paper-satellites.wav" "$SMOKE_ROOT/paper-satellites/paper-satellites.wav.smoke-backup"
    ```
 
@@ -137,18 +94,18 @@ PY
 
    重新选择 Paper Satellites 的 `Daybreak` 并加入歌单，再次点“上移”，恢复前述顺序。
 
-6. 点“按此顺序开始”。玩家载入 Paper Satellites 后，按 `S`、`D`、`K`、`L` 对应的轨道键完成这首短曲。结算页确认显示 `歌单进度 1 / 2`、当前歌曲信息，以及默认未勾选的自动续玩选项。等待超过 5 秒，确认仍停在当前结算页；点“播放下一首”，完成 Loop Study 并确认显示 `歌单进度 2 / 2`。在末曲结算页点“退出歌单”，确认玩家留在结算页且不会再自动切换曲目。
+6. 点“按此顺序开始”。玩家载入 Paper Satellites 后，按 `S`、`D`、`K`、`L` 对应的轨道键完成这首短曲。结算页确认显示 `歌单进度 1 / 2`、当前歌曲信息，以及默认未勾选的自动续玩选项。等待超过 5 秒，确认仍停在当前结算页；点“播放下一首”，完成 Loop Study 并确认显示 `歌单进度 2 / 2`。在末曲结算页点“退出歌单”，确认返回曲库。
 
 7. 回到曲库重启歌单，完成第一首后在结算页勾选“完成后 5 秒倒计时自动续玩”。确认出现 5 秒倒计时，点“取消倒计时”，确认停留在结算页，再点“播放下一首”完成第二首。再次启动歌单并完成第一首，等待倒计时结束，确认玩家自动载入并开始歌单第二首。重启曲库和玩家服务后确认收藏、歌单名、曲目顺序、具体难度和自动续玩开关仍然保存。
 
 8. 退出测试后停止两个服务，并删除本次建立的临时目录：
 
    ```sh
-   SMOKE_ROOT='/tmp/tmp.example'
+   SMOKE_ROOT='./.tmp-playlist-smoke.XXXXXX'  # 替换为步骤 1 输出的实际目录名
    rm -r "$SMOKE_ROOT"
    ```
 
-   以上步骤是本地浏览器与键盘的手动端到端冒烟。当前 GitHub Actions 工作流会运行曲库单元/API 测试和 Ghost Race 代码级 smoke，但未接入曲库至玩家的浏览器实玩流程。该 E2E 项目并非 CI 跳过，而是尚未加入工作流，因此没有对应的 skip 原因或跳过记录。
+   以上步骤需在本地浏览器和键盘上手动完成，不属于自动化 CI 测试。
 
 曲库不会复制已导入的谱面或音频，只在本地读取文件进行索引、预览和启动。仅导入你有权使用的曲谱与音乐；仓库示例之外的素材仍由使用者负责确认许可。
 

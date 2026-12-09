@@ -19,7 +19,7 @@
     playlistMissing: $('playlist-missing'), playlistItems: $('playlist-items'), playlistStart: $('playlist-start-button')
   };
 
-  const state = { roots: [], rows: [], selected: null, playerUrl: 'http://127.0.0.1:8765/', pendingLrc: null, playlists: [], favorites: new Set(), selectedPlaylistId: '', unavailablePlaylistCharts: new Set() };
+  const state = { roots: [], rows: [], selected: null, playerUrl: 'http://127.0.0.1:8765/', pendingLrc: null, playlists: [], favorites: new Set(), selectedPlaylistId: '', unavailablePlaylistCharts: new Map() };
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -177,12 +177,13 @@
 
     for (const [index, item] of items.entries()) {
       const row = playlistItemRow(item);
-      const unavailable = state.unavailablePlaylistCharts.has(playlistChartKey(item));
-      if (!row || !row.audio_exists || !row.audio_path || unavailable) missing.push({ item, index, row });
-      const entry = node('li', `playlist-item${row && row.audio_exists && !unavailable ? '' : ' missing'}`);
+      const checkError = state.unavailablePlaylistCharts.get(playlistChartKey(item));
+      const resourceIssue = checkError || (!row ? '找不到谱面文件' : !row.audio_path ? '谱面未指定音频文件' : !row.audio_exists ? '缺少音频文件' : '');
+      if (resourceIssue) missing.push({ item, index, row, resourceIssue });
+      const entry = node('li', `playlist-item${resourceIssue ? ' missing' : ''}`);
       const label = node('div', 'playlist-item-label');
       label.append(node('strong', '', `${index + 1}. ${item.title || row?.title || '歌曲'}`));
-      label.append(node('span', '', `${item.difficulty || row?.difficulty || '未命名难度'} · ${unavailable ? '资源检查失败' : row ? (row.audio_exists ? '资源可用' : '缺少音频') : '找不到谱面文件'}`));
+      label.append(node('span', '', `${item.difficulty || row?.difficulty || '未命名难度'} · ${resourceIssue || '资源可用'}`));
       const actions = node('div', 'playlist-item-actions');
       const up = node('button', 'quiet-button', '上移');
       up.type = 'button';
@@ -205,10 +206,9 @@
     elements.playlistMissing.hidden = !missing.length;
     if (missing.length) {
       elements.playlistMissing.append(node('strong', '', '启动前需要处理这些资源：'));
-      for (const { item, row } of missing) {
+      for (const { item, resourceIssue } of missing) {
         const warning = node('div', 'playlist-missing-row');
-        const reason = state.unavailablePlaylistCharts.has(playlistChartKey(item)) ? '资源检查失败' : row ? '缺少音频' : '谱面文件不可用';
-        const name = node('span', '', `${item.title || '歌曲'} — ${item.difficulty || '未命名难度'}（${reason}）`);
+        const name = node('span', '', `${item.title || '歌曲'} — ${item.difficulty || '未命名难度'}（${resourceIssue}）`);
         const remove = node('button', 'quiet-button', '从歌单移除');
         remove.type = 'button';
         remove.addEventListener('click', () => removePlaylistItem(item));
@@ -241,7 +241,7 @@
     try {
       await request(`${playlistEndpoint(playlist.id)}/items`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ song_id: row.song_id, chart_path: row.chart_path, title: row.title, artist: row.artist, difficulty: row.difficulty, format: row.format, chart_index: row.chart_index })
+        body: JSON.stringify({ song_id: row.song_id, chart_path: row.chart_path, title: row.title, artist: row.artist, difficulty: row.difficulty, format: row.format, chart_index: row.chart_index, audio_path: row.audio_path, audio_exists: row.audio_exists })
       });
       await refreshPlaylists(`已将「${row.title} — ${row.difficulty}」加入歌单。`);
     } catch (error) { elements.playlistStatus.textContent = error.message; }
@@ -558,7 +558,7 @@
           const resources = await verifyPlaylistItem(item, row);
           if (sameChart(item, items[0])) firstResources = resources;
         } catch (error) {
-          state.unavailablePlaylistCharts.add(playlistChartKey(item));
+          state.unavailablePlaylistCharts.set(playlistChartKey(item), error.message);
           failedCount += 1;
           continue;
         }
@@ -567,7 +567,7 @@
       if (failedCount) {
         opened.close();
         renderPlaylists();
-        failureMessage = `${failedCount} 项歌单资源无法读取，请从缺失资源列表中移除后再启动。`;
+        failureMessage = `${failedCount} 项歌单资源无法读取，请查看缺失资源列表中的具体原因并移除对应项目。`;
         return;
       }
       opened.location = playerTarget(first, firstResources.playerText, String(current.id));
