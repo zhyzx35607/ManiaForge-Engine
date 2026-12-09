@@ -80,6 +80,8 @@ def generate_to_directory(
         "lane_counts": preview["lane_counts"],
         "hold_count": sum(note["is_hold"] for note in chart["hit_objects"]),
         "dropped_conflicts": preview["dropped_conflicts"],
+        # 供本地页面复用同一份已序列化谱面数据绘制生成结果预览。
+        "notes": chart["hit_objects"],
     }
 
 
@@ -89,8 +91,27 @@ def _inspect(path: Path, as_json: bool) -> int:
         print(json.dumps({
             "title": document.title,
             "duration_ms": document.duration_ms,
+            "ticks_per_quarter": document.ticks_per_beat,
+            "tempos": [
+                {"time_ms": time_ms, "bpm": 60_000_000 / microseconds_per_beat}
+                for time_ms, microseconds_per_beat in document.tempo_changes_ms
+            ],
             "tracks": [
-                {"number": track.index + 1, "name": track.name, "note_count": len(track.notes)}
+                {
+                    "index": track.index + 1,
+                    "number": track.index + 1,
+                    "name": track.name,
+                    "note_count": len(track.notes),
+                    "notes": [
+                        {
+                            "pitch": note.pitch,
+                            "velocity": note.velocity,
+                            "start_ms": note.start_ms,
+                            "end_ms": note.end_ms,
+                        }
+                        for note in track.notes
+                    ],
+                }
                 for track in document.tracks
             ],
         }, ensure_ascii=False, indent=2))
