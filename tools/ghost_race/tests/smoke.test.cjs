@@ -87,6 +87,11 @@ const holdWithOffset = GhostRace.align(holdChart, correctedHold, Infinity, 35);
 assert.equal(holdWithOffset.notes[0].error_ms, 0, 'input calibration corrects the hold head without moving chart time');
 assert.equal(holdWithOffset.notes[0].tail_error_ms, 0, 'input calibration corrects the hold tail on the same chart clock');
 assert.equal(holdWithOffset.counts.great, 1);
+const lateHoldTail = GhostRace.align(holdChart, { events: [
+  { time_ms: -10, column: 0, action: 'down' },
+  { time_ms: 1040, column: 0, action: 'up' },
+] });
+assert.equal(lateHoldTail.notes[0].error_ms, 40, 'hold ledger records the tail deviation that determined the actual judgment');
 assert.equal(GhostRace.align(holdChart, { events: [{ time_ms: 0, column: 0, action: 'down' }] }).counts.miss, 1, 'a hold without a release is not credited as complete');
 assert.equal(GhostRace.align(holdChart, { events: [
   { time_ms: 0, column: 0, action: 'down' },

@@ -198,14 +198,16 @@
         }
       }
       let judgment = 'miss';
+      let errorDelta = bestDelta;
       if (best >= 0) {
         claimedDowns.add(downs[best].index);
         if (!object.is_hold || tailDelta !== null) {
           const worstDelta = tailDelta !== null && Math.abs(tailDelta) > Math.abs(bestDelta) ? tailDelta : bestDelta;
+          errorDelta = worstDelta;
           judgment = Math.abs(worstDelta) <= GREAT ? 'great' : Math.abs(worstDelta) <= GOOD ? 'good' : 'ok';
         }
       }
-      notes.push({ object_index: index, time_ms: object.time_ms, column: object.column, error_ms: judgment === 'miss' ? null : bestDelta, tail_error_ms: tailDelta, judgment, section: Math.min(SECTION_COUNT - 1, Math.floor(index / sectionSize)) });
+      notes.push({ object_index: index, time_ms: object.time_ms, column: object.column, error_ms: judgment === 'miss' ? null : errorDelta, tail_error_ms: tailDelta, judgment, section: Math.min(SECTION_COUNT - 1, Math.floor(index / sectionSize)) });
     }
     const counts = { great: 0, good: 0, ok: 0, miss: 0 };
     const sectionData = Array.from({ length: SECTION_COUNT }, (_, index) => ({ index: index + 1, start_index: index * sectionSize, end_index: Math.min(chart.objects.length, (index + 1) * sectionSize), total: 0, great: 0, good: 0, ok: 0, miss: 0, accuracy: 0 }));
