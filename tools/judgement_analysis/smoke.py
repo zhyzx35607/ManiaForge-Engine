@@ -33,7 +33,7 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
         """({key, chartTimeMs}) => new Promise(resolve => {
           const timeline = document.querySelector('#timeline-position');
-          function scheduleHit() {
+          function scheduleHit(frameTime) {
             const position = Number(timeline.value);
             if (position < chartTimeMs - 120) {
               requestAnimationFrame(scheduleHit);
@@ -41,10 +41,12 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
             }
             const event = new KeyboardEvent('keydown', { key, bubbles: true });
             Object.defineProperty(event, 'timeStamp', {
-              value: performance.now() + chartTimeMs - position
+              // `position` is rendered by the game frame, so anchor the input
+              // to that same frame timestamp instead of the later wall clock.
+              value: frameTime + chartTimeMs - position
             });
             document.dispatchEvent(event);
-            resolve({ position, timestamp: event.timeStamp });
+            resolve();
           }
           requestAnimationFrame(scheduleHit);
         })""",
@@ -108,23 +110,26 @@ def main() -> None:
             page.wait_for_function("typeof window.JudgementLedger?.captureRun === 'function'")
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
+            assert not page.locator("#loop-enabled").is_checked()
 
             page.locator("#start-button").click()
-            page.wait_for_function("document.querySelector('#race-state').textContent === '第 1 轮练习中'")
-            # The fixture's playable notes are at 1000/2000/3000 ms. Schedule
-            # key events through the real keydown handler at -15/+70 ms, then
-            # leave the final note unplayed.
-            press_at_chart_time(page, "s", 985)
+            # The player normalizes the fixture notes to 0/1000/2000 ms.
+            # Wait for playback before scheduling the first near-zero hit; the
+            # timeline stays at zero throughout the countdown.
+            page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
+            # Use corrected errors of -15/+45 ms, then leave the final note unplayed.
+            press_at_chart_time(page, "s", 10)
             page.keyboard.up("s")
-            press_at_chart_time(page, "d", 2070)
+            press_at_chart_time(page, "d", 1070)
             page.keyboard.up("d")
-            page.wait_for_function("Number(document.querySelector('#timeline-position').value) >= 2970")
-
-            page.locator("#judgement-analysis").wait_for(state="visible", timeout=10_000)
+            # Settlement is the durable signal that the round finished. Avoid
+            # polling transient animation-frame state or a slider that resets
+            # when looping starts another round.
+            page.locator("#judgement-analysis").wait_for(state="visible", timeout=15_000)
             run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert run["timing_offset_ms"] == 25
             assert len(run["records"]) == 3, run["records"]
-            assert run["records"][0]["error_ms"] < 0, run["records"]
+            assert run["records"][0]["error_ms"] is not None and run["records"][0]["error_ms"] < 0, run["records"]
             assert run["records"][1]["error_ms"] > 0, run["records"]
             assert run["records"][2]["judgment"] == "miss" and run["records"][2]["error_ms"] is None, run["records"]
 
@@ -164,10 +169,10 @@ def main() -> None:
             assert len(event_misses) == 1 and "无命中偏差" in event_misses[0], event_labels
             assert not re.search(r"(?:提前|滞后)\s+\d+\s*ms", event_misses[0]), event_labels
 
-            early_index = next(index for index, label in enumerate(labels) if re.search(r"提前\s+\d+\s*ms", label))
-            early_time = run["records"][early_index]["time_ms"]
+            late_index = next(index for index, label in enumerate(labels) if re.search(r"滞后\s+\d+\s*ms", label))
+            late_time = run["records"][late_index]["time_ms"]
             with page.expect_popup() as popup_info:
-                events.nth(early_index).click()
+                events.nth(late_index).click()
             practice_page = popup_info.value
             practice_page.wait_for_load_state("domcontentloaded")
             practice_page.wait_for_function(
@@ -175,11 +180,11 @@ def main() -> None:
             )
             practice_page.wait_for_function(
                 "expected => Math.abs(Number(document.querySelector('#timeline-position').value) - expected) < 100",
-                early_time,
+                arg=late_time,
             )
             practice_url = urlparse(practice_page.url)
             assert practice_url.path == "/", practice_page.url
-            assert parse_qs(practice_url.query).get("position") == [str(early_time)], practice_page.url
+            assert parse_qs(practice_url.query).get("position") == [str(late_time)], practice_page.url
             assert analysis.is_visible(), "打开时间轴标记后原结算分析仍应显示"
             assert segments.count() == 1
             practice_page.close()
