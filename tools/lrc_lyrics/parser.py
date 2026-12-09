@@ -19,9 +19,11 @@ def _fraction_ms(digits: str | None) -> int:
 
 
 def parse_lrc(text: str) -> list[dict[str, Any]]:
-    """Return sorted ``{"time_ms", "text"}`` rows from common LRC tags.
+    """Return sorted ``{"time_ms", "text", "line_id"}`` rows from common LRC tags.
 
     Multiple leading timestamps on one line create one cue per timestamp.
+    ``line_id`` identifies the original LRC row so duplicate timestamps can
+    be grouped when displaying the next distinct lyric.
     One, two, or three fractional digits mean tenths, hundredths, or
     milliseconds. A standard ``[offset:+N]`` header is included in cue times.
     Untimed metadata and blank lyric rows are ignored.
@@ -34,7 +36,7 @@ def parse_lrc(text: str) -> list[dict[str, Any]]:
         source_offset = int(match.group(1))
 
     rows: list[dict[str, Any]] = []
-    for raw_line in text.lstrip("\ufeff").splitlines():
+    for line_id, raw_line in enumerate(text.lstrip("\ufeff").splitlines()):
         line = raw_line.strip()
         match = _LEADING_TAGS.match(line)
         if not match:
@@ -44,7 +46,7 @@ def parse_lrc(text: str) -> list[dict[str, Any]]:
             continue
         for minutes, seconds, fraction in _TAG.findall(match.group("tags")):
             time_ms = (int(minutes) * 60 + int(seconds)) * 1000 + _fraction_ms(fraction)
-            rows.append({"time_ms": time_ms + source_offset, "text": lyric})
+            rows.append({"time_ms": time_ms + source_offset, "text": lyric, "line_id": line_id})
 
     rows.sort(key=lambda row: row["time_ms"])
     return rows
@@ -64,6 +66,10 @@ def current_lyrics(
     cue_times = [int(row["time_ms"]) + int(offset_ms) for row in lines]
     current_index = bisect_right(cue_times, audio_time_ms) - 1
     next_index = current_index + 1
+    if current_index >= 0:
+        active_line_id = lines[current_index].get("line_id")
+        while active_line_id is not None and next_index < len(lines) and lines[next_index].get("line_id") == active_line_id:
+            next_index += 1
     current = lines[current_index] if current_index >= 0 else None
     upcoming = lines[next_index] if next_index < len(lines) else None
     return {

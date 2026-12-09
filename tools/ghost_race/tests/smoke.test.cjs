@@ -6,6 +6,31 @@ const GhostRace = require('../app.js');
 const root = path.resolve(__dirname, '../../..');
 assert.equal(GhostRace.resolveLyricsSongId('playlist-song', '?song_id=page-song'), 'playlist-song', 'playlist lyrics use the active song id');
 assert.equal(GhostRace.resolveLyricsSongId(undefined, '?song_id=page-song'), 'page-song', 'direct song playback keeps its URL song id');
+const repeatedLine = [
+  { time_ms: 1000, text: '第一句', line_id: 0 },
+  { time_ms: 2000, text: '第一句', line_id: 0 },
+  { time_ms: 3000, text: '第二句', line_id: 1 },
+];
+const repeatedLinePair = GhostRace.lyricsAtTime(repeatedLine, 1500);
+assert.equal(repeatedLinePair.current.text, '第一句');
+assert.equal(repeatedLinePair.next.text, '第二句', 'another timestamp from the same LRC source line is not shown as the next lyric');
+const offsetPair = GhostRace.lyricsAtTime(repeatedLine, 1200, 200);
+assert.equal(offsetPair.current.text, '第一句', 'lyrics offset shifts the lookup against audio time');
+const demoLyrics = [
+  { time_ms: 0, text: 'X', line_id: 0 },
+  { time_ms: 4000, text: 'Y', line_id: 1 },
+  { time_ms: 8000, text: 'X', line_id: 0 },
+  { time_ms: 10000, text: 'Z', line_id: 2 },
+  { time_ms: 14000, text: 'W', line_id: 3 },
+];
+assert.deepEqual(
+  [2000, 6000, 12000].map(time => {
+    const pair = GhostRace.lyricsAtTime(demoLyrics, time);
+    return [pair.current.text, pair.next.text];
+  }),
+  [['X', 'Y'], ['Y', 'X'], ['Z', 'W']],
+  'interleaved timestamps retain the demo lyric pairs at 02, 06, and 12 seconds',
+);
 const chartText = fs.readFileSync(path.join(root, 'tools/difficulty_arranger/fixtures/phrase-chart.osu'), 'utf8');
 const replayText = fs.readFileSync(path.join(__dirname, '../fixtures/phrase-perfect.json'), 'utf8');
 const chart = GhostRace.parseOsu(chartText);

@@ -25,6 +25,18 @@
     return requestedSongId || new URLSearchParams(search || '').get('song_id') || '';
   }
 
+  function lyricsAtTime(lines, timeMs, offsetMs = 0) {
+    const shifted = lines.map(line => ({ ...line, effective: Number(line.time_ms) + offsetMs }));
+    let currentIndex = -1;
+    for (let index = 0; index < shifted.length; index += 1) if (shifted[index].effective <= timeMs) currentIndex = index;
+    const current = currentIndex >= 0 ? shifted[currentIndex] : null;
+    let nextIndex = currentIndex + 1;
+    if (current && Number.isInteger(current.line_id)) {
+      while (nextIndex < shifted.length && shifted[nextIndex].line_id === current.line_id) nextIndex += 1;
+    }
+    return { current, next: shifted[nextIndex] || null };
+  }
+
   function parseOsu(text) {
     const lines = String(text).replace(/^\uFEFF/, '').split(/\r?\n/);
     let section = '';
@@ -619,11 +631,7 @@
       els.lyricsPanel.hidden = !hasLyrics;
       if (!hasLyrics) return;
       const time = lyricTimeMs();
-      const shifted = state.lyrics.lines.map(line => ({ ...line, effective: Number(line.time_ms) + state.lyrics.offsetMs }));
-      let currentIndex = -1;
-      for (let index = 0; index < shifted.length; index += 1) if (shifted[index].effective <= time) currentIndex = index;
-      const current = currentIndex >= 0 ? shifted[currentIndex] : null;
-      const next = shifted[currentIndex + 1] || null;
+      const { current, next } = lyricsAtTime(state.lyrics.lines, time, state.lyrics.offsetMs);
       els.lyricsCurrent.textContent = current ? current.text : '等待歌词…';
       els.lyricsNext.textContent = next ? `下一句：${next.text}` : '下一句：—';
       els.lyricsCurrent.hidden = !els.lyricsVisible.checked;
@@ -1485,5 +1493,5 @@
     return { state, start, hit, draw, updateMetrics };
   }
 
-  return { parseOsu, parseReplay, makeTarget, align, chartIdentity, resultCard, encodeChart, decodeChart, resolveLyricsSongId, mount };
+  return { parseOsu, parseReplay, makeTarget, align, chartIdentity, resultCard, encodeChart, decodeChart, resolveLyricsSongId, lyricsAtTime, mount };
 });

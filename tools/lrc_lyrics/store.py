@@ -41,6 +41,7 @@ class LyricsStore:
                 not isinstance(record, dict)
                 or not isinstance(record.get("lrc_text"), str)
                 or not isinstance(record.get("offset_ms"), int)
+                or isinstance(record.get("offset_ms"), bool)
             ):
                 raise ValueError(f"歌词设置格式无效：{self.path}")
         return songs

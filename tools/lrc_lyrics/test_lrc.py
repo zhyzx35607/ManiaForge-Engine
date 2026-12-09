@@ -16,11 +16,14 @@ class LrcLyricsTest(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                {"time_ms": 1100, "text": "第一句"},
-                {"time_ms": 2240, "text": "第一句"},
-                {"time_ms": 3356, "text": "第二句"},
+                {"time_ms": 1100, "text": "第一句", "line_id": 2},
+                {"time_ms": 2240, "text": "第一句", "line_id": 2},
+                {"time_ms": 3356, "text": "第二句", "line_id": 3},
             ],
         )
+        first_cue = current_lyrics(rows, 1500)
+        self.assertEqual(first_cue["current"]["text"], "第一句")
+        self.assertEqual(first_cue["next"]["text"], "第二句")
         repeated_cue = current_lyrics(rows, 2240)
         self.assertEqual(repeated_cue["current"]["text"], "第一句")
         self.assertEqual(repeated_cue["next"]["text"], "第二句")
@@ -48,6 +51,16 @@ class LrcLyricsTest(unittest.TestCase):
             )
             self.assertTrue(reopened.remove("song-id"))
             self.assertIsNone(reopened.get("song-id"))
+
+    def test_saved_offset_must_be_an_integer_not_a_boolean(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "lyrics.json"
+            path.write_text(
+                '{"version":1,"songs":{"song-id":{"lrc_text":"[00:01]词句","offset_ms":true}}}',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "格式无效"):
+                LyricsStore(path).get("song-id")
 
 
 if __name__ == "__main__":
