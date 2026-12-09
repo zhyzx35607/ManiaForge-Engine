@@ -38,7 +38,7 @@ python3 tools/song_library/serve.py
 | 00:06 | 指尖敲亮一颗节拍 | 晨光顺着窗沿醒来 |
 | 00:12 | 星光沿着掌心盛开 | 我们向着天边继续走 |
 
-2026-12-09，工作者 09 用 `tools/lrc_lyrics/fixtures/skyline-demo.lrc` 运行解析器时间定位演示。结果与上表的三个时间点一致，并用偏移边界演示歌曲级修正方向：
+2026-12-09，独立工作者 `/root/timing_demo` 用 `tools/lrc_lyrics/fixtures/skyline-demo.lrc` 运行解析器时间定位演示。结果与上表的三个时间点一致，并用偏移边界演示歌曲级修正方向：
 
 | 音频时间 | 偏移 | 当前句 | 下一句 |
 | ---: | ---: | --- | --- |
@@ -51,6 +51,25 @@ python3 tools/song_library/serve.py
 | 3800 ms | −500 ms | 指尖敲亮一颗节拍 | 晨光顺着窗沿醒来 |
 
 这是解析器演示，覆盖 LRC 文本、音频时间和偏移到当前句/下一句的计算，不代表浏览器播放或真实游戏验收。
+
+在仓库根目录可用以下命令复现七组定位输入：
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+from tools.lrc_lyrics.parser import current_lyrics, parse_lrc
+
+lines = parse_lrc(
+    Path("tools/lrc_lyrics/fixtures/skyline-demo.lrc").read_text(encoding="utf-8")
+)
+for time_ms, offset_ms in (
+    (2000, 0), (6000, 0), (12000, 0),
+    (4300, 0), (4300, 500), (3800, 0), (3800, -500),
+):
+    pair = current_lyrics(lines, time_ms, offset_ms)
+    print(time_ms, offset_ms, pair["current"]["text"], pair["next"]["text"], sep=" | ")
+PY
+```
 
 2026-12-08 的本机 HTTP 操作记录使用临时数据文件并在结束后清理。服务索引 `tools/lrc_lyrics/fixtures` 后找到“窗沿的晨光”，从配套 LRC 文件读取文本并经 `POST /api/lyrics` 导入，随后 `GET /api/lyrics?song_id=…` 读回歌词与 `offset_ms: 0`。经 `POST /api/lyrics` 保存 `offset_ms: 500` 后重新读取仍为 `500`，音频时间 00:04.2 时当前句为“晨光顺着窗沿醒来”。最后经 `DELETE /api/lyrics` 移除歌词，再次 GET 返回 `lyrics: null`。
 
