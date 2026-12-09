@@ -7,9 +7,12 @@ import argparse
 import json
 import mimetypes
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,7 +31,12 @@ from tools.playlists.store import PlaylistStore  # noqa: E402
 
 MAX_REQUEST_BYTES = 128 * 1024
 MAX_CHART_BYTES = 16 * 1024 * 1024
+MAX_MIDI_BYTES = 16 * 1024 * 1024
+MIDI_UPLOAD_TTL_SECONDS = 20 * 60
+MIDI_UPLOAD_LIMIT = 8
 SM_NOTES = re.compile(r"#NOTES\s*:\s*.*?;", re.IGNORECASE | re.DOTALL)
+_MIDI_UPLOADS: dict[str, tuple[float, str, bytes]] = {}
+_MIDI_UPLOADS_LOCK = threading.RLock()
 
 
 class SongLibraryHandler(SimpleHTTPRequestHandler):
@@ -68,6 +76,69 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(encoded)
+
+    def _html(self, status: int, value: str) -> None:
+        encoded = value.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def _bytes(self, status: int, content_type: str, value: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(value)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(value)
+
+    @staticmethod
+    def _remember_midi(filename: str, data: bytes) -> str:
+        now = time.monotonic()
+        with _MIDI_UPLOADS_LOCK:
+            for upload_id, (created, _, _) in list(_MIDI_UPLOADS.items()):
+                if now - created > MIDI_UPLOAD_TTL_SECONDS:
+                    del _MIDI_UPLOADS[upload_id]
+            if len(_MIDI_UPLOADS) >= MIDI_UPLOAD_LIMIT:
+                oldest = min(_MIDI_UPLOADS, key=lambda key: _MIDI_UPLOADS[key][0])
+                del _MIDI_UPLOADS[oldest]
+            upload_id = secrets.token_urlsafe(18)
+            _MIDI_UPLOADS[upload_id] = (now, filename, data)
+        return upload_id
+
+    @staticmethod
+    def _uploaded_midi(upload_id: object) -> tuple[str, bytes]:
+        if not isinstance(upload_id, str) or not upload_id:
+            raise ValueError("请先选择 MIDI 文件")
+        with _MIDI_UPLOADS_LOCK:
+            item = _MIDI_UPLOADS.get(upload_id)
+            if item is None:
+                raise ValueError("MIDI 上传已过期，请重新选择文件")
+            created, filename, data = item
+            if time.monotonic() - created > MIDI_UPLOAD_TTL_SECONDS:
+                del _MIDI_UPLOADS[upload_id]
+                raise ValueError("MIDI 上传已过期，请重新选择文件")
+            return filename, data
+
+    @staticmethod
+    def _read_uploaded_document(filename: str, data: bytes):
+        from tools.midi_chart_maker.generator import read_midi
+
+        safe_name = Path(filename).name or "旋律.mid"
+        with tempfile.TemporaryDirectory(prefix="maniaforge-midi-", dir=REPO_ROOT) as temporary:
+            source = Path(temporary) / safe_name
+            source.write_bytes(data)
+            return read_midi(source)
+
+    @staticmethod
+    def _midi_json_request(body: dict) -> tuple[str, bytes, int]:
+        filename, data = SongLibraryHandler._uploaded_midi(body.get("upload_id"))
+        track_index = body.get("track_index")
+        if not isinstance(track_index, int) or isinstance(track_index, bool) or track_index < 0:
+            raise ValueError("旋律轨道编号无效")
+        return filename, data, track_index
 
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length", "0"))
@@ -143,6 +214,20 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         request = urlsplit(self.path)
+        if request.path == "/midi-maker":
+            self.send_response(301)
+            self.send_header("Location", "/midi-maker/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if request.path == "/midi-maker/":
+            try:
+                from tools.midi_chart_maker.ui import render_page
+
+                self._html(200, render_page())
+            except (ImportError, OSError) as error:
+                self._json(500, {"error": f"MIDI 制谱界面无法载入：{error}"})
+            return
         if request.path == "/api/lyrics":
             try:
                 self._json(200, self._lyrics_payload(self.lyrics_store.get(self._query_song_id())))
@@ -268,6 +353,132 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         request_path = urlsplit(self.path).path
+        if request_path == "/api/midi-maker/analyze":
+            from tools.midi_chart_maker.generator import MidiFormatError
+
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length < 1 or length > MAX_MIDI_BYTES:
+                    raise ValueError("MIDI 文件大小必须在 1 字节至 16 MB 之间")
+                data = self.rfile.read(length)
+                if len(data) != length:
+                    raise ValueError("MIDI 文件上传不完整")
+                filename = unquote(self.headers.get("X-MIDI-Filename", "旋律.mid"))
+                safe_name = Path(filename.replace("\\", "/")).name[:180]
+                safe_name = re.sub(r"[\x00-\x1f]", "_", safe_name) or "旋律.mid"
+                document = self._read_uploaded_document(safe_name, data)
+                upload_id = self._remember_midi(safe_name, data)
+                tracks = [
+                    {
+                        "index": track.index,
+                        "name": track.name,
+                        "note_count": len(track.notes),
+                        "duration_ms": max((note.end_ms for note in track.notes), default=0),
+                    }
+                    for track in document.tracks
+                ]
+                self._json(200, {
+                    "upload_id": upload_id,
+                    "title": document.title,
+                    "duration_ms": document.duration_ms,
+                    "tracks": tracks,
+                })
+            except (OSError, ValueError, MidiFormatError) as error:
+                self._json(400, {"error": str(error)})
+            return
+        if request_path in {"/api/midi-maker/preview", "/api/midi-maker/chart-preview"}:
+            try:
+                from tools.midi_chart_maker.generator import generate_chart, render_audio
+
+                body = self._body()
+                filename, data, track_index = self._midi_json_request(body)
+                document = self._read_uploaded_document(filename, data)
+                if request_path.endswith("/chart-preview"):
+                    difficulty = body.get("difficulty", "easy")
+                    hold_threshold_ms = body.get("hold_threshold_ms", 250)
+                    if not isinstance(hold_threshold_ms, int) or isinstance(hold_threshold_ms, bool):
+                        raise ValueError("长音阈值必须是整数毫秒")
+                    chart = generate_chart(
+                        document,
+                        track_index,
+                        difficulty=difficulty,
+                        hold_threshold_ms=hold_threshold_ms,
+                        title=body.get("title") or None,
+                        artist=body.get("artist", ""),
+                    )
+                    self._json(200, {
+                        **chart["preview"],
+                        "hold_count": sum(note["is_hold"] for note in chart["hit_objects"]),
+                        "notes": [
+                            {key: note[key] for key in ("time_ms", "end_time_ms", "column", "is_hold")}
+                            for note in chart["hit_objects"]
+                        ],
+                    })
+                    return
+
+                track = document.tracks[track_index] if track_index < len(document.tracks) else None
+                if track is None or not track.notes:
+                    raise ValueError("所选轨道没有可试听的音符")
+                origin_ms = min(note.start_ms for note in track.notes)
+                audio_notes = [
+                    {
+                        "time_ms": note.start_ms - origin_ms,
+                        "end_time_ms": note.start_ms - origin_ms + max(150, note.end_ms - note.start_ms),
+                        "pitch": note.pitch,
+                        "velocity": note.velocity,
+                    }
+                    for note in track.notes
+                ]
+                with tempfile.TemporaryDirectory(prefix="maniaforge-midi-preview-", dir=REPO_ROOT) as temporary:
+                    audio_path = Path(temporary) / "preview.wav"
+                    render_audio({"audio_notes": audio_notes}, audio_path)
+                    self._bytes(200, "audio/wav", audio_path.read_bytes())
+            except (OSError, TypeError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+            return
+        if request_path == "/api/midi-maker/generate":
+            try:
+                from tools.midi_chart_maker.cli import generate_to_directory
+
+                body = self._body()
+                filename, data, track_index = self._midi_json_request(body)
+                root_path = body.get("root_path")
+                if not isinstance(root_path, str) or not root_path.strip():
+                    raise ValueError("请选择一个已登记的曲库目录")
+                requested_root = Path(root_path).expanduser().resolve(strict=True)
+                roots = {
+                    str(Path(root["path"]).expanduser().resolve())
+                    for root in self.library_store.snapshot()["roots"]
+                    if root.get("exists")
+                }
+                if str(requested_root) not in roots or not requested_root.is_dir():
+                    raise ValueError("输出目录必须是当前已登记且存在的曲库目录")
+                difficulty = body.get("difficulty", "easy")
+                hold_threshold_ms = body.get("hold_threshold_ms", 250)
+                if not isinstance(hold_threshold_ms, int) or isinstance(hold_threshold_ms, bool):
+                    raise ValueError("长音阈值必须是整数毫秒")
+                output_dir = requested_root / "MIDI制谱" / str(body["upload_id"])[:8]
+                with tempfile.TemporaryDirectory(prefix="maniaforge-midi-generate-", dir=REPO_ROOT) as temporary:
+                    source = Path(temporary) / filename
+                    source.write_bytes(data)
+                    result = generate_to_directory(
+                        source,
+                        track_index + 1,
+                        difficulty,
+                        hold_threshold_ms,
+                        output_dir,
+                        title=body.get("title", ""),
+                        artist=body.get("artist", ""),
+                    )
+                snapshot = self.library_store.rescan()
+                chart_path = str(Path(result["chart_path"]).resolve())
+                row = next((item for item in snapshot["rows"] if str(Path(item["chart_path"]).resolve()) == chart_path), None)
+                if row is None:
+                    raise RuntimeError("已生成谱面，但曲库重扫未能识别；请检查曲库目录权限")
+                self._json(200, {**result, "row": row, "rows": snapshot["rows"], "roots": snapshot["roots"]})
+            except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+            return
         if request_path == "/api/favorites":
             try:
                 body = self._body()

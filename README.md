@@ -1,115 +1,96 @@
 # ManiaForge Engine
 
-ManiaForge Engine 是一套开源的 osu!mania 谱面分析与本地练习工具。项目用 Rust 解析谱面、分析难度并处理格式转换，也提供无需安装前端依赖的浏览器工具。谱面与成绩保存在本机；仓库中的示例谱和音频均为原创或明确许可的素材。
+ManiaForge Engine 是开源的 osu!mania 谱面分析、四键制谱和本地练习工具。Rust 程序负责谱面解析、检查、转换与难度分析；配套浏览器工具由 Python 标准库提供服务，无需安装前端依赖。谱面、导入文件和练习记录默认保存在本机。仓库示例为原创或明确许可的素材；难度星级是本地工程估算，不代表游戏官方定级。
 
-## 功能亮点
+## 功能
 
-- **谱面解析与难度分析**：读取 osu!mania `.osu` 文件，分析分轨密度、和弦、手部移动、连打和长音负荷，并给出可追溯到事件与小节的结果。星级是透明的本地工程估算，不代表游戏官方定级。
-- **格式转换与谱面检查**：在 osu!mania、StepMania dance-single 和版本化 JSON 之间转换，并报告转换中的信息损失；提供谱面规范化、验证、差异和生成工具。
-- **小节循环练习**：在播放器时间轴标记 A/B 区间，可选 0.5、0.75、0.9 或 1.0 倍速度循环练习。音乐、音符位置、按键与长按头尾判定共用谱面毫秒时钟；暂停恢复和重练会重新对齐时钟。每轮显示速度、准确率、漏键和最高连击，练习成绩与普通成绩分组保存。
-- **Ghost Race 本地对练**：对照已保存演奏或理想目标线练习，查看逐键时差、统计和小节表现，并导出 JSON 或独立成绩卡。
-- **输入偏移校准**：在本地播放器中跟随程序生成的节拍敲键，查看每次敲击提前或延后多少，并用中位数估算建议；可试听、手动微调、恢复默认、保存并进入原创短谱试玩。
-- **同步歌词**：可在歌库曲目详情导入、预览或移除本机 LRC 文件；游玩时显示当前句和下一句，歌词区域可以关闭。歌词位置跟随播放器真实音频时间，暂停、继续和片段跳转后会自动重新定位；提前或延后的毫秒偏移按歌曲保存，不改变现有谱面格式。
-- **收藏与连续歌单**：在本地曲库收藏歌曲、按收藏筛选，并创建和整理歌单。歌单项保存具体谱面难度，支持重命名、添加、移除和排序；启动前会检查谱面和音频是否仍可用，缺失项会明确列出并允许移除。结算页显示歌单进度，可手动进入下一首或退出；默认关闭的自动续玩倒计时可随时取消。
-- **逐键判定分析**：每轮结算后可按轨道查看提前、滞后、漏击与命中分布，查看本局应用的输入偏移，并从失误记录跳到谱面时间和建议片段。分析数据只保存在浏览器会话中。
-- **配套浏览器工具**：包括谱面编辑器、个人记录看板、歌库、本地难度编排器和输入偏移校准器。它们使用 Python 标准库提供本地页面，不需要额外前端依赖。
-- **隐私与素材**：导入的谱面、回放和练习成绩默认留在本机；不要导入或分发你无权使用的谱面与音频。
+- **MIDI 制谱**：读取本机 MIDI 的轨道、速度变化和音符起止，选择旋律轨与简单或标准难度，生成播放器可用的四键 osu!mania 谱面和合成试听音频；支持轨道试听与按键分布预览。
+- **谱面分析与转换**：分析分轨密度、和弦、连打和长音负荷；在 osu!mania、StepMania dance-single 与版本化 JSON 间转换，并提供规范化、验证、差异和生成工具。
+- **本地游玩与循环练习**：通过浏览器播放谱面，可标记 A/B 小节区间并以 0.5、0.75、0.9 或 1.0 倍速循环。谱面音符、音频位置和长按判定使用同一时间轴；可查看每轮准确率、漏键和连击。
+- **逐键分析与成绩记录**：比较已保存的演奏或理想目标线，查看逐键提前、滞后、漏击和命中分布，并从失误跳转到谱面时间或建议练习片段。
+- **本地曲库与歌单**：扫描带谱面和配套音频的文件夹、收藏曲目，并为歌单指定谱面难度、调整顺序。启动前会检查文件是否可用；结算后可手动进入下一首或退出歌单。
+- **辅助工具**：提供输入偏移校准、LRC 同步歌词、谱面编辑器、个人记录看板、难度编排器等本地浏览器工具。
+- **素材与隐私**：不要导入或分发无权使用的谱面与音频。导入的 MIDI、谱面、回放和练习数据默认留在本机。
 
 ## 安装与快速运行
 
-Rust 工具需要稳定版 Rust 和 Cargo；浏览器工具需要 Python 3。克隆仓库后，在仓库根目录运行：
+使用 Rust 工具需要稳定版 Rust 和 Cargo；浏览器工具需要 Python 3。无需安装前端套件。启动练习播放器：
 
 ```sh
 python3 tools/ghost_race/serve.py
 ```
 
-然后打开 <http://127.0.0.1:8765/>。选择“循环练习示例 · CC0”，在时间轴用播放位置设置 A、B 点，选择练习速度，打开循环并开始练习。可使用 S、D、K、L 键或点击轨道；长按音符需按住对应按键至尾判定。完成片段后可暂停恢复、重练、退出循环，或保存命名片段以便下次继续。默认示例使用 `tools/section_practice/fixtures/loop-study.osu` 和配套 `loop-study.wav`，均为原创 CC0 1.0 素材，许可见该目录的 [素材说明](tools/section_practice/fixtures/LICENSE.txt)。Chromium 等提供 `preservesPitch` 属性的浏览器会在变速时保留音高；未提供该属性的浏览器会随速度改变音高。也可从播放器顶部打开“输入偏移校准”，跟随节拍完成校准并保存，然后回到播放器试打原创短谱。
+打开 <http://127.0.0.1:8765/>。可用 `S`、`D`、`K`、`L` 键或点击轨道游玩。循环练习示例位于 `tools/section_practice/fixtures`；在时间轴设置 A、B 点并开启循环。示例谱面与音频为原创 CC0 素材，许可见该目录的 [素材说明](tools/section_practice/fixtures/LICENSE.txt)。
 
-使用歌库导入歌曲的 LRC 歌词时，在另一个终端启动歌库：
-
-```sh
-python3 tools/song_library/serve.py
-```
-
-打开 <http://127.0.0.1:8768/>，把 `tools/lrc_lyrics/fixtures` 加入曲库，选择“窗沿的晨光”，在歌曲详情中点“选择 LRC 文件”，选择 `skyline-demo.lrc`，再点“导入并保存”。详情会列出歌词预览；从歌库启动曲目后，在 Ghost Race 中开启“显示歌词”。演示素材为原创 CC0 音频、谱面和歌词，说明见 [素材许可](tools/lrc_lyrics/fixtures/LICENSE.txt)。默认偏移为 0 时，可在音频播放时间 00:02、00:06 和 00:12 核对当前句与下一句：分别是“晨光顺着窗沿醒来”与“指尖敲亮一颗节拍”、“指尖敲亮一颗节拍”与“晨光顺着窗沿醒来”、“星光沿着掌心盛开”与“我们向着天边继续走”。播放过程中暂停再继续、拖动到新位置或进入 A/B 片段循环时，歌词都会按音频时间重新定位。暂停菜单中的“歌词提前 / 延后”以毫秒调整显示位置，点“保存偏移”后重新打开曲目，设置仍会保留。歌词设置保存在本机，不会写入谱面或音频文件。
-
-## 收藏与连续歌单
-
-在两个终端分别运行以下命令：
-
-```sh
-python3 tools/ghost_race/serve.py
-```
+在另一个终端启动本地曲库：
 
 ```sh
 python3 tools/song_library/serve.py
 ```
 
-打开 <http://127.0.0.1:8768/>，把含有谱面与配套音频的本地文件夹加入曲库并扫描。在曲库中点歌曲的收藏按钮可收藏或取消收藏；收藏筛选只显示已收藏歌曲。创建歌单后，选择歌曲的具体难度加入歌单；可以重命名歌单、移除歌单项并调整顺序。歌单项绑定的是具体谱面难度，不会随当前难度选择变化。启动前会核对歌单项对应的本地谱面和音频；不可用项目会明确显示歌曲与难度，并可逐项移除。曲库不会静默跳到其他歌曲。
+打开 <http://127.0.0.1:8768/>，添加本机曲目文件夹并扫描。曲库识别 osu!mania 谱面及其 `AudioFilename` 指定的音频；从曲库选择难度即可进入普通游玩。
 
-在 Ghost Race 的结算页可查看当前歌单进度、进入下一首或退出歌单。自动续玩默认关闭；打开后，结算页会短暂倒计时并自动载入下一首，倒计时期间可以取消。收藏、歌单顺序和自动续玩选项写入本地数据目录，重启曲库后仍会保留。需要更换收藏与歌单数据文件时，可设置 `MANIAFORGE_PLAYLISTS_FILE`。
+## 从 MIDI 生成四键谱面
 
-### 两首原创短曲实玩冒烟
+制谱工具不需要商业音源或额外 Python 套件。轨道编号从 1 开始，可先查看 MIDI 曲名、轨道名称和音符数，再选择含旋律的轨道。`easy`（简单）和 `hard`（标准）两档控制音符密度；达到长音阈值的音符会生成游戏内长按。输出的每档 osu!mania 谱面都配有内置合成器生成的 WAV 音频。
 
-下面两首曲目及谱面均为 ManiaForge 原创 CC0 素材：Loop Study（`Four Lanes`，许可见 [素材说明](tools/section_practice/fixtures/LICENSE.txt)）和 Paper Satellites（`Daybreak`，许可见 [素材说明](tools/song_library/fixtures/paper-satellites/LICENSE.txt)）。在曲库的文件夹管理中分别加入 `tools/section_practice/fixtures` 与 `tools/song_library/fixtures/paper-satellites`，扫描后按以下步骤实际游玩：
+仓库提供了原创 MIDI 示例，包含一条旋律轨以及从 120 BPM 变为 150 BPM 的速度变化。可用命令行生成两档谱面：
 
-1. 收藏 Loop Study 和 Paper Satellites；选择 Loop Study 的 `Four Lanes` 难度、Paper Satellites 的 `Daybreak` 难度并加入一个新歌单。
-2. 调换两项顺序后启动歌单，确认第一首与排序一致。按 Ghost Race 页面提示的键位完成整曲游玩。
-3. 在结算页确认显示 `1/2`，选择下一首；确认加载第二首指定难度，完成游玩并在结算页确认进度为 `2/2`。也可在结算页退出歌单，确认玩家不会继续切换曲目。
-4. 打开自动续玩选项，重新从曲库启动歌单并游玩第一首至结算；等待倒计时自动载入第二首。再次从曲库启动歌单，在倒计时结束前取消，确认仍停留在当前结算页。
-5. 关闭自动续玩，重新完成第一首并在结算页等待超过倒计时长度，确认不会自动切歌。重启服务，检查两首收藏、歌单名称、项顺序、指定难度和自动续玩选项均已恢复。
+```sh
+python3 tools/midi_chart_maker/examples/create_original_demo.py
+python3 -m tools.midi_chart_maker.cli inspect tools/midi_chart_maker/examples/original-melody.mid
+python3 -m tools.midi_chart_maker.cli generate tools/midi_chart_maker/examples/original-melody.mid --track 2 --difficulty easy --hold-threshold-ms 250 --output-dir /tmp/maniaforge-midi-demo --title "原创旋律示例" --artist "ManiaForge"
+python3 -m tools.midi_chart_maker.cli generate tools/midi_chart_maker/examples/original-melody.mid --track 2 --difficulty hard --hold-threshold-ms 250 --output-dir /tmp/maniaforge-midi-demo --title "原创旋律示例" --artist "ManiaForge"
+```
 
-包含逐步操作、资源缺失检查和独立临时数据目录设置的完整手动流程见[曲库操作说明](tools/song_library/README.md#原创示例素材与手动冒烟)。
+命令会显示选中轨道、按键分布和长按数量。也可在曲库页面打开“MIDI 制谱”面板，选择本机 MIDI，试听轨道、设置旋律轨和难度，并查看按键分布预览。将生成目录 `/tmp/maniaforge-midi-demo` 加入曲库并扫描，即可从普通曲库入口加载新谱面。示例 MIDI 与生成脚本为原创 CC0 素材，许可见 [示例许可](tools/midi_chart_maker/examples/LICENSE.txt)。
 
-## 输入偏移与耳机
+运行端到端转换冒烟检查：
 
-校准时请使用与游玩相同的音频设备、耳机和系统音频路径，并保持平时的音量。若希望降低音频输出延迟，可尝试有线耳机或设备提供的低延迟模式；如果平时使用蓝牙耳机，校准时也应使用同一蓝牙路径。页面先播放预备拍，再记录有效敲击与节拍的毫秒差，至少收集 8 次有效敲击后给出中位数建议。它反映播放路径、浏览器调度、输入设备与个人敲击时机的综合结果，不会单独测量某个硬件的延迟。
+```sh
+python3 tools/midi_chart_maker/smoke.py
+```
 
-正偏移表示按键事件相对节拍偏晚；判定会从按键输入时刻减去该值，使输入时刻按相同毫秒数提前参与判定。负偏移会让判定输入时刻相应推后。偏移只校正输入事件，不改动谱面音符或节拍时间。保存后退出并重开本地播放器，当前值仍会从 ManiaForge 设置中读取。
+该检查会实际读取示例 MIDI、核对速度变化前后的音符时间，生成两档谱面和 WAV，并检查长按、四键分布及曲库索引是否识别配套音频。
 
-构建命令行程序：
+## 曲库、歌词与练习记录
+
+曲库可收藏曲目并创建连续歌单。添加歌单项时选择具体谱面难度；进入播放器后，结算页会显示进度，并可手动选择下一首或退出。自动续玩默认关闭，可在设置中开启并在倒计时结束前取消。收藏、歌单和续玩设置保存在本机；需要更换歌单数据位置时可设置 `MANIAFORGE_PLAYLISTS_FILE`。
+
+曲库页面也支持为歌曲导入 LRC 歌词：打开曲目详情，选择本机 `.lrc` 文件并保存；进入播放器后启用歌词显示。可将 `tools/lrc_lyrics/fixtures` 加入曲库体验原创示例。歌词按音频播放时间定位，可按歌曲保存毫秒偏移，不会修改谱面或音频。
+
+输入偏移校准入口位于播放器顶部。使用平时游玩的耳机和音频设备，跟随程序生成的节拍敲击；收集至少 8 次有效敲击后会显示中位数建议。偏移仅校正按键输入时间，不会改动谱面音符时间。
+
+## 构建与检查
+
+构建 Rust 命令行工具：
 
 ```sh
 cargo build --release -p mania-cli
 ```
 
-运行与 GitHub Actions 相同的工作区检查、校准设置测试及浏览器工具冒烟检查：
+核心工作区检查与本地 MIDI 转换检查：
 
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
-python3 -m unittest tools.song_library.test_index tools.song_library.test_serve tools.setlist_builder.test_setlist_store tools.playlists.test_playlists tools.input_calibration.test_settings tools.personal_records.test_store
-python3 -m unittest tools.lrc_lyrics.test_lrc
-node tools/input_calibration/flow_smoke.test.cjs
-node tools/ghost_race/tests/smoke.test.cjs
-node tools/practice_speed/clock.test.cjs
-node tools/personal_records/tests/grouping.test.cjs
-node tools/judgement_analysis/analysis.test.cjs
-node tools/ghost_race/tests/judgement-ledger.test.cjs
-node tools/input_calibration/smoke.test.cjs
-python -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python -m playwright install --with-deps chromium
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python tools/section_practice/smoke.py
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python tools/judgement_analysis/smoke.py
+python3 tools/midi_chart_maker/smoke.py
 ```
 
-以上检查命令与 GitHub Actions CI 一致。逐键分析冒烟会实际演奏原创 CC0 短谱，检查提前、滞后、漏击、偏移设置、逐轨道统计和建议片段入口。
+GitHub Actions 还会运行 Python、Node.js、浏览器交互和示例游玩检查；完整命令见 [CI 工作流](.github/workflows/ci.yml)。
 
 ## 工作区导航
 
-- `crates/mania-parser`、`crates/mania-validation`：解析、规范化和验证 osu!mania 谱面。
-- `crates/mania-difficulty`、`crates/mania-difficulty-rating`、`crates/mania-pp`：难度特征、星级估算和表现分析。
-- `crates/mania-chart-converter`：osu!mania、StepMania 与版本化 JSON 的转换及损失报告。
-- `crates/mania-cli`：命令行入口。常用命令为 `maniaforge inspect FILE.osu`、`maniaforge difficulty FILE.osu`、`maniaforge sr FILE.osu`、`maniaforge pp FILE.osu` 和 `maniaforge batch-scan FILE.osu`；在源码仓库中可用 `cargo run -p mania-cli --` 执行。
-- `tools/section_practice`：片段范围和逐轮统计逻辑，以及 CC0 循环练习示例素材。
-- `tools/practice_speed`：播放器使用的谱面毫秒时钟、音频时间换算和重锚定函数。
-- `tools/ghost_race`：本地练习播放器与小节循环界面，使用 `python3 tools/ghost_race/serve.py` 启动。
-- `tools/playlists`：收藏、歌单项目顺序和自动继续选项的本地持久化，使用说明见 [歌单数据说明](tools/playlists/README.md)。
-- `tools/lrc_lyrics`：LRC 时间标签解析、按音频时间定位当前/下一句、歌曲歌词偏移保存与原创同步歌词演示曲目。
-- `tools/chart_editor`、`tools/personal_records`、`tools/song_library`：谱面编辑、练习记录和本地歌库。歌库可用 `python3 -m tools.song_library.cli scan CHART_FOLDER` 扫描已有曲库。
+- `crates/mania-parser`、`crates/mania-validation`：谱面解析、规范化与验证。
+- `crates/mania-chart-converter`：osu!mania、StepMania 与版本化 JSON 转换。
+- `crates/mania-difficulty`、`crates/mania-difficulty-rating`、`crates/mania-pp`：难度特征、星级估算与表现分析。
+- `crates/mania-cli`：Rust 命令行工具，可用 `cargo run -p mania-cli -- inspect FILE.osu` 检查谱面。
+- `tools/midi_chart_maker`：本地 MIDI 读取、轨道预览、双档四键制谱、合成音频与端到端检查。
+- `tools/ghost_race`、`tools/section_practice`：浏览器播放器、循环练习和逐轮统计。
+- `tools/song_library`、`tools/playlists`：本地曲库、收藏与歌单。
+- `tools/chart_editor`、`tools/personal_records`、`tools/judgement_analysis`：谱面编辑、个人记录与逐键判定分析。
+- `tools/lrc_lyrics`、`tools/input_calibration`：同步歌词与输入偏移校准。
 - `tools/difficulty_arranger`、`tools/difficulty_lab`：谱面难度编排与分析报告。
-- `tools/input_calibration`：节拍输入偏移校准页与设置，通常由 Ghost Race 播放器顶部的“输入偏移校准”入口打开；也可运行 `python3 tools/input_calibration/serve.py` 启动。
-- `tools/judgement_analysis`：Ghost Race 结算后的逐轨道偏差分布与失误定位页面，通过结算页的“查看逐键偏差分析”入口打开。
 
-各工具的详细用法见其目录下的中文说明文档。所有难度、对练和成绩统计均用于本地练习与分析，不会向游戏提交成绩。
+各工具目录中的中文说明文档提供进一步用法。所有练习统计仅供本地使用，不会向游戏提交成绩。

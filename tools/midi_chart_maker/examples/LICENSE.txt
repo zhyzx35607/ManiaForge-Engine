@@ -1,0 +1,6 @@
+本目录中的原创 MIDI 旋律与生成脚本由 ManiaForge Engine 项目贡献者创作。
+
+此作品依照 CC0 1.0 公共领域贡献发布：
+https://creativecommons.org/publicdomain/zero/1.0/deed.zh-hans
+
+任何人均可复制、修改、演奏和再分发，无需署名。该许可不涉及其他来源的作品。
