@@ -74,6 +74,83 @@
     return item;
   }
 
+  function renderPhrase(phrase) {
+    const card = element('article', 'phrase-card');
+    const heading = element('div', 'phrase-heading');
+    heading.append(element('h3', '', `第 ${phrase.index + 1} 段`));
+    heading.append(element('span', '', `${root.JudgementAnalysis.formatTime(phrase.start_ms)}–${root.JudgementAnalysis.formatTime(phrase.end_ms)}`));
+    card.append(heading);
+
+    const counts = element('div', 'phrase-counts');
+    [
+      ['早击', phrase.early, 'early'],
+      ['晚击', phrase.late, 'late'],
+      ['样本数', phrase.samples, 'samples'],
+      ['漏击', phrase.misses, 'miss']
+    ].forEach(([label, count, className]) => {
+      const stat = element('div', `phrase-count ${className}`);
+      stat.append(element('span', '', label));
+      stat.append(element('strong', '', String(count)));
+      counts.append(stat);
+    });
+    card.append(counts);
+    return card;
+  }
+
+  function renderSongTimeline(run) {
+    const timeline = $('song-timeline');
+    const duration = Number(run.chart.duration_ms);
+    if (!Number.isFinite(duration) || duration <= 0 || !run.records.length) {
+      timeline.append(element('p', 'empty-state', '本局没有可定位的判定记录。'));
+      return;
+    }
+
+    const ruler = element('div', 'timeline-ruler');
+    const track = element('div', 'timeline-track');
+    const labels = element('div', 'timeline-labels');
+    track.setAttribute('role', 'group');
+    track.setAttribute('aria-label', '歌曲判定时间轴，点击标记打开对应练习片段');
+    labels.setAttribute('role', 'list');
+    labels.setAttribute('aria-label', '按谱面时间排列的判定偏差标签');
+    for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+      const tick = element('span', 'timeline-tick', root.JudgementAnalysis.formatTime(duration * fraction));
+      tick.style.left = `${fraction * 100}%`;
+      ruler.append(tick);
+    }
+
+    run.records.forEach(record => {
+      const timeMs = Number(record.time_ms);
+      if (!Number.isFinite(timeMs) || timeMs < 0) return;
+      const position = Math.min(100, (timeMs / duration) * 100);
+      const label = record.judgment === 'miss'
+        ? `漏击，无命中偏差`
+        : root.JudgementAnalysis.formatError(record.error_ms);
+      const kind = record.judgment === 'miss' ? 'is-miss' : record.error_ms < 0 ? 'is-early' : record.error_ms > 0 ? 'is-late' : 'is-neutral';
+      const href = root.JudgementAnalysis.practiceUrl(run, record);
+      const marker = element('a', `timeline-marker ${kind}`);
+      marker.href = href;
+      marker.target = '_blank';
+      marker.rel = 'noopener';
+      marker.style.left = `${position}%`;
+      if (position === 0) marker.classList.add('at-start');
+      if (position === 100) marker.classList.add('at-end');
+      marker.title = `${root.JudgementAnalysis.formatTime(timeMs)} · 第 ${record.column + 1} 轨 · ${label}`;
+      marker.setAttribute('aria-label', `${marker.title}。定位并练习`);
+      marker.setAttribute('data-label', `${root.JudgementAnalysis.formatTime(timeMs)} · ${label}`);
+      track.append(marker);
+
+      const eventLabel = element('a', `timeline-event ${kind}`, `${root.JudgementAnalysis.formatTime(timeMs)} · ${label}`);
+      eventLabel.href = href;
+      eventLabel.target = '_blank';
+      eventLabel.rel = 'noopener';
+      eventLabel.setAttribute('role', 'listitem');
+      eventLabel.setAttribute('aria-label', `${marker.title}。定位并练习`);
+      labels.append(eventLabel);
+    });
+
+    timeline.append(ruler, track, labels);
+  }
+
   function render() {
     const status = $('status');
     let run;
@@ -93,6 +170,12 @@
     $('chart-details').textContent = `${run.chart.keys}K · ${summary.total} 个音符 · ${run.played_at ? new Date(run.played_at).toLocaleString('zh-CN') : '本局练习'}`;
     const offset = Number(run.timing_offset_ms) || 0;
     $('timing-offset').textContent = `${offset >= 0 ? '+' : '−'}${Math.abs(offset).toFixed(1)} ms`;
+
+    const phraseGrid = $('phrase-summary');
+    const phrases = root.JudgementAnalysis.summarizePhrases(run);
+    if (phrases.length) phrases.forEach(phrase => phraseGrid.append(renderPhrase(phrase)));
+    else phraseGrid.append(element('p', 'empty-state', '本局没有可汇总的乐段判定。'));
+    renderSongTimeline(run);
 
     const allCounts = summary.lanes.flatMap(lane => lane.histogram.map(bin => bin.count));
     const maximum = Math.max(1, ...allCounts);

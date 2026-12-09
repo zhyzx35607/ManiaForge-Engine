@@ -92,10 +92,12 @@ python3 tools/judgement_analysis/smoke.py
 ```sh
 SMOKE_SETTINGS_DIR=$(mktemp -d)
 printf '{"timing_offset_ms":0}\n' > "$SMOKE_SETTINGS_DIR/settings.json"
-MANIAFORGE_SETTINGS_PATH="$SMOKE_SETTINGS_DIR/settings.json" python3 tools/ghost_race/serve.py
+MANIAFORGE_SETTINGS_PATH="$SMOKE_SETTINGS_DIR/settings.json" \
+MANIAFORGE_RECORDS_FILE="$SMOKE_SETTINGS_DIR/records.json" \
+python3 tools/ghost_race/serve.py
 ```
 
-打开 <http://127.0.0.1:8765/>，确认当前输入偏移为 `0 ms`，选择 Ghost Race 的 target 对手并上传 `tools/judgement_analysis/fixtures/judgement-short.osu`。谱面三个音符时间分别为 1000、2000、3000 ms。开始后在第一个音符到达判定线前约 50 ms 按 `S`，在第二个音符经过判定线后约 50 ms 按 `D`，故意漏掉第三个音符。结算时打开“本局乐段时机”，检查同一乐段显示提前 1、滞后 1、样本 2、漏击 1；时间轴应显示带方向的毫秒标记和无偏差的漏击标记。点击任一命中标记，确认播放器定位到该音符附近并保留本局结算结果。完成后按 `Ctrl+C` 结束服务，再在原终端执行 `rm -r "$SMOKE_SETTINGS_DIR"` 清理临时设置目录。
+打开 <http://127.0.0.1:8765/>，确认当前输入偏移为 `0 ms`，选择 Ghost Race 的 target 对手并上传 `tools/judgement_analysis/fixtures/judgement-short.osu`。开始前关闭默认开启的“循环播放”。玩家时间轴会把谱面起始音符归一到 `0 ms`，三个音符位于 `0、1000、2000 ms`。开始后尽快在第一个音符附近按 `S`，在时间轴接近 `970 ms` 时等第二个音符经过判定线约 `70 ms` 后按 `D`，故意漏掉第三个音符。结算时打开“本局乐段时机”，检查同一乐段显示提前 1、滞后 1、样本 2、漏击 1；时间轴应显示带方向的毫秒标记和无偏差的漏击标记。点击任一命中标记，确认播放器定位到该音符附近并保留本局结算结果。完成后按 `Ctrl+C` 结束服务，再在原终端执行 `rm -r "$SMOKE_SETTINGS_DIR"` 清理临时设置目录。
 
 可用仓库自带的原创曲目“窗沿的晨光”体验歌词导入：分别在两个终端启动曲库和播放器，将 `tools/lrc_lyrics/fixtures` 添加为曲库目录并扫描；在歌曲详情中选择 `skyline-demo.lrc` 预览并保存，再启动该曲目。播放器中勾选“显示歌词”，按 `S`、`D`、`K`、`L` 游玩。演示谱面、WAV、LRC 和 CC0 授权说明都在 `tools/lrc_lyrics/fixtures`，无需下载外部歌曲或歌词。播放器使用音频当前播放时间定位歌词；暂停菜单可以保存该歌曲的歌词提前/延后毫秒数。
 

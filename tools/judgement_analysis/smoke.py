@@ -12,6 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.error import URLError
+from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(Path(os.environ.get("TMPDIR", "/tmp")) / "venv" / "browsers"))
@@ -28,14 +29,26 @@ def free_port() -> int:
         return listener.getsockname()[1]
 
 
-def press_at(page, key: str, offset_ms: float) -> None:
+def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, offset}) => {
-          const event = new KeyboardEvent('keydown', { key, bubbles: true });
-          Object.defineProperty(event, 'timeStamp', { value: performance.now() + offset });
-          document.dispatchEvent(event);
-        }""",
-        {"key": key, "offset": offset_ms},
+        """({key, chartTimeMs}) => new Promise(resolve => {
+          const timeline = document.querySelector('#timeline-position');
+          function scheduleHit() {
+            const position = Number(timeline.value);
+            if (position < chartTimeMs - 120) {
+              requestAnimationFrame(scheduleHit);
+              return;
+            }
+            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            Object.defineProperty(event, 'timeStamp', {
+              value: performance.now() + chartTimeMs - position
+            });
+            document.dispatchEvent(event);
+            resolve({ position, timestamp: event.timeStamp });
+          }
+          requestAnimationFrame(scheduleHit);
+        })""",
+        {"key": key, "chartTimeMs": chart_time_ms},
     )
 
 
@@ -98,62 +111,78 @@ def main() -> None:
 
             page.locator("#start-button").click()
             page.wait_for_function("document.querySelector('#race-state').textContent === '第 1 轮练习中'")
-            press_at(page, "s", -60)
+            # The fixture's playable notes are at 1000/2000/3000 ms. Schedule
+            # key events through the real keydown handler at -15/+70 ms, then
+            # leave the final note unplayed.
+            press_at_chart_time(page, "s", 985)
             page.keyboard.up("s")
-            page.wait_for_function("Number(document.querySelector('#timeline-position').value) >= 1040")
-            press_at(page, "d", 0)
+            press_at_chart_time(page, "d", 2070)
             page.keyboard.up("d")
+            page.wait_for_function("Number(document.querySelector('#timeline-position').value) >= 2970")
 
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=10_000)
             run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert run["timing_offset_ms"] == 25
             assert len(run["records"]) == 3, run["records"]
             assert run["records"][0]["error_ms"] < 0, run["records"]
-            assert run["records"][1]["error_ms"] is not None and run["records"][1]["error_ms"] > 0, run["records"]
+            assert run["records"][1]["error_ms"] > 0, run["records"]
             assert run["records"][2]["judgment"] == "miss" and run["records"][2]["error_ms"] is None, run["records"]
 
-            analysis = page.locator("#phrase-analysis")
+            page.locator("#judgement-analysis").click()
+            page.wait_for_url("**/judgement-analysis/")
+            analysis = page.locator("#phrase-summary")
             analysis.wait_for(state="visible", timeout=10_000)
-            assert "本局乐段时机" in analysis.inner_text()
-            segments = page.locator("#phrase-summary .phrase-segment")
+            assert "本局时机" in page.locator("#phrases-title").inner_text()
+            segments = page.locator("#phrase-summary .phrase-card")
             assert segments.count() == 1, "三次判定都应归入同一个固定乐段"
             summary = segments.first.inner_text()
-            assert segment_count(summary, r"提前(?:击)?") == 1, summary
-            assert segment_count(summary, r"滞后(?:击)?") == 1, summary
-            assert segment_count(summary, r"(?:偏差)?样本(?:数)?") == 2, summary
+            assert segment_count(summary, r"早击") == 1, (summary, run["records"])
+            assert segment_count(summary, r"晚击") == 1, summary
+            assert segment_count(summary, r"样本数") == 2, summary
             assert segment_count(summary, r"漏击") == 1, summary
 
-            markers = page.locator("#judgement-timeline .judgement-marker")
+            markers = page.locator("#song-timeline .timeline-marker")
             assert markers.count() == 3, "时间轴应逐条标出本局真实判定事件"
+            events = page.locator("#song-timeline .timeline-event")
+            assert events.count() == 3, "每条判定事件都应有可见且可点击的毫秒标签"
             labels = []
             for marker in markers.all():
                 labels.append(" ".join(filter(None, [
-                    marker.get_attribute("aria-label"), marker.inner_text(), marker.get_attribute("title")
+                    marker.get_attribute("aria-label"), marker.inner_text(), marker.get_attribute("title"),
+                    marker.get_attribute("data-label")
                 ])))
+            event_labels = [event.inner_text() for event in events.all()]
+            assert all(re.search(r"\d{2}:\d{2}\.\d", label) for label in event_labels), event_labels
+            assert any(re.search(r"提前\s+\d+\s*ms", label) for label in event_labels), event_labels
+            assert any(re.search(r"滞后\s+\d+\s*ms", label) for label in event_labels), event_labels
             assert any(re.search(r"提前\s+\d+\s*ms", label) for label in labels), labels
             assert any(re.search(r"滞后\s+\d+\s*ms", label) for label in labels), labels
             miss_labels = [label for label in labels if "漏击" in label]
             assert len(miss_labels) == 1 and "无命中偏差" in miss_labels[0], labels
             assert not re.search(r"(?:提前|滞后)\s+\d+\s*ms", miss_labels[0]), miss_labels
+            event_misses = [label for label in event_labels if "漏击" in label]
+            assert len(event_misses) == 1 and "无命中偏差" in event_misses[0], event_labels
+            assert not re.search(r"(?:提前|滞后)\s+\d+\s*ms", event_misses[0]), event_labels
 
             early_index = next(index for index, label in enumerate(labels) if re.search(r"提前\s+\d+\s*ms", label))
-            early_marker = markers.nth(early_index)
-            early_marker.click()
             early_time = run["records"][early_index]["time_ms"]
-            page.wait_for_function("expected => Math.abs(Number(document.querySelector('#timeline-position').value) - expected) < 100", early_time)
-            assert analysis.is_visible(), "点击判定标记后结算分析仍应显示"
+            with page.expect_popup() as popup_info:
+                events.nth(early_index).click()
+            practice_page = popup_info.value
+            practice_page.wait_for_load_state("domcontentloaded")
+            practice_page.wait_for_function(
+                "document.querySelector('#chart-title')?.textContent.includes('判定分析冒烟短谱')"
+            )
+            practice_page.wait_for_function(
+                "expected => Math.abs(Number(document.querySelector('#timeline-position').value) - expected) < 100",
+                early_time,
+            )
+            practice_url = urlparse(practice_page.url)
+            assert practice_url.path == "/", practice_page.url
+            assert parse_qs(practice_url.query).get("position") == [str(early_time)], practice_page.url
+            assert analysis.is_visible(), "打开时间轴标记后原结算分析仍应显示"
             assert segments.count() == 1
-
-            # Seeking the ordinary playback timeline must keep the completed settlement intact.
-            page.locator("#timeline-position").evaluate("""range => {
-              range.value = '1500';
-              range.dispatchEvent(new Event('input', { bubbles: true }));
-              range.dispatchEvent(new Event('change', { bubbles: true }));
-            }""")
-            page.wait_for_function("Number(document.querySelector('#timeline-position').value) === 1500")
-            assert analysis.is_visible(), "结算时间轴定位不应清空本局分析"
-            assert page.locator("#judgement-analysis").is_visible()
-            assert segments.count() == 1
+            practice_page.close()
             assert not page_errors, f"浏览器脚本异常：{page_errors}"
             browser.close()
 
