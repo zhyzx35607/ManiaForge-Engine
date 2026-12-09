@@ -9,6 +9,15 @@ from tools.playlists import PlaylistStore
 
 
 class PlaylistStoreTests(unittest.TestCase):
+    def test_favorite_operations_require_a_nonempty_song_id(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = PlaylistStore(Path(directory) / "state.json")
+            for song_id in (None, 3, "", "   "):
+                with self.subTest(song_id=song_id), self.assertRaises(ValueError):
+                    store.set_favorite(song_id, True)
+                with self.subTest(song_id=song_id), self.assertRaises(ValueError):
+                    store.toggle_favorite(song_id)
+
     def test_favorites_playlist_order_and_preferences_survive_restart(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "data" / "playlists.json"

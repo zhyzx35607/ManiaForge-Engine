@@ -101,7 +101,7 @@ class PlaylistStore:
             return song_id in self._read()["favorites"]
 
     def set_favorite(self, song_id: str, favorite: bool) -> bool:
-        if not song_id:
+        if not isinstance(song_id, str) or not song_id.strip():
             raise ValueError("歌曲编号不能为空")
         if not isinstance(favorite, bool):
             raise ValueError("收藏状态必须是布尔值")
@@ -119,7 +119,7 @@ class PlaylistStore:
 
     def toggle_favorite(self, song_id: str) -> bool:
         """切换收藏状态并返回切换后的状态。"""
-        if not song_id:
+        if not isinstance(song_id, str) or not song_id.strip():
             raise ValueError("歌曲编号不能为空")
         with self._lock:
             value = self._read()
