@@ -46,6 +46,7 @@ def _row(
     audio: str | None = None,
     preview_time_ms: int | None = None,
     format: str,
+    overall_difficulty: float | None = None,
     warnings: list[str] | None = None,
     chart_index: int | None = None,
 ) -> dict[str, Any]:
@@ -67,6 +68,7 @@ def _row(
         "artist": artist,
         "mapper": mapper,
         "difficulty": difficulty or path.stem,
+        "overall_difficulty": overall_difficulty,
         "keys": keys,
         "chart_path": chart_path,
         "audio_path": audio_path,
@@ -148,6 +150,12 @@ def _osu(path: Path, text: str) -> dict[str, Any]:
     except (KeyError, ValueError):
         keys = None
         warnings.append("Unreadable chart: CircleSize must be between 1 and 18.")
+    try:
+        overall_difficulty = float(difficulty_data["OverallDifficulty"])
+        if not math.isfinite(overall_difficulty) or not 0 <= overall_difficulty <= 10:
+            raise ValueError
+    except (KeyError, ValueError):
+        overall_difficulty = None
     if "HitObjects" not in values:
         warnings.append("Unreadable chart: missing HitObjects section.")
     elif not object_lines:
@@ -163,6 +171,7 @@ def _osu(path: Path, text: str) -> dict[str, Any]:
         mapper=metadata.get("Creator", ""),
         difficulty=metadata.get("Version", path.stem),
         keys=keys,
+        overall_difficulty=overall_difficulty,
         audio=general.get("AudioFilename"),
         preview_time_ms=_preview_time_ms(general.get("PreviewTime")),
         format="osu",

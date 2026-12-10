@@ -45,10 +45,21 @@
           <span id="result-count" class="count">正在载入…</span>
         </div>
         <div class="filters">
-          <label class="search-field"><span>搜索歌曲、艺术家或谱师</span><input id="search-input" type="search" placeholder="输入歌曲名或谱师名" autocomplete="off"></label>
-          <label><span>键数</span><select id="key-filter"><option value="all">全部键数</option></select></label>
-          <label><span>收藏</span><select id="favorite-filter"><option value="all">全部歌曲</option><option value="favorites">只看收藏</option></select></label>
-          <label><span>排序方式</span><select id="sort-select"><option value="title">歌曲名</option><option value="artist">艺术家</option><option value="mapper">谱师</option><option value="difficulty">难度</option><option value="keys">键数</option></select></label>
+          <label class="search-field"><span>搜索曲名、作者或谱师</span><input id="search-input" type="search" placeholder="输入关键词即时筛选" autocomplete="off"></label>
+          <label class="key-filter"><span>键数</span><select id="key-filter"><option value="all">全部键数</option></select></label>
+          <label class="favorite-filter"><span>收藏</span><select id="favorite-filter"><option value="all">全部歌曲</option><option value="favorites">只看收藏</option></select></label>
+          <label class="sort-filter"><span>排序方式</span><select id="sort-select"><option value="title">歌曲名</option><option value="artist">作者</option><option value="mapper">谱师</option><option value="difficulty">难度</option><option value="keys">键数</option></select></label>
+          <div class="difficulty-filter">
+            <span>osu!mania OD 范围</span>
+            <div class="range-inputs">
+              <label class="sr-only" for="difficulty-min">最低 OD</label>
+              <input id="difficulty-min" type="number" min="0" max="10" step="0.1" placeholder="最低" aria-label="最低 OD">
+              <span aria-hidden="true">至</span>
+              <label class="sr-only" for="difficulty-max">最高 OD</label>
+              <input id="difficulty-max" type="number" min="0" max="10" step="0.1" placeholder="最高" aria-label="最高 OD">
+            </div>
+          </div>
+          <button id="clear-filters" class="clear-filters" type="button">清空筛选</button>
         </div>
         <p id="library-status" class="status" role="status" aria-live="polite"></p>
         <div id="song-list" class="song-list" aria-live="polite"></div>

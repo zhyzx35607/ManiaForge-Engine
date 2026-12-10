@@ -20,6 +20,7 @@ from playwright.sync_api import expect, sync_playwright
 TOOL_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOL_DIR.parents[1]
 SERVER = TOOL_DIR / "serve.py"
+PLAYER_SERVER = REPO_ROOT / "tools" / "ghost_race" / "serve.py"
 FIXTURES = TOOL_DIR / "fixtures"
 
 
@@ -29,9 +30,15 @@ def free_port() -> int:
         return listener.getsockname()[1]
 
 
-def start_server(port: int, environment: dict[str, str]) -> subprocess.Popen:
+def start_server(
+    script: Path,
+    port: int,
+    environment: dict[str, str],
+    *arguments: str,
+    readiness_path: str,
+) -> subprocess.Popen:
     process = subprocess.Popen(
-        [sys.executable, str(SERVER), "--port", str(port)],
+        [sys.executable, str(script), "--port", str(port), *arguments],
         cwd=REPO_ROOT,
         env=environment,
         stdout=subprocess.DEVNULL,
@@ -40,15 +47,15 @@ def start_server(port: int, environment: dict[str, str]) -> subprocess.Popen:
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError(f"song library server exited with status {process.returncode}")
+            raise RuntimeError(f"server {script.name} exited with status {process.returncode}")
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/library", timeout=1):
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{readiness_path}", timeout=1):
                 return process
         except OSError:
             time.sleep(0.1)
     process.terminate()
     process.wait(timeout=5)
-    raise RuntimeError("song library server did not become ready")
+    raise RuntimeError(f"server {script.name} did not become ready")
 
 
 def stop_server(process: subprocess.Popen) -> None:
@@ -83,10 +90,21 @@ def run_smoke() -> None:
         environment = os.environ.copy()
         environment["MANIAFORGE_SONG_LIBRARY_FILE"] = str(library_file)
         environment["MANIAFORGE_PLAYLISTS_FILE"] = str(root / "playlists.json")
-        port = free_port()
-        process = start_server(port, environment)
-
+        environment["MANIAFORGE_SETTINGS_PATH"] = str(root / "settings.json")
+        player_port = free_port()
+        player_url = f"http://127.0.0.1:{player_port}/"
+        player = start_server(PLAYER_SERVER, player_port, environment, readiness_path="/")
+        process = None
         try:
+            port = free_port()
+            process = start_server(
+                SERVER,
+                port,
+                environment,
+                "--player-url",
+                player_url,
+                readiness_path="/api/library",
+            )
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch()
                 try:
@@ -94,13 +112,58 @@ def run_smoke() -> None:
                     page.goto(f"http://127.0.0.1:{port}/", wait_until="networkidle")
                     cards = page.locator("#song-list .song-card")
                     expect(cards).to_have_count(2)
-                    expect(page.get_by_role("heading", name="Paper Satellites")).to_be_visible()
+                    expect(cards.locator("h3", has_text="Paper Satellites")).to_be_visible()
                     expect(page.get_by_role("heading", name="Loop Study")).to_be_visible()
 
+                    count = page.locator("#result-count")
+                    page.locator("#search-input").fill("Paper Satellites")
+                    expect(cards).to_have_count(1)
+                    expect(count).to_have_text("1 首歌曲 · 2 张谱面")
+                    expect(page.get_by_role("heading", name="Paper Satellites")).to_be_visible()
+                    page.locator("#search-input").fill("")
+
+                    page.locator("#search-input").fill("ManiaForge")
+                    page.locator("#difficulty-min").fill("2")
+                    page.locator("#difficulty-max").fill("4")
+                    page.locator("#key-filter").select_option("4")
+                    expect(cards).to_have_count(1)
+                    expect(count).to_have_text("1 首歌曲 · 1 张谱面")
+                    paper_card = cards.filter(has=page.get_by_role("heading", name="Paper Satellites"))
+                    expect(paper_card.locator(".difficulty-select")).to_have_count(1)
+                    expect(paper_card.get_by_role("button", name="选择 Daybreak，4 键")).to_be_visible()
+
+                    page.locator("#clear-filters").click()
+                    expect(page.locator("#search-input")).to_have_value("")
+                    expect(page.locator("#difficulty-min")).to_have_value("")
+                    expect(page.locator("#difficulty-max")).to_have_value("")
+                    expect(page.locator("#key-filter")).to_have_value("all")
+                    expect(cards).to_have_count(2)
+                    expect(count).to_have_text("2 首歌曲 · 3 张谱面")
+
+                    page.locator("#search-input").fill("ManiaForge")
+                    page.locator("#difficulty-min").fill("2")
+                    page.locator("#difficulty-max").fill("4")
+                    page.locator("#key-filter").select_option("4")
+                    page.get_by_role("button", name="选择 Daybreak，4 键").click()
+                    expect(page.locator("#selected-title")).to_have_text("Paper Satellites")
+                    expect(page.locator("#selected-difficulty")).to_have_text("Daybreak")
+                    expect(page.locator("#launch-button")).to_be_enabled()
+                    with page.expect_popup() as player_popup:
+                        page.locator("#launch-button").click()
+                    game = player_popup.value
+                    game.wait_for_load_state("networkidle")
+                    expect(game.locator("#chart-title")).to_contain_text("Paper Satellites")
+                    expect(game.locator("#chart-details")).to_contain_text("Daybreak")
+                    expect(game.locator("#start-button")).to_be_enabled()
+                    game.locator("#start-button").click()
+                    expect(game.locator("#start-button")).to_be_disabled()
+                    expect(game.locator("#pause-button")).to_be_enabled()
+
+                    page.locator("#clear-filters").click()
                     page.get_by_role("button", name="收藏 Paper Satellites").click()
                     page.locator("#favorite-filter").select_option("favorites")
                     expect(cards).to_have_count(1)
-                    expect(page.get_by_role("heading", name="Paper Satellites")).to_be_visible()
+                    expect(cards.locator("h3", has_text="Paper Satellites")).to_be_visible()
                     page.locator("#favorite-filter").select_option("all")
                     expect(cards).to_have_count(2)
 
@@ -137,7 +200,14 @@ def run_smoke() -> None:
                     assert_playlist_order(page, ("Paper Satellites", "Loop Study"))
 
                     stop_server(process)
-                    process = start_server(port, environment)
+                    process = start_server(
+                        SERVER,
+                        port,
+                        environment,
+                        "--player-url",
+                        player_url,
+                        readiness_path="/api/library",
+                    )
                     page.reload(wait_until="networkidle")
                     expect(cards).to_have_count(2)
                     expect(page.locator("#playlist-select option")).to_have_text("Timing review")
@@ -148,7 +218,9 @@ def run_smoke() -> None:
                 finally:
                     browser.close()
         finally:
-            stop_server(process)
+            if process is not None:
+                stop_server(process)
+            stop_server(player)
 
 
 if __name__ == "__main__":

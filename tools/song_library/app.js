@@ -4,7 +4,8 @@
   const $ = id => document.getElementById(id);
   const elements = {
     rootForm: $('root-form'), rootPath: $('root-path'), rootList: $('root-list'), rescan: $('rescan-button'),
-    search: $('search-input'), keyFilter: $('key-filter'), favoriteFilter: $('favorite-filter'), sort: $('sort-select'), count: $('result-count'),
+    search: $('search-input'), keyFilter: $('key-filter'), difficultyMin: $('difficulty-min'), difficultyMax: $('difficulty-max'),
+    favoriteFilter: $('favorite-filter'), sort: $('sort-select'), clearFilters: $('clear-filters'), count: $('result-count'),
     status: $('library-status'), songs: $('song-list'), empty: $('selection-empty'), details: $('selection-details'),
     title: $('selected-title'), byline: $('selected-byline'), difficulty: $('selected-difficulty'), keys: $('selected-keys'),
     format: $('selected-format'), path: $('selected-path'), notices: $('selected-notices'), audio: $('audio-preview'),
@@ -363,10 +364,20 @@
     const favoriteFilter = elements.favoriteFilter.value;
     const query = elements.search.value.trim().toLocaleLowerCase();
     const field = elements.sort.value;
+    const minDifficulty = elements.difficultyMin.value === '' ? null : elements.difficultyMin.valueAsNumber;
+    const maxDifficulty = elements.difficultyMax.value === '' ? null : elements.difficultyMax.valueAsNumber;
+    const hasDifficultyRange = minDifficulty !== null || maxDifficulty !== null;
     const songs = [];
     for (const rows of groups.values()) {
       if (favoriteFilter === 'favorites' && !state.favorites.has(rows[0].song_id)) continue;
-      const matching = rows.filter(row => (key === 'all' || String(row.keys ?? 'unknown') === key) && (!query || rowText(row).includes(query)));
+      const matching = rows.filter(row => {
+        const od = row.overall_difficulty;
+        const matchesDifficulty = !hasDifficultyRange || (Number.isFinite(od)
+          && (minDifficulty === null || od >= minDifficulty)
+          && (maxDifficulty === null || od <= maxDifficulty));
+        return matchesDifficulty && (key === 'all' || String(row.keys ?? 'unknown') === key)
+          && (!query || rowText(row).includes(query));
+      });
       if (!matching.length) continue;
       matching.sort((a, b) => a.difficulty.localeCompare(b.difficulty, undefined, { numeric: true, sensitivity: 'base' }));
       songs.push({ rows: matching, song: matching[0] });
@@ -476,7 +487,8 @@
   function renderSongs() {
     const songs = groupedRows();
     elements.songs.replaceChildren();
-    elements.count.textContent = `${songs.length} 首歌曲`;
+    const chartCount = songs.reduce((total, group) => total + group.rows.length, 0);
+    elements.count.textContent = `${songs.length} 首歌曲 · ${chartCount} 张谱面`;
     if (!songs.length) {
       const empty = node('div', 'empty-state', state.rows.length ? '没有符合筛选条件的歌曲。' : '尚未索引谱面。添加目录或重新扫描以查找支持的谱面。');
       elements.songs.append(empty);
@@ -507,7 +519,8 @@
         select.dataset.chartIndex = row.chart_index == null ? '' : String(row.chart_index);
         select.setAttribute('aria-label', `选择 ${row.difficulty}，${row.keys ? `${row.keys} 键` : '键数未知'}`);
         const labels = node('span', 'difficulty-main');
-        labels.append(node('strong', '', row.difficulty || '未命名难度'), node('small', '', `${row.keys ? `${row.keys} 键` : '? 键'} · ${row.mapper || '谱师未知'} · ${String(row.format || '').toUpperCase()}`));
+        const odLabel = Number.isFinite(row.overall_difficulty) ? `OD ${row.overall_difficulty}` : '';
+        labels.append(node('strong', '', row.difficulty || '未命名难度'), node('small', '', [row.keys ? `${row.keys} 键` : '? 键', odLabel, row.mapper || '谱师未知', String(row.format || '').toUpperCase()].filter(Boolean).join(' · ')));
         select.append(labels);
         select.classList.toggle('selected', sameChart(state.selected, row));
         select.addEventListener('click', () => selectRow(row));
@@ -682,8 +695,19 @@
   elements.previewVolume.addEventListener('input', () => preview.setVolume(elements.previewVolume.value));
   elements.search.addEventListener('input', renderSongs);
   elements.keyFilter.addEventListener('change', renderSongs);
+  elements.difficultyMin.addEventListener('input', renderSongs);
+  elements.difficultyMax.addEventListener('input', renderSongs);
   elements.favoriteFilter.addEventListener('change', renderSongs);
   elements.sort.addEventListener('change', renderSongs);
+  elements.clearFilters.addEventListener('click', () => {
+    elements.search.value = '';
+    elements.keyFilter.value = 'all';
+    elements.difficultyMin.value = '';
+    elements.difficultyMax.value = '';
+    elements.favoriteFilter.value = 'all';
+    renderSongs();
+    elements.search.focus();
+  });
   elements.playlistSelect.addEventListener('change', () => {
     state.selectedPlaylistId = elements.playlistSelect.value;
     renderPlaylists();

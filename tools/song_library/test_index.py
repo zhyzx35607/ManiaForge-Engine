@@ -51,6 +51,10 @@ class SongLibraryIndexTests(unittest.TestCase):
                     snapshot["roots"],
                     [{"path": str((REPO_ROOT / "tools/song_library/fixtures").resolve()), "exists": True}],
                 )
+                self.assertEqual(
+                    {row["overall_difficulty"] for row in snapshot["rows"]},
+                    {3.0, 6.0},
+                )
 
                 self.assertEqual(LibraryStore(store_path).snapshot()["roots"], [])
                 store_path.write_text('{"version": 1, "roots": []}\n', encoding="utf-8")
@@ -197,6 +201,25 @@ class SongLibraryIndexTests(unittest.TestCase):
             row = scan_root(root)[0]
             self.assertIsNone(row["keys"])
             self.assertTrue(any("CircleSize must be between 1 and 18" in notice for notice in row["warnings"]))
+
+    def test_osu_overall_difficulty_is_indexed_and_invalid_values_stay_unknown(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "rated.osu").write_text(
+                osu("Rated").replace("CircleSize:4", "CircleSize:4\nOverallDifficulty:7.5"),
+                encoding="utf-8",
+            )
+            (root / "unrated.osu").write_text(osu("Unrated"), encoding="utf-8")
+            (root / "invalid.osu").write_text(
+                osu("Invalid").replace("CircleSize:4", "CircleSize:4\nOverallDifficulty:NaN"),
+                encoding="utf-8",
+            )
+
+            rows = {row["difficulty"]: row for row in scan_root(root)}
+
+            self.assertEqual(rows["Rated"]["overall_difficulty"], 7.5)
+            self.assertIsNone(rows["Unrated"]["overall_difficulty"])
+            self.assertIsNone(rows["Invalid"]["overall_difficulty"])
 
     def test_optional_preview_start_metadata_is_indexed_in_milliseconds(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

@@ -49,6 +49,11 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
         self.player_url = player_url.rstrip("/") + "/"
         super().__init__(*args, **kwargs)
 
+    def translate_path(self, path: str) -> str:
+        if urlsplit(path).path == "/song_preview/preview.js":
+            return str(REPO_ROOT / "tools" / "song_preview" / "preview.js")
+        return super().translate_path(path)
+
     def end_headers(self) -> None:
         origin = self.headers.get("Origin", "")
         parts = urlsplit(origin)
