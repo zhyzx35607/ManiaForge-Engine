@@ -9,6 +9,20 @@ import tempfile
 from pathlib import Path
 
 
+DEFAULT_KEYBINDINGS = ["S", "D", "K", "L", "A", "F", "J", ";", "Q", "W", "E", "R", "U", "I", "O", "P", "Z", "X"]
+ALLOWED_KEYBINDINGS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789;,./[]-='`")
+
+
+def validate_keybindings(value: object) -> list[str]:
+    if not isinstance(value, list) or len(value) != len(DEFAULT_KEYBINDINGS):
+        raise ValueError(f"按键布局必须包含 {len(DEFAULT_KEYBINDINGS)} 个轨道按键")
+    if any(not isinstance(key, str) or len(key) != 1 or key not in ALLOWED_KEYBINDINGS for key in value):
+        raise ValueError("轨道按键须为未按 Shift 的单个字母、数字或标点")
+    if len(set(value)) != len(value):
+        raise ValueError("不同轨道不能使用相同按键")
+    return list(value)
+
+
 def settings_path() -> Path:
     configured = os.environ.get("MANIAFORGE_SETTINGS_PATH")
     if configured:
@@ -38,6 +52,8 @@ def read_preferences() -> dict:
     preferences.setdefault("schema_version", 1)
     preferences.setdefault("timing_offset_ms", 0.0)
     preferences.setdefault("previous_timing_offset_ms", 0.0)
+    preferences.setdefault("keybindings", list(DEFAULT_KEYBINDINGS))
+    preferences["keybindings"] = validate_keybindings(preferences["keybindings"])
     for name in ("timing_offset_ms", "previous_timing_offset_ms"):
         value = preferences[name]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):

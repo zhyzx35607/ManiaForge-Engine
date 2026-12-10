@@ -19,7 +19,7 @@ REPO_ROOT = TOOL_DIR.parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 from tools.personal_records.store import save_play  # noqa: E402
-from tools.input_calibration.settings import read_preferences, write_preferences  # noqa: E402
+from tools.input_calibration.settings import read_preferences, validate_keybindings, write_preferences  # noqa: E402
 from tools.lrc_lyrics.parser import parse_lrc  # noqa: E402
 from tools.lrc_lyrics.store import LyricsStore  # noqa: E402
 
@@ -31,6 +31,13 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
 
     def translate_path(self, path: str) -> str:
         request_path = urlsplit(path).path
+        if request_path in {"/keybinding-editor", "/keybinding-editor/", "/keybinding-editor/index.html"}:
+            return str(REPO_ROOT / "tools" / "keybinding_editor" / "index.html")
+        if request_path.startswith("/keybinding-editor/"):
+            asset = request_path.removeprefix("/keybinding-editor/")
+            if asset in {"app.js", "styles.css"}:
+                return str(REPO_ROOT / "tools" / "keybinding_editor" / asset)
+            return str(REPO_ROOT / "tools" / "keybinding_editor" / "index.html")
         if request_path in {"/input-calibration", "/input-calibration/", "/input-calibration/index.html"}:
             return str(REPO_ROOT / "tools" / "input_calibration" / "index.html")
         if request_path in {"/judgement-analysis", "/judgement-analysis/", "/judgement-analysis/index.html"}:
@@ -198,13 +205,20 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
             request = json.loads(self.rfile.read(length)) if length else {}
             preferences = read_preferences()
             if request_path == "/api/save":
-                value = request.get("timing_offset_ms") if isinstance(request, dict) else None
-                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-                    raise ValueError("输入偏移必须是有限毫秒数")
-                if not -200 <= value <= 200:
-                    raise ValueError("输入偏移须在 −200 至 +200 毫秒之间")
-                preferences["previous_timing_offset_ms"] = preferences["timing_offset_ms"]
-                preferences["timing_offset_ms"] = float(value)
+                if not isinstance(request, dict) or not request:
+                    raise ValueError("设置请求必须包含输入偏移或按键布局")
+                if "timing_offset_ms" in request:
+                    value = request["timing_offset_ms"]
+                    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                        raise ValueError("输入偏移必须是有限毫秒数")
+                    if not -200 <= value <= 200:
+                        raise ValueError("输入偏移须在 −200 至 +200 毫秒之间")
+                    preferences["previous_timing_offset_ms"] = preferences["timing_offset_ms"]
+                    preferences["timing_offset_ms"] = float(value)
+                if "keybindings" in request:
+                    preferences["keybindings"] = validate_keybindings(request["keybindings"])
+                if not {"timing_offset_ms", "keybindings"}.intersection(request):
+                    raise ValueError("设置请求必须包含输入偏移或按键布局")
             elif request_path == "/api/reset":
                 preferences["previous_timing_offset_ms"] = preferences["timing_offset_ms"]
                 preferences["timing_offset_ms"] = 0.0

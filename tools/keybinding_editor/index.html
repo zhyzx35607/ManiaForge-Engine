@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ManiaForge · 按键布局</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">MANIAFORGE · 玩家设置</p>
+        <h1>按键布局</h1>
+        <p class="subhead">为每条轨道选择按键，保存后立即用于游玩。</p>
+      </div>
+      <a class="back-link" href="/">返回播放器</a>
+    </header>
+
+    <section class="panel layout-panel" aria-labelledby="layout-title">
+      <div class="panel-heading">
+        <div>
+          <h2 id="layout-title">当前布局</h2>
+          <p>不同轨道使用相同按键时会出现冲突。谱面会按轨道顺序使用前几项。</p>
+        </div>
+        <span id="save-state" class="save-state" role="status" aria-live="polite">正在读取玩家设置…</span>
+      </div>
+
+      <div id="lane-list" class="lane-list" aria-label="轨道按键列表"></div>
+      <div id="conflicts" class="conflicts" role="status" aria-live="polite" hidden></div>
+
+      <div class="actions">
+        <button id="restore-defaults" type="button">恢复默认布局</button>
+        <button id="save-layout" class="primary" type="button" disabled>保存布局</button>
+      </div>
+    </section>
+
+    <section class="panel trial-panel" aria-labelledby="trial-title">
+      <div class="panel-heading">
+        <div>
+          <h2 id="trial-title">试听确认</h2>
+          <p>开始后有 10 秒时间，按当前布局中的键查看轨道响应并听取短音。</p>
+        </div>
+        <output id="trial-countdown" class="countdown" aria-live="polite">10 秒</output>
+      </div>
+      <div class="trial-controls">
+        <button id="start-trial" class="primary" type="button" disabled>开始试听</button>
+        <button id="stop-trial" type="button" disabled>结束试听</button>
+        <span id="trial-status" role="status" aria-live="polite">保存布局后即可试听。</span>
+      </div>
+      <div id="trial-feedback" class="trial-feedback" aria-label="试听时的轨道响应"></div>
+    </section>
+  </main>
+</body>
+</html>

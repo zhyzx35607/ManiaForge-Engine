@@ -14,7 +14,8 @@
   const CLIP_STORAGE_KEY = 'maniaforge.section-practice.v1'; // gitleaks:allow -- stable browser storage namespace, not a credential
   const JUDGEMENT_ANALYSIS_KEY = 'maniaforge.judgement-analysis.v1';
   const PRACTICE_RATES = [0.5, 0.75, 0.9, 1];
-  const KEY_LABELS = ['S', 'D', 'K', 'L', 'A', 'F', 'J', ';', 'Q', 'W', 'E', 'R', 'U', 'I', 'O', 'P', 'Z', 'X'];
+  const DEFAULT_KEY_LABELS = ['S', 'D', 'K', 'L', 'A', 'F', 'J', ';', 'Q', 'W', 'E', 'R', 'U', 'I', 'O', 'P', 'Z', 'X'];
+  const SHIFTED_PUNCTUATION = { ':': ';', '<': ',', '>': '.', '?': '/', '{': '[', '}': ']', '_': '-', '+': '=', '"': "'", '~': '`' };
 
   function nearestPracticeRate(value) {
     const rate = Number(value);
@@ -312,7 +313,7 @@
       audioUrl: playlistParams.get('audio') || '', autoAdvance: false, ready: false, loading: false,
       switching: false, countdownTimer: 0, countdownRemaining: 0
     };
-    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, timingReady: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, audioUrl: playlistParams.get('audio') || '', lyrics: { songId: '', lines: [], offsetMs: 0, request: 0 }, playlist, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorPending: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
+    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, keybindings: [...DEFAULT_KEY_LABELS], timingReady: false, starting: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, audioUrl: playlistParams.get('audio') || '', lyrics: { songId: '', lines: [], offsetMs: 0, request: 0 }, playlist, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorPending: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
     let audioCtx;
 
     const playlistPanel = doc.createElement('section');
@@ -832,20 +833,38 @@
       return align(selectedChartSlice(), eventsForClip(events), throughMs, offset);
     }
 
+    function readKeybindings(value) {
+      if (!Array.isArray(value) || value.length !== DEFAULT_KEY_LABELS.length) throw new Error('已保存的按键布局无效');
+      const labels = value.map(key => typeof key === 'string' && key.length === 1 ? key.toUpperCase() : '');
+      if (labels.some(key => !key) || new Set(labels).size !== labels.length) throw new Error('已保存的按键布局无效');
+      return labels;
+    }
+
+    async function refreshPlayerSettings() {
+      const response = await root.fetch('/api/settings', { cache: 'no-store' });
+      if (!response.ok) throw new Error('读取玩家设置失败');
+      const settings = await response.json();
+      if (!Number.isFinite(settings.timing_offset_ms)) throw new Error('输入偏移设置无效');
+      state.timingOffsetMs = settings.timing_offset_ms;
+      state.keybindings = readKeybindings(settings.keybindings);
+      if (state.chart) buildLanes();
+      const label = doc.getElementById('timing-offset-label');
+      if (label) label.textContent = `当前输入偏移：${state.timingOffsetMs >= 0 ? '+' : '−'}${Math.abs(state.timingOffsetMs).toFixed(1)} ms`;
+      updateMetrics();
+    }
+
     async function loadTimingSettings() {
       try {
-        const response = await root.fetch('/api/settings', { cache: 'no-store' });
-        if (!response.ok) throw new Error('读取输入偏移失败');
-        const settings = await response.json();
-        if (!Number.isFinite(settings.timing_offset_ms)) throw new Error('输入偏移设置无效');
-        state.timingOffsetMs = settings.timing_offset_ms;
+        await refreshPlayerSettings();
       } catch (_) {
         state.timingOffsetMs = 0;
-        notice('无法读取已保存的输入偏移，本轮将使用默认值 0 ms。', true);
+        state.keybindings = [...DEFAULT_KEY_LABELS];
+        notice('无法读取已保存的玩家设置，本轮将使用默认键位和输入偏移 0 ms。', true);
       } finally {
         state.timingReady = true;
         const label = doc.getElementById('timing-offset-label');
         if (label) label.textContent = `当前输入偏移：${state.timingOffsetMs >= 0 ? '+' : '−'}${Math.abs(state.timingOffsetMs).toFixed(1)} ms`;
+        if (state.chart) buildLanes();
         updateMetrics();
         startPlaylistWhenReady();
       }
@@ -965,6 +984,8 @@
       els.laneButtons.innerHTML = '';
       const labels = laneLabels(state.chart.keys);
       els.keyHint.textContent = labels.join(' · ');
+      const keyLayoutSummary = doc.getElementById('key-layout-summary');
+      if (keyLayoutSummary) keyLayoutSummary.textContent = `当前轨道按键：${labels.join(' · ')}`;
       labels.forEach((label, column) => {
         const button = doc.createElement('button');
         button.className = 'lane-button'; button.type = 'button'; button.textContent = label;
@@ -981,7 +1002,12 @@
         els.laneButtons.appendChild(button);
       });
     }
-    function laneLabels(keys) { return Array.from({ length: keys }, (_, i) => KEY_LABELS[i] || String(i + 1)); }
+    function laneLabels(keys) { return Array.from({ length: keys }, (_, i) => state.keybindings[i] || String(i + 1)); }
+
+    function normalizeKeyboardKey(key) {
+      const label = typeof key === 'string' && key.length === 1 ? key.toUpperCase() : '';
+      return SHIFTED_PUNCTUATION[label] || label;
+    }
 
     function resetRace() {
       clearJudgementAnalysis();
@@ -1000,12 +1026,24 @@
       updateMetrics(); draw();
     }
 
-    function start(restart = false) {
+    async function start(restart = false) {
       if (!state.timingReady) { notice('正在读取已保存的输入偏移，请稍候。'); return; }
       if (!state.chart || !state.ghost) return;
       if (state.playlist.active && state.playlist.switching) return;
       if (!restart && state.running) return;
+      if (state.starting) return;
+      const chartAtStart = state.chart;
+      const ghostAtStart = state.ghost;
       if (state.playlist.active && state.done) cancelPlaylistCountdown('已取消自动续玩倒计时。');
+      state.starting = true;
+      try {
+        await refreshPlayerSettings();
+      } catch (_) {
+        notice('无法刷新玩家设置，将使用最近一次读取的布局。', true);
+      }
+      state.starting = false;
+      if (!state.chart || !state.ghost || state.chart !== chartAtStart || state.ghost !== ghostAtStart) return;
+      if (state.playlist.active && state.playlist.switching) return;
       clearTimeout(state.practice.timer); state.practice.timer = 0;
       state.practice.stopAfterRound = false;
       beginRound();
@@ -1457,18 +1495,19 @@
     if (analysisButton) analysisButton.addEventListener('click', () => { root.location.href = '/judgement-analysis/'; });
     doc.addEventListener('keydown', event => {
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-      const label = event.key.toUpperCase();
+      if (event.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      const label = normalizeKeyboardKey(event.key);
       const column = state.chart ? laneLabels(state.chart.keys).findIndex(key => key.toUpperCase() === label) : -1;
       if (column < 0) return;
       event.preventDefault();
-      const inputId = `key:${label}`;
+      const inputId = `keyboard:${event.code || label}`;
       if (state.pressed.has(inputId)) return;
       hit(column, event.timeStamp, inputId);
       els.laneButtons.children[column]?.classList.add('active');
     });
     doc.addEventListener('keyup', event => {
-      const label = event.key.toUpperCase();
-      release(`key:${label}`, event.timeStamp);
+      const label = normalizeKeyboardKey(event.key);
+      release(`keyboard:${event.code || label}`, event.timeStamp);
       if (state.chart) { const column = laneLabels(state.chart.keys).findIndex(key => key.toUpperCase() === label); if (column >= 0) els.laneButtons.children[column]?.classList.remove('active'); }
     });
     root.addEventListener('resize', resizeCanvas);
