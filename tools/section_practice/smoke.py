@@ -369,7 +369,10 @@ def main() -> None:
             finished_difficulty = page.locator("#chart-details").inner_text()
             finished_rate = float(page.locator("#rate").input_value())
             finished_range = (page.locator("#point-a").inner_text(), page.locator("#point-b").inner_text())
-            assert finished_song == "Loop Study", finished_song
+            # The player includes the chart artist in the title when metadata
+            # provides one ("ManiaForge — Loop Study").  Keep the smoke
+            # assertion tied to the chart title while allowing that prefix.
+            assert finished_song.endswith("Loop Study"), finished_song
             assert finished_difficulty.startswith("Four Lanes"), finished_difficulty
             assert page.locator("#retry-song").evaluate("button => !button.disabled"), "结算后没有启用“再来一次”入口"
 
