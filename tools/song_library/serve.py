@@ -203,7 +203,8 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
-            timeout=120,
+            # The first invocation can compile the converter in a cold checkout.
+            timeout=600,
             check=False,
         )
         if converted.returncode:
