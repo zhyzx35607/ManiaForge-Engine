@@ -18,7 +18,8 @@ TOOL_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOL_DIR.parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from tools.personal_records.store import save_play  # noqa: E402
+from tools.score_history.serve import save_play  # noqa: E402
+from tools.score_history.store import query_records  # noqa: E402
 from tools.input_calibration.settings import read_preferences, validate_keybindings, write_preferences  # noqa: E402
 from tools.lrc_lyrics.parser import parse_lrc  # noqa: E402
 from tools.lrc_lyrics.store import LyricsStore  # noqa: E402
@@ -31,6 +32,13 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
 
     def translate_path(self, path: str) -> str:
         request_path = urlsplit(path).path
+        if request_path in {"/score-history", "/score-history/", "/score-history/index.html"}:
+            return str(REPO_ROOT / "tools" / "score_history" / "index.html")
+        if request_path.startswith("/score-history/"):
+            asset = request_path.removeprefix("/score-history/")
+            if asset in {"app.js", "styles.css"}:
+                return str(REPO_ROOT / "tools" / "score_history" / asset)
+            return str(REPO_ROOT / "tools" / "score_history" / "index.html")
         if request_path in {"/keybinding-editor", "/keybinding-editor/", "/keybinding-editor/index.html"}:
             return str(REPO_ROOT / "tools" / "keybinding_editor" / "index.html")
         if request_path.startswith("/keybinding-editor/"):
@@ -85,6 +93,28 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         request_path = urlsplit(self.path).path
+        history_path = request_path.removeprefix("/score-history") if request_path.startswith("/score-history/api/") else request_path
+        if history_path in {"/api/history", "/api/summary", "/api/records"}:
+            try:
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                result = query_records(
+                    song=_single_query(query, "song"),
+                    song_id=_single_query(query, "song_id"),
+                    chart_id=_single_query(query, "chart_id"),
+                    difficulty=_single_query(query, "difficulty"),
+                    date_from=_single_query(query, "from"),
+                    date_to=_single_query(query, "to"),
+                )
+                if history_path == "/api/history":
+                    payload = {"records": result["records"]}
+                elif history_path == "/api/summary":
+                    payload = {key: result[key] for key in ("best", "recent", "trend")}
+                else:
+                    payload = result
+                self._json(200, payload)
+            except (OSError, ValueError) as error:
+                self._json(400, {"error": str(error)})
+            return
         if request_path == "/api/lyrics":
             try:
                 query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
@@ -166,6 +196,8 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         request_path = urlsplit(self.path).path
+        if request_path.startswith("/score-history/api/"):
+            request_path = request_path.removeprefix("/score-history")
         if request_path == "/api/lyrics":
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -267,6 +299,13 @@ def main() -> None:
         pass
     finally:
         server.server_close()
+
+
+def _single_query(query: dict[str, list[str]], key: str) -> str | None:
+    values = query.get(key, [])
+    if len(values) > 1:
+        raise ValueError(f"{key} 筛选条件只能出现一次")
+    return values[0] or None if values else None
 
 
 if __name__ == "__main__":

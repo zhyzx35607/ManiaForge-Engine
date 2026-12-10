@@ -8,6 +8,7 @@ ManiaForge Engine 是一套开源的 osu!mania 谱面工具，包含谱面分析
 - **谱面处理**：解析、验证、规范化和比较谱面；支持 osu!mania、StepMania dance-single 与版本化 JSON 之间的转换，并提供难度分析工具。
 - **本地游玩和练习**：浏览器播放器支持四键游玩、长按判定、A/B 区间循环、逐轮统计和结算后的乐段时机复盘。谱面与配套音频可从本地曲库选择；开始前可打开“按键布局”编辑各轨道按键、查看重复冲突、试听 10 秒或恢复默认。保存的布局写入玩家配置，并立即用于后续曲目。
 - **曲库和歌单**：扫描本机曲目目录、收藏歌曲、选择难度并编排歌单；也可为歌曲导入 LRC 歌词。
+- **成绩历史**：每次结算后在本机保存分数、准确率、连击、难度和游玩时间；可按歌曲、难度与日期筛选成绩，查看最佳成绩、最近成绩和最高分趋势。
 - **辅助工具**：包括谱面编辑器、输入偏移校准、个人记录、逐键判定分析和难度编排等浏览器工具。
 - **本地素材**：示例素材为原创或明确许可内容。请只导入和分享自己有权使用的 MIDI、谱面及音频。
 
@@ -32,6 +33,22 @@ python3 tools/ghost_race/serve.py
 ```
 
 打开 <http://127.0.0.1:8765/>，使用 `S`、`D`、`K`、`L` 键或点击轨道游玩。循环练习示例位于 `tools/section_practice/fixtures`，素材许可见该目录的 [说明](tools/section_practice/fixtures/LICENSE.txt)。
+
+启动成绩历史服务，并保持运行以接收曲库结算成绩：
+
+```sh
+python3 -m tools.score_history.cli serve
+```
+
+打开 <http://127.0.0.1:8769/> 查看成绩历史。曲库歌曲卡片和歌曲详情、播放器结算页均可打开成绩历史；历史页可按歌曲、难度和日期筛选，并展示个人最佳、最近成绩与最高分变化。刷新页面可读取新结算的记录。也可以用命令行筛选，例如：
+
+```sh
+python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "Normal" --from 2026-01-01 --json
+```
+
+省略筛选选项会列出全部成绩。执行 `python3 -m tools.score_history.cli --help` 或 `python3 -m tools.score_history.cli list --help` 查看简体中文帮助。
+
+记录默认沿用个人记录文件 `$XDG_DATA_HOME/maniaforge/personal-records.json`，未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/maniaforge/personal-records.json`，已有个人记录会显示在历史页。设置 `MANIAFORGE_SCORE_HISTORY_FILE` 或 `MANIAFORGE_RECORDS_FILE` 可指定记录文件路径。
 
 也可以在一个终端中同时启动曲库和播放器，按 `Ctrl+C` 结束两个服务：
 
@@ -131,9 +148,10 @@ GitHub Actions 还会执行 Python、Node.js 和浏览器交互检查，完整�
 - `tools/midi_chart_maker`：本地 MIDI 轨道读取、四键制谱、合成音频与冒烟检查。
 - `tools/ghost_race`、`tools/section_practice`：浏览器播放器、区间循环和练习统计。
 - `tools/song_library`、`tools/playlists`：本地曲库、收藏和歌单。
+- `tools/score_history`：按歌曲、难度和日期查询结算成绩，并展示成绩趋势。
 - `tools/chart_editor`、`tools/personal_records`、`tools/judgement_analysis`：谱面编辑、个人记录和逐键判定分析。
 - `tools/lrc_lyrics`、`tools/input_calibration`：同步歌词和输入偏移校准。
 - `tools/keybinding_editor`：编辑、试听和保存各轨道按键布局。
 - `tools/difficulty_arranger`、`tools/difficulty_lab`：谱面难度编排与分析。
 
-各工具目录中提供了更详细的使用说明。所有练习统计仅供本地查看，不会向游戏提交成绩。
+各工具目录中提供了更详细的使用说明。成绩历史和个人记录保存在本机，仅供本地查看。

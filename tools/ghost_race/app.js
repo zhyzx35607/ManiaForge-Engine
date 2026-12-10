@@ -269,7 +269,7 @@
     return `chart-${hash.toString(16).padStart(8, '0')}`;
   }
 
-  function resultCard(chart, playerEvents, ghostEvents, rate = 1, playedAt = new Date().toISOString(), inputOffsetMs = 0) {
+  function resultCard(chart, playerEvents, ghostEvents, rate = 1, playedAt = new Date().toISOString(), inputOffsetMs = 0, songId = '') {
     const playerReplay = normalizeReplayEvents(playerEvents, 0);
     const ghostReplay = normalizeReplayEvents(ghostEvents, 0);
     const offset = Number.isFinite(inputOffsetMs) ? inputOffsetMs : 0;
@@ -279,6 +279,7 @@
       schema_version: 1,
       title: `${chart.title} · ${chart.difficulty}`,
       chart_id: chartIdentity(chart),
+      song_id: songId,
       chart: { title: chart.title, artist: chart.artist || '', difficulty: chart.difficulty, keys: chart.keys, objects: chart.objects.length, duration_ms: chart.duration_ms },
       rate: Number(rate),
       practice: true,
@@ -1115,7 +1116,8 @@
       state.practice.previous = summary;
       renderRoundResult(state.practice.current);
       const clipChart = selectedChartSlice();
-      state.completedResult = resultCard(clipChart, eventsForClip(state.playerEvents), eventsForClip(state.ghost.events), rate(), undefined, state.timingOffsetMs);
+      const songId = resolveLyricsSongId(state.playlist.currentItem?.song_id, root.location?.search);
+      state.completedResult = resultCard(clipChart, eventsForClip(state.playerEvents), eventsForClip(state.ghost.events), rate(), undefined, state.timingOffsetMs, songId);
       const hasRun = state.practice.current.total > 0;
       els.exportJson.disabled = !hasRun; els.exportHtml.disabled = !hasRun;
       const analysisButton = doc.getElementById('judgement-analysis');
@@ -1336,7 +1338,7 @@
     }
     function exportResult(format) {
       if (!state.done || !state.chart || !state.ghost) return;
-      const result = state.completedResult || resultCard(state.chart, state.playerEvents, state.ghost, rate(), undefined, state.timingOffsetMs);
+      const result = state.completedResult || resultCard(state.chart, state.playerEvents, state.ghost, rate(), undefined, state.timingOffsetMs, resolveLyricsSongId(state.playlist.currentItem?.song_id, root.location?.search));
       const json = JSON.stringify(result, null, 2);
       let blob, filename;
       if (format === 'json') { blob = new Blob([json], { type: 'application/json' }); filename = 'mania-section-practice.json'; }

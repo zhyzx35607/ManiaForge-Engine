@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>成绩历史 · ManiaForge</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">MANIAFORGE · 本地进度</p>
+        <h1>成绩历史</h1>
+        <p class="subhead">查看每次游玩成绩，追踪谱面最高分变化。</p>
+      </div>
+      <span class="local-tag"><span></span> 成绩保存在本机</span>
+    </header>
+
+    <section class="filters panel" aria-label="筛选成绩历史">
+      <label>
+        <span>歌曲</span>
+        <select id="song-filter"><option value="">全部歌曲</option></select>
+      </label>
+      <label>
+        <span>难度</span>
+        <select id="difficulty-filter"><option value="">全部难度</option></select>
+      </label>
+      <label>
+        <span>开始日期</span>
+        <input id="from-filter" type="date">
+      </label>
+      <label>
+        <span>结束日期</span>
+        <input id="to-filter" type="date">
+      </label>
+      <button id="refresh-button" class="quiet" type="button">刷新记录</button>
+    </section>
+
+    <section class="summary-grid" aria-label="当前筛选成绩概览">
+      <article class="summary-card panel">
+        <span>个人最佳</span>
+        <strong id="best-score">—</strong>
+        <small id="best-detail">选择歌曲查看</small>
+      </article>
+      <article class="summary-card panel">
+        <span>最近一次</span>
+        <strong id="recent-score">—</strong>
+        <small id="recent-detail">选择歌曲查看</small>
+      </article>
+      <article class="summary-card panel">
+        <span>游玩次数</span>
+        <strong id="play-count">0</strong>
+        <small>当前筛选范围</small>
+      </article>
+    </section>
+
+    <section class="trend panel" aria-labelledby="trend-heading">
+      <div class="section-head">
+        <div><span class="eyebrow">个人进步</span><h2 id="trend-heading">最高分变化</h2></div>
+        <span id="trend-range" class="count"></span>
+      </div>
+      <div id="trend-content" class="trend-content">
+        <p class="empty">选择歌曲查看最高分变化曲线。</p>
+      </div>
+    </section>
+
+    <section class="history panel" aria-labelledby="history-heading">
+      <div class="section-head">
+        <div><span class="eyebrow">全部记录</span><h2 id="history-heading">游玩历史</h2></div>
+        <span id="record-count" class="count">正在读取…</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>歌曲 / 难度</th><th>分数</th><th>准确率</th><th>连击</th><th>游玩时间</th></tr>
+          </thead>
+          <tbody id="history-body"><tr><td colspan="5" class="empty">正在读取成绩…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <p id="notice" class="notice" role="status" aria-live="polite"></p>
+    <footer>本地个人记录 · 无需账号 · 不设线上排行榜</footer>
+  </main>
+</body>
+</html>
