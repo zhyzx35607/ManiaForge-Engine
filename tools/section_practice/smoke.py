@@ -57,6 +57,20 @@ def set_range(page, value: int) -> None:
     )
 
 
+def assert_timeline_range(page, start_ms: int, end_ms: int) -> None:
+    markers = page.locator("#timeline-track").evaluate("""track => {
+        const duration = Number(document.querySelector('#timeline-position').max);
+        return {
+            duration,
+            start: Number.parseFloat(track.style.getPropertyValue('--a')),
+            end: Number.parseFloat(track.style.getPropertyValue('--b')),
+        };
+    }""")
+    assert markers["duration"] > 0
+    assert abs(markers["start"] - start_ms * 100 / markers["duration"]) < 0.1, markers
+    assert abs(markers["end"] - end_ms * 100 / markers["duration"]) < 0.1, markers
+
+
 def wait_for_playback_start(page, number: int) -> None:
     page.wait_for_function(
         "number => document.querySelector('#race-state').textContent === `第 ${number} 轮练习中`",
@@ -141,6 +155,88 @@ def wait_for_round(page, number: int, clip_note_count: int) -> None:
         }""")
         inputs = page.evaluate("window.practiceKeyTrace || []")
         raise AssertionError(f"第 {number} 轮的短谱点按或长按尾判定未完成：{stats}；逐键判定：{records}；按键轨迹：{inputs}")
+
+
+def verify_section_loop(browser, base: str) -> int:
+    page = browser.new_page()
+    page.set_default_timeout(10_000)
+    page_errors: list[str] = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.add_init_script("""
+        window.practiceLoopSeeks = [];
+        const currentTime = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+        Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
+            configurable: currentTime.configurable,
+            enumerable: currentTime.enumerable,
+            get() { return currentTime.get.call(this); },
+            set(value) {
+                if (this.id === 'chart-audio') {
+                    window.practiceLoopSeeks.push({
+                        fromMs: currentTime.get.call(this) * 1000,
+                        toMs: Number(value) * 1000,
+                        rate: this.playbackRate,
+                        at: performance.now(),
+                    });
+                }
+                currentTime.set.call(this, value);
+            },
+        });
+    """)
+    page.goto(base, wait_until="domcontentloaded")
+    page.wait_for_function("document.querySelector('#chart-title').textContent.includes('Loop Study')")
+    page.locator("#ghost-select").select_option("target")
+    page.wait_for_function("!document.querySelector('#start-button').disabled")
+    page.wait_for_function("document.querySelector('#chart-audio').readyState >= 4", timeout=8_000)
+
+    set_range(page, START_MS)
+    page.locator("#mark-a").click()
+    set_range(page, END_MS)
+    page.locator("#mark-b").click()
+    assert page.locator("#point-a").inner_text() == "A 00:11.2"
+    assert page.locator("#point-b").inner_text() == "B 00:13.0"
+    assert_timeline_range(page, START_MS, END_MS)
+
+    page.locator("#nudge-a-back").click()
+    assert page.locator("#point-a").inner_text() == "A 00:11.1"
+    page.locator("#nudge-a-forward").click()
+    assert page.locator("#point-a").inner_text() == "A 00:11.2"
+    page.locator("#nudge-b-back").click()
+    assert page.locator("#point-b").inner_text() == "B 00:12.9"
+    page.locator("#nudge-b-forward").click()
+    assert page.locator("#point-b").inner_text() == "B 00:13.0"
+
+    page.locator("#clear-clip").click()
+    assert page.locator("#point-a").inner_text() == "A 00:00.0"
+    assert page.locator("#point-b").inner_text() == "B 00:24.0"
+    assert not page.locator("#loop-enabled").is_checked(), "清除片段后应关闭循环"
+    assert_timeline_range(page, 0, 24_000)
+
+    set_range(page, START_MS)
+    page.locator("#mark-a").click()
+    set_range(page, END_MS)
+    page.locator("#mark-b").click()
+    assert_timeline_range(page, START_MS, END_MS)
+    page.locator("#rate").select_option("0.75")
+    page.locator("#loop-enabled").check()
+    page.locator("#start-button").click()
+    wait_for_playback_start(page, 1)
+    page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
+        seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
+    ).length >= 2""", polling=10, timeout=20_000)
+    loopbacks = page.evaluate("""() => window.practiceLoopSeeks.filter(seek =>
+        seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
+    )""")
+    assert all(abs(seek["rate"] - 0.75) < 0.001 for seek in loopbacks), loopbacks
+    loop_intervals = [
+        later["at"] - earlier["at"]
+        for earlier, later in zip(loopbacks, loopbacks[1:])
+    ]
+    assert loop_intervals and max(loop_intervals) < 4_000, (
+        f"0.75× 循环回跳间隔过长，未形成连续片段播放：{loop_intervals}ms"
+    )
+    assert not page_errors, f"循环播放页面脚本异常：{page_errors}"
+    page.close()
+    return len(loopbacks)
 
 
 def main() -> None:
@@ -317,9 +413,10 @@ def main() -> None:
             assert float(page.locator("#rate").input_value()) == RATES[0]
             assert page.locator("#clip-name").input_value() == "冒烟长按片段"
             assert not page_errors, f"浏览器脚本异常：{page_errors}"
+            loopbacks = verify_section_loop(browser, base)
             browser.close()
 
-        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符（含 {hold_count} 个长按），长按尾判定、暂停恢复、重新开始、片段保存恢复及“再来一次”同曲同难度复跑均通过，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}，练习成绩已隔离保存。")
+        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符（含 {hold_count} 个长按），长按尾判定、暂停恢复、重新开始、片段保存恢复及“再来一次”同曲同难度复跑均通过，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}；新片段控制完成四向微调、清除恢复全谱，并以 0.75× 连续自动回跳 {loopbacks} 次。")
         server.terminate()
         try:
             server.wait(timeout=5)

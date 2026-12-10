@@ -299,7 +299,7 @@
   function mount(doc) {
     const $ = id => doc.getElementById(id);
     const els = {
-      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retrySong: $('retry-song'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), audio: $('chart-audio'), audioRow: $('audio-row'), lyricsPanel: $('lyrics-panel'), lyricsVisible: $('lyrics-visible'), lyricsCurrent: $('lyrics-current'), lyricsNext: $('lyrics-next'), lyricsOffsetControls: $('lyrics-offset-controls'), lyricsOffset: $('lyrics-offset'), saveLyricsOffset: $('save-lyrics-offset')
+      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), nudgeABack: $('nudge-a-back'), nudgeAForward: $('nudge-a-forward'), nudgeBBack: $('nudge-b-back'), nudgeBForward: $('nudge-b-forward'), clearClip: $('clear-clip'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retrySong: $('retry-song'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), audio: $('chart-audio'), audioRow: $('audio-row'), lyricsPanel: $('lyrics-panel'), lyricsVisible: $('lyrics-visible'), lyricsCurrent: $('lyrics-current'), lyricsNext: $('lyrics-next'), lyricsOffsetControls: $('lyrics-offset-controls'), lyricsOffset: $('lyrics-offset'), saveLyricsOffset: $('save-lyrics-offset')
     };
     if (!els.stage) return;
     const ctx = els.stage.getContext('2d');
@@ -735,6 +735,11 @@
       els.timeline.disabled = state.running && !state.paused;
       els.markA.disabled = state.running;
       els.markB.disabled = state.running;
+      els.nudgeABack.disabled = state.running;
+      els.nudgeAForward.disabled = state.running;
+      els.nudgeBBack.disabled = state.running;
+      els.nudgeBForward.disabled = state.running;
+      els.clearClip.disabled = state.running;
       els.pointA.textContent = `A ${formatTime(start)}`;
       els.pointB.textContent = `B ${formatTime(end)}`;
       els.rangeLabel.textContent = `练习片段 ${formatTime(start)}–${formatTime(end)}`;
@@ -1062,7 +1067,7 @@
       state.practice.stopAfterRound = false;
       beginRound();
     }
-    function beginRound() {
+    function beginRound(withCountdown = true) {
       state.playerEvents = [];
       state.pressed.clear();
       state.completedResult = null;
@@ -1078,13 +1083,13 @@
         setAudioRate();
         els.audio.play().catch(() => notice('浏览器未能播放样例音频，仍可继续练习。', true));
       }
-      state.clock = state.practice.startMs - COUNTDOWN_MS;
+      state.clock = state.practice.startMs - (withCountdown ? COUNTDOWN_MS : 0);
       state.practice.playheadMs = state.practice.startMs;
       state.lastFrame = root.performance?.now?.() ?? 0;
       state.running = true; state.paused = false; state.done = false;
       els.start.disabled = true; els.pause.disabled = false; els.pause.textContent = '暂停'; els.restart.disabled = false;
-      els.raceState.textContent = `第 ${state.practice.round} 轮 · 倒计时`;
-      notice(`第 ${state.practice.round} 轮即将开始。`); updateMetrics(); renderLyrics(); renderTimeline(); draw();
+      els.raceState.textContent = withCountdown ? `第 ${state.practice.round} 轮 · 倒计时` : `第 ${state.practice.round} 轮练习中`;
+      notice(withCountdown ? `第 ${state.practice.round} 轮即将开始。` : `第 ${state.practice.round} 轮立即开始。`); updateMetrics(); renderLyrics(); renderTimeline(); draw();
       cancelAnimationFrame(state.raf);
       state.raf = requestAnimationFrame(frame);
     }
@@ -1178,8 +1183,8 @@
       }
       if (state.practice.looping && !state.practice.stopAfterRound) {
         els.start.disabled = true;
-        notice(`第 ${state.practice.round} 轮完成，稍后开始下一轮。`);
-        state.practice.timer = root.setTimeout(() => { state.practice.timer = 0; if (state.practice.looping && !state.practice.stopAfterRound) beginRound(); }, 1000);
+        notice(`第 ${state.practice.round} 轮完成，正在返回片段起点。`);
+        state.practice.timer = root.setTimeout(() => { state.practice.timer = 0; if (state.practice.looping && !state.practice.stopAfterRound) beginRound(false); }, 0);
       } else {
         els.start.disabled = false;
         state.practice.stopAfterRound = false;
@@ -1415,6 +1420,25 @@
       setClipRange(isStart ? position : state.practice.startMs, isStart ? state.practice.endMs : position);
       notice(`已将当前位置设为 ${isStart ? 'A 起点' : 'B 终点'}：${formatTime(position)}。`);
     }
+    function nudgeClipPoint(isStart, offsetMs) {
+      if (!state.chart || state.running) return;
+      const duration = state.chart.duration_ms;
+      const minimumSpan = Math.min(250, duration);
+      const start = state.practice.startMs;
+      const end = state.practice.endMs;
+      const nextStart = isStart ? Math.max(0, Math.min(end - minimumSpan, start + offsetMs)) : start;
+      const nextEnd = isStart ? end : Math.max(start + minimumSpan, Math.min(duration, end + offsetMs));
+      setClipRange(nextStart, nextEnd);
+      notice(`${isStart ? 'A 起点' : 'B 终点'}已调整至 ${formatTime(isStart ? nextStart : nextEnd)}。`);
+    }
+    function clearClipRange() {
+      if (!state.chart || state.running) return;
+      state.practice.looping = false;
+      state.practice.stopAfterRound = false;
+      els.loop.checked = false;
+      setClipRange(0, state.chart.duration_ms);
+      notice('已清除片段范围，恢复整谱练习。');
+    }
     function exitLoop() {
       state.practice.looping = false;
       els.loop.checked = false;
@@ -1523,6 +1547,11 @@
     });
     els.markA.addEventListener('click', () => markPoint(true));
     els.markB.addEventListener('click', () => markPoint(false));
+    els.nudgeABack.addEventListener('click', () => nudgeClipPoint(true, -100));
+    els.nudgeAForward.addEventListener('click', () => nudgeClipPoint(true, 100));
+    els.nudgeBBack.addEventListener('click', () => nudgeClipPoint(false, -100));
+    els.nudgeBForward.addEventListener('click', () => nudgeClipPoint(false, 100));
+    els.clearClip.addEventListener('click', clearClipRange);
     els.loop.addEventListener('change', () => {
       state.practice.looping = els.loop.checked;
       state.practice.stopAfterRound = false;

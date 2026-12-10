@@ -94,6 +94,11 @@
         <button id="mark-b" type="button">当前位置设为 B</button>
         <span id="point-b">B 00:10.0</span>
       </div>
+      <div class="timeline-adjustments" role="group" aria-label="微调循环范围">
+        <div class="point-adjustment"><span>A 点</span><button id="nudge-a-back" type="button" aria-label="A 点向前 0.1 秒" disabled>−0.1 秒</button><button id="nudge-a-forward" type="button" aria-label="A 点向后 0.1 秒" disabled>+0.1 秒</button></div>
+        <div class="point-adjustment"><span>B 点</span><button id="nudge-b-back" type="button" aria-label="B 点向前 0.1 秒" disabled>−0.1 秒</button><button id="nudge-b-forward" type="button" aria-label="B 点向后 0.1 秒" disabled>+0.1 秒</button></div>
+        <button id="clear-clip" type="button" disabled>清除片段</button>
+      </div>
       <div id="audio-row" class="audio-row" hidden><span>原创短谱音频 · CC0</span><audio id="chart-audio" preload="metadata"></audio></div>
       <div class="clip-save-row">
         <label class="field clip-name-field"><span>片段名称</span><input id="clip-name" type="text" maxlength="48" value="难点片段" placeholder="例如：交替连打"></label>
