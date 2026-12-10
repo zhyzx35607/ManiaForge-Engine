@@ -96,29 +96,6 @@ def play_clip(page, notes: list[tuple[int, int, int]], rate: float) -> None:
         due_up = release_ms
         actions.append((due_up, 0, KEYS[lane], "up"))
     actions.sort()
-    first_due = actions[0][0]
-    first_group_end = next((index for index, action in enumerate(actions) if action[0] > first_due + 0.005), len(actions))
-
-    def wait_for_audio_time(target_ms: float) -> None:
-        target_with_input_lead = max(0, target_ms - INPUT_LEAD_MS)
-        try:
-            page.wait_for_function(
-                "target => { const audio = document.querySelector('#chart-audio'); "
-                "return !audio.paused && !audio.muted && audio.currentTime * 1000 >= target; }",
-                arg=target_with_input_lead,
-                polling=5,
-                timeout=10_000,
-            )
-        except Exception as error:
-            audio_state = page.locator("#chart-audio").evaluate("audio => ({paused: audio.paused, muted: audio.muted, time: audio.currentTime, rate: audio.playbackRate})")
-            raise AssertionError(f"等待音乐到达谱面 {target_ms:.0f}ms 超时：{audio_state}；{page.locator('#race-state').inner_text()}") from error
-
-    for due, _, key, action in actions[:first_group_end]:
-        wait_for_audio_time(due)
-        if action == "down":
-            page.keyboard.down(key)
-        else:
-            page.keyboard.up(key)
     selected_rate = page.locator("#chart-audio").evaluate("audio => audio.playbackRate")
     assert abs(selected_rate - rate) < 0.001, f"音乐播放速度未应用所选倍速：选择 {rate}×，实际 {selected_rate}×"
     after = page.locator("#chart-audio").evaluate("audio => audio.currentTime")
@@ -127,12 +104,41 @@ def play_clip(page, notes: list[tuple[int, int, int]], rate: float) -> None:
     assert match, f"无法读取谱面位置：{position}"
     chart_ms = (int(match.group(1)) * 60 + int(match.group(2))) * 1000 + int(match.group(3)) * 100
     assert abs(chart_ms - after * 1000) < 180, f"音乐与谱面时钟不同步：{after:.3f} 秒，{position}"
-    for due, _, key, action in actions[first_group_end:]:
-        wait_for_audio_time(due)
-        if action == "down":
-            page.keyboard.down(key)
-        else:
-            page.keyboard.up(key)
+    scheduled_actions = [
+        {"at_ms": max(0, due - INPUT_LEAD_MS), "key": key, "action": action}
+        for due, _, key, action in actions
+    ]
+    page.evaluate("""actions => new Promise((resolve, reject) => {
+        const audio = document.querySelector('#chart-audio');
+        let next = 0;
+        let frame = 0;
+        const timeout = setTimeout(() => {
+            cancelAnimationFrame(frame);
+            reject(new Error(JSON.stringify({
+                state: document.querySelector('#race-state')?.textContent || null,
+                audio: {paused: audio.paused, muted: audio.muted, time: audio.currentTime, rate: audio.playbackRate},
+                key_trace: window.practiceKeyTrace || [],
+                remaining: actions.slice(next),
+            })));
+        }, 10_000);
+        const dispatch = ({key, action}) => document.dispatchEvent(new KeyboardEvent(
+            action === 'down' ? 'keydown' : 'keyup',
+            {key, code: `Key${key.toUpperCase()}`, bubbles: true, cancelable: true},
+        ));
+        const tick = () => {
+            if (!audio.paused && !audio.muted && !audio.seeking) {
+                const audioMs = audio.currentTime * 1000;
+                while (next < actions.length && actions[next].at_ms <= audioMs) dispatch(actions[next++]);
+            }
+            if (next === actions.length) {
+                clearTimeout(timeout);
+                resolve();
+            } else {
+                frame = requestAnimationFrame(tick);
+            }
+        };
+        frame = requestAnimationFrame(tick);
+    })""", scheduled_actions)
 
 
 def wait_for_round(page, number: int, clip_note_count: int) -> None:
@@ -147,13 +153,14 @@ def wait_for_round(page, number: int, clip_note_count: int) -> None:
     match = re.search(r"([\d.]+)% 准确率", stats)
     assert match, f"第 {number} 轮没有显示准确率：{stats}"
     accuracy = float(match.group(1))
-    assert accuracy > 0, f"第 {number} 轮没有有效按键判定：{stats}"
-    if "0 次漏键" not in stats:
+    if accuracy <= 0 or "0 次漏键" not in stats:
         records = page.evaluate("""() => {
             const run = JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1') || 'null');
             return run?.records.map(({time_ms, column, judgment, error_ms}) => ({time_ms, column, judgment, error_ms})) || [];
         }""")
         inputs = page.evaluate("window.practiceKeyTrace || []")
+        if accuracy <= 0:
+            raise AssertionError(f"第 {number} 轮没有有效按键判定：{stats}；逐键判定：{records}；按键轨迹：{inputs}")
         raise AssertionError(f"第 {number} 轮的短谱点按或长按尾判定未完成：{stats}；逐键判定：{records}；按键轨迹：{inputs}")
 
 
