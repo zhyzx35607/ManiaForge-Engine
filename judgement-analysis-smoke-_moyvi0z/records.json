@@ -1,0 +1,21 @@
+[
+  {
+    "schema_version": 1,
+    "chart_id": "chart-65f4f962",
+    "chart": {
+      "title": "双乐段判定分析冒烟短谱",
+      "artist": "ManiaForge",
+      "difficulty": "两段提前滞后漏击",
+      "keys": 2,
+      "objects": 3,
+      "duration_ms": 10000
+    },
+    "practice": true,
+    "rate": 1.0,
+    "score_mode": "maniaforge-practice-v1",
+    "score": 1700.0,
+    "accuracy": 0.5666666666666667,
+    "combo": 2,
+    "played_at": "2026-12-10T03:17:33.932Z"
+  }
+]

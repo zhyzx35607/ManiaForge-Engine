@@ -40,6 +40,8 @@ class GhostRaceHandler(SimpleHTTPRequestHandler):
             if asset in {"app.js", "stats.js", "styles.css"}:
                 return str(REPO_ROOT / "tools" / "judgement_analysis" / asset)
             return str(REPO_ROOT / "tools" / "judgement_analysis" / "index.html")
+        if request_path == "/hit-timing-review/aggregation.js":
+            return str(REPO_ROOT / "tools" / "hit_timing_review" / "aggregation.js")
         if request_path == "/sample/evening-garden.osu":
             return str(REPO_ROOT / "tools" / "personal_records" / "fixtures" / "evening-garden.osu")
         if request_path in {"/lrc-demo/skyline-demo.osu", "/lrc-demo/skyline-demo.wav"}:

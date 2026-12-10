@@ -1,0 +1,24 @@
+osu file format v14
+
+[General]
+AudioFilename: none
+Mode: 3
+
+[Metadata]
+Title: 双乐段判定分析冒烟短谱
+Artist: ManiaForge
+Creator: ManiaForge contributors
+Version: 两段提前滞后漏击
+Source: 原创判定分析冒烟短谱
+Tags: 原创 CC0 冒烟
+
+[Difficulty]
+CircleSize: 2
+
+[HitObjects]
+64,192,1000,1,0
+320,192,3000,1,0
+64,192,8000,1,0
+320,192,11000,1,0
+64,192,12000,1,0
+320,192,13000,1,0

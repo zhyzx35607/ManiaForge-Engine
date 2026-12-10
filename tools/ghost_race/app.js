@@ -776,7 +776,13 @@
       }
       renderTimeline();
     }
+    function clearJudgementAnalysis() {
+      root.sessionStorage.removeItem(JUDGEMENT_ANALYSIS_KEY);
+      const analysisButton = doc.getElementById('judgement-analysis');
+      if (analysisButton) analysisButton.hidden = true;
+    }
     function setClipRange(start, end) {
+      clearJudgementAnalysis();
       if (state.practice.timer) { clearTimeout(state.practice.timer); state.practice.timer = 0; els.start.disabled = false; }
       const range = sectionPractice.clampRange(start, end, state.chart.duration_ms);
       state.practice.startMs = range.start_ms;
@@ -787,8 +793,6 @@
       state.done = false;
       state.playerEvents = [];
       state.completedResult = null;
-      const analysisButton = doc.getElementById('judgement-analysis');
-      if (analysisButton) analysisButton.hidden = true;
       els.exportJson.disabled = true; els.exportHtml.disabled = true;
       els.rate.disabled = false;
       els.start.disabled = !state.chart || !state.ghost;
@@ -980,6 +984,7 @@
     function laneLabels(keys) { return Array.from({ length: keys }, (_, i) => KEY_LABELS[i] || String(i + 1)); }
 
     function resetRace() {
+      clearJudgementAnalysis();
       cancelAnimationFrame(state.raf);
       clearTimeout(state.practice.timer); state.practice.timer = 0;
       els.audio.pause();
@@ -1009,8 +1014,7 @@
       state.playerEvents = [];
       state.pressed.clear();
       state.completedResult = null;
-      const analysisButton = doc.getElementById('judgement-analysis');
-      if (analysisButton) analysisButton.hidden = true;
+      clearJudgementAnalysis();
       els.exportJson.disabled = true; els.exportHtml.disabled = true;
       els.rate.disabled = true;
       state.practice.round++;
@@ -1405,6 +1409,7 @@
       if (!state.running || state.paused) {
         if (state.done) {
           state.done = false; state.playerEvents = []; state.completedResult = null;
+          clearJudgementAnalysis();
           state.practice.previous = null; state.practice.current = null; clearRoundResult();
           els.exportJson.disabled = true; els.exportHtml.disabled = true;
         }

@@ -74,12 +74,16 @@
     return item;
   }
 
-  function renderPhrase(phrase) {
-    const card = element('article', 'phrase-card');
+  function renderPhrase(phrase, run) {
+    const records = run.records
+      .filter(record => Number(record.time_ms) >= phrase.start_ms && Number(record.time_ms) < phrase.end_ms)
+      .sort((left, right) => left.time_ms - right.time_ms);
+    const card = element('details', 'phrase-card');
     const heading = element('div', 'phrase-heading');
     heading.append(element('h3', '', `第 ${phrase.index + 1} 段`));
     heading.append(element('span', '', `${root.JudgementAnalysis.formatTime(phrase.start_ms)}–${root.JudgementAnalysis.formatTime(phrase.end_ms)}`));
-    card.append(heading);
+    const overview = element('summary', 'phrase-overview');
+    overview.append(heading);
 
     const counts = element('div', 'phrase-counts');
     [
@@ -93,8 +97,72 @@
       stat.append(element('strong', '', String(count)));
       counts.append(stat);
     });
-    card.append(counts);
+    overview.append(counts);
+    overview.append(element('span', 'phrase-expand-hint', '点击查看本段记录与偏差分布'));
+    card.append(overview);
+
+    const detail = element('div', 'phrase-detail');
+    detail.append(renderPhraseHistogram(phrase.errors_ms, phrase.index));
+    if (phrase.samples === 0) {
+      detail.append(element('p', 'empty-state phrase-no-samples', '本段没有有效击打样本；漏击只计数，不记录命中偏差。'));
+    }
+    const samples = element('ol', 'phrase-records');
+    records.forEach(record => {
+      const miss = record.judgment === 'miss';
+      const label = miss ? '漏击 · 无命中偏差' : root.JudgementAnalysis.formatError(record.error_ms);
+      const kind = miss ? 'miss' : Number(record.error_ms) < 0 ? 'early' : Number(record.error_ms) > 0 ? 'late' : 'neutral';
+      const item = element('li', `phrase-record ${kind}`);
+      item.append(element('time', '', root.JudgementAnalysis.formatTime(record.time_ms)));
+      item.append(element('span', '', `第 ${Number(record.column) + 1} 轨`));
+      item.append(element('strong', '', label));
+      samples.append(item);
+    });
+    if (records.length) detail.append(samples);
+    else detail.append(element('p', 'empty-state', '本段没有有效击打记录。'));
+    card.append(detail);
     return card;
+  }
+
+  function renderPhraseHistogram(errors, phraseIndex) {
+    const bins = Array.from({ length: 15 }, (_, index) => ({ index, count: 0 }));
+    errors.forEach(errorMs => {
+      if (errorMs == null || !Number.isFinite(Number(errorMs))) return;
+      const value = Number(errorMs);
+      const index = value === 0
+        ? 7
+        : value < 0
+          ? value < -120 ? 0 : 1 + Math.floor((value + 120) / 20)
+          : value > 120 ? 14 : 8 + Math.ceil(value / 20) - 1;
+      bins[index].count++;
+    });
+    const maximum = Math.max(1, ...bins.map(bin => bin.count));
+    const chart = element('div', 'phrase-histogram');
+    chart.setAttribute('role', 'img');
+    chart.setAttribute('aria-label', `第 ${phraseIndex + 1} 段的击打偏差分布，提前为负，0 毫秒为准点，晚击为正；漏击不计入`);
+    bins.forEach(bin => {
+      const direction = bin.index < 7 ? 'early' : bin.index === 7 ? 'neutral' : 'late';
+      const bar = element('span', `phrase-histogram-bar ${direction}`);
+      const range = bin.index === 7
+        ? '0 ms'
+        : bin.index === 0
+          ? '< −120 ms'
+          : bin.index < 7
+            ? `${-140 + bin.index * 20} 至 ${-120 + bin.index * 20} ms`
+            : bin.index === 14
+              ? '> +120 ms'
+              : `+${(bin.index - 8) * 20} 至 +${(bin.index - 7) * 20} ms`;
+      bar.title = `${range}：${bin.count} 次`;
+      bar.style.height = `${bin.count ? Math.max(6, bin.count / maximum * 100) : 0}%`;
+      chart.append(bar);
+    });
+    const axis = element('div', 'phrase-histogram-axis');
+    axis.append(element('span', '', '提前 < −120 ms'));
+    axis.append(element('span', '', '0 ms'));
+    axis.append(element('span', '', '滞后 > +120 ms'));
+    const wrapper = element('div', 'phrase-distribution');
+    wrapper.append(element('p', 'phrase-detail-title', '击打偏差分布（每 20 ms 一档，0 ms 单列）'));
+    wrapper.append(chart, axis);
+    return wrapper;
   }
 
   function renderSongTimeline(run) {
@@ -172,8 +240,8 @@
     $('timing-offset').textContent = `${offset >= 0 ? '+' : '−'}${Math.abs(offset).toFixed(1)} ms`;
 
     const phraseGrid = $('phrase-summary');
-    const phrases = root.JudgementAnalysis.summarizePhrases(run);
-    if (phrases.length) phrases.forEach(phrase => phraseGrid.append(renderPhrase(phrase)));
+    const review = root.HitTimingReview.summarizeRun(run);
+    if (review.sections.length) review.sections.forEach(section => phraseGrid.append(renderPhrase(section, run)));
     else phraseGrid.append(element('p', 'empty-state', '本局没有可汇总的乐段判定。'));
     renderSongTimeline(run);
 
