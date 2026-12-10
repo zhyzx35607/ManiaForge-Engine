@@ -15,6 +15,7 @@ from tools.song_library.serve import SongLibraryHandler
 from tools.song_library.store import LibraryStore
 from tools.lrc_lyrics.store import LyricsStore
 from tools.playlists.store import PlaylistStore
+from tools.score_history.store import import_results
 
 
 def chart_text() -> str:
@@ -52,6 +53,7 @@ class SongLibraryServeTests(unittest.TestCase):
         self.lyrics_store = LyricsStore(base / "lyrics.json")
         self.playlist_path = base / "playlists.json"
         self.playlists = PlaylistStore(self.playlist_path)
+        self.score_history_path = base / "scores.json"
         handler = partial(
             SongLibraryHandler,
             directory=str(Path(__file__).resolve().parent),
@@ -59,6 +61,7 @@ class SongLibraryServeTests(unittest.TestCase):
             lyrics_store=self.lyrics_store,
             playlist_store=self.playlists,
             player_url="http://127.0.0.1:8765/",
+            score_history_path=self.score_history_path,
         )
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -115,6 +118,35 @@ class SongLibraryServeTests(unittest.TestCase):
             converted = response.read().decode("utf-8")
         self.assertIn("Version:Hard", converted)
         self.assertNotIn("Version:Easy", converted)
+
+    def test_library_exposes_best_and_recent_scores_for_each_song_difficulty(self) -> None:
+        with self.call("/api/roots", method="POST", value={"path": str(self.root)}, headers={"Content-Type": "application/json"}) as response:
+            row = json.load(response)["rows"][0]
+
+        def result(song_id: str, difficulty: str, score: int, played_at: str) -> dict:
+            return {
+                "song_id": song_id,
+                "chart": {"title": "Library Smoke", "artist": "Original", "difficulty": difficulty, "keys": 4, "objects": 1, "duration_ms": 1000},
+                "player": {"score": score, "accuracy": 0.98, "combo": 1},
+                "played_at": played_at,
+            }
+
+        import_results([
+            result(row["song_id"], "Easy", 700000, "2025-01-01T00:00:00Z"),
+            result(row["song_id"], "Easy", 950000, "2025-02-01T00:00:00Z"),
+            result(row["song_id"], "Easy", 820000, "2025-03-01T00:00:00Z"),
+            result(row["song_id"], "Hard", 990000, "2025-04-01T00:00:00Z"),
+            result("another-song", "Easy", 1000000, "2025-05-01T00:00:00Z"),
+        ], self.score_history_path)
+
+        with self.call("/api/library") as response:
+            snapshot = json.load(response)
+        summary = snapshot["rows"][0]["score_summary"]
+        self.assertEqual(set(summary), {"best", "recent"})
+        self.assertEqual(summary["best"]["score"], 950000)
+        self.assertEqual(summary["best"]["played_at"], "2025-02-01T00:00:00Z")
+        self.assertEqual(summary["recent"]["score"], 820000)
+        self.assertEqual(summary["recent"]["played_at"], "2025-03-01T00:00:00Z")
 
     def test_lyrics_api_saves_reads_and_removes_song_lyrics(self) -> None:
         with self.call("/api/roots", method="POST", value={"path": str(self.root)}, headers={"Content-Type": "application/json"}) as response:

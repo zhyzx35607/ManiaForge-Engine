@@ -64,7 +64,8 @@ input:focus, select:focus, button:focus-visible, a:focus-visible { outline: 2px 
 .favorite-toggle { flex: 0 0 auto; padding: 6px 10px; color: #f5d28c; font-size: 11px; white-space: nowrap; }
 .favorite-toggle.is-favorite { color: #201909; background: #f0c66f; border-color: #f0c66f; }
 .favorite-toggle.is-favorite:hover:not(:disabled) { background: #ffdc91; border-color: #ffdc91; }
-.difficulty-list { display: grid; gap: 5px; }
+.difficulty-list { display: grid; gap: 7px; }
+.difficulty-entry { display: grid; gap: 3px; min-width: 0; }
 .difficulty-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .difficulty-select { display: flex; flex: 1; min-width: 0; align-items: center; text-align: left; border-color: #2b3b4e; background: #17212d; padding: 7px 9px; }
 .difficulty-select.selected { border-color: var(--cyan); background: #193544; box-shadow: inset 3px 0 var(--cyan); }
@@ -75,6 +76,14 @@ input:focus, select:focus, button:focus-visible, a:focus-visible { outline: 2px 
 .audio-available { color: var(--mint); background: #18352d; }
 .audio-missing { color: var(--amber); background: #3c3020; }
 .has-notice { color: #b3c1d4; background: #28364a; }
+.score-preview, .selected-score-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; color: var(--muted); font-size: 10px; }
+.score-preview { padding: 0 8px; }
+.score-best { color: var(--mint); }
+.score-recent { color: #c4d2e2; }
+.score-empty { color: #7f90a5; }
+.score-history-link { margin-left: auto; color: var(--cyan); text-decoration: none; white-space: nowrap; }
+.score-history-link:hover { text-decoration: underline; }
+.selected-score-summary { margin: 10px 0 2px; padding: 9px 10px; background: #111923; border: 1px solid #29394c; border-radius: 7px; }
 .empty-state { padding: 35px 12px; text-align: center; color: var(--muted); font-size: 12px; }
 .playlist-panel { min-width: 0; }
 .playlist-create-form, .playlist-rename-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; margin-top: 11px; }

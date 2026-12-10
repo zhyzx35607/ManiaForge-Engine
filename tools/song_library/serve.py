@@ -27,6 +27,7 @@ from tools.song_library.store import LibraryStore  # noqa: E402
 from tools.lrc_lyrics.store import LyricsStore  # noqa: E402
 from tools.lrc_lyrics.parser import parse_lrc  # noqa: E402
 from tools.playlists.store import PlaylistStore  # noqa: E402
+from tools.score_history.store import query_records, read_records  # noqa: E402
 
 
 MAX_REQUEST_BYTES = 128 * 1024
@@ -40,10 +41,11 @@ _MIDI_UPLOADS_LOCK = threading.RLock()
 
 
 class SongLibraryHandler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, library_store: LibraryStore, lyrics_store: LyricsStore | None = None, playlist_store: PlaylistStore | None = None, player_url: str, **kwargs):
+    def __init__(self, *args, library_store: LibraryStore, lyrics_store: LyricsStore | None = None, playlist_store: PlaylistStore | None = None, player_url: str, score_history_path: Path | None = None, **kwargs):
         self.library_store = library_store
         self.lyrics_store = lyrics_store or LyricsStore()
         self.playlist_store = playlist_store or PlaylistStore()
+        self.score_history_path = score_history_path
         self.player_url = player_url.rstrip("/") + "/"
         super().__init__(*args, **kwargs)
 
@@ -240,7 +242,26 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
             return
         if request.path == "/api/library":
             try:
-                self._json(200, self.library_store.snapshot())
+                snapshot = self.library_store.snapshot()
+                try:
+                    records = read_records(self.score_history_path)
+                except (OSError, ValueError):
+                    records = []
+                records_by_chart: dict[tuple[str, str], list[dict]] = {}
+                for record in records:
+                    key = (record["song_id"], record["chart"]["difficulty"].casefold())
+                    records_by_chart.setdefault(key, []).append(record)
+                for row in snapshot["rows"]:
+                    matching_records = records_by_chart.get(
+                        (row["song_id"], row["difficulty"].casefold()),
+                        [],
+                    )
+                    summary = query_records(
+                        matching_records,
+                        difficulty=row["difficulty"],
+                    )
+                    row["score_summary"] = {key: summary[key] for key in ("best", "recent")}
+                self._json(200, snapshot)
             except (OSError, ValueError) as error:
                 self._json(500, {"error": str(error)})
             return

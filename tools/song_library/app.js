@@ -122,6 +122,45 @@
     return url.toString();
   }
 
+  function scoreHistoryUrl(row) {
+    const url = new URL('/score-history/', state.playerUrl);
+    url.searchParams.set('song_id', row.song_id);
+    url.searchParams.set('difficulty', row.difficulty);
+    return url.toString();
+  }
+
+  function formatScore(value) {
+    const score = Number(value);
+    return value != null && Number.isFinite(score) ? Math.round(score).toLocaleString('zh-CN') : '—';
+  }
+
+  function scoreDisplay(row, className = 'score-preview') {
+    const summary = row.score_summary || {};
+    const display = node('div', className);
+    if (!summary.best && !summary.recent) {
+      display.append(node('span', 'score-empty', '暂无成绩'));
+    } else {
+      display.append(
+        node('span', 'score-best', `最佳 ${formatScore(summary.best?.score)}`),
+        node('span', 'score-recent', `最近 ${formatScore(summary.recent?.score)}`)
+      );
+    }
+    const history = node('a', 'score-history-link', '成绩历史');
+    history.href = scoreHistoryUrl(row);
+    display.append(history);
+    return display;
+  }
+
+  function selectedScoreDisplay(row) {
+    let display = elements.details.querySelector('.selected-score-summary');
+    if (!display) {
+      display = scoreDisplay(row, 'selected-score-summary');
+      elements.difficulty.closest('.metadata-pills').after(display);
+    } else {
+      display.replaceWith(scoreDisplay(row, 'selected-score-summary'));
+    }
+  }
+
   function playlistItemRow(item) {
     return state.rows.find(row => row.chart_path === item.chart_path && (row.chart_index ?? null) === (item.chart_index ?? null));
   }
@@ -357,6 +396,7 @@
     elements.keys.textContent = row.keys ? `${row.keys} 键` : '键数未知';
     elements.format.textContent = String(row.format || '').toUpperCase();
     elements.path.textContent = row.chart_path;
+    selectedScoreDisplay(row);
 
     elements.notices.replaceChildren();
     for (const warning of row.warnings || []) {
@@ -435,6 +475,7 @@
       card.append(heading);
       const difficulties = node('div', 'difficulty-list');
       for (const row of group.rows) {
+        const entry = node('div', 'difficulty-entry');
         const item = node('div', 'difficulty-row');
         const select = node('button', 'difficulty-select', '');
         select.type = 'button';
@@ -450,7 +491,8 @@
         if (row.audio_exists) item.append(node('span', 'availability audio-available', '有音频'));
         else item.append(node('span', 'availability audio-missing', '无音频'));
         if ((row.warnings || []).length) item.append(node('span', 'availability has-notice', `${row.warnings.length} 条提示`));
-        difficulties.append(item);
+        entry.append(item, scoreDisplay(row));
+        difficulties.append(entry);
       }
       card.append(difficulties);
       elements.songs.append(card);
