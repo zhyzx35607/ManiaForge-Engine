@@ -1031,7 +1031,7 @@
       updateMetrics(); draw();
     }
 
-    async function start(restart = false) {
+    async function start(restart = false, playerSettings = null) {
       if (!state.timingReady) { notice('正在读取已保存的输入偏移，请稍候。'); return; }
       if (!state.chart || !state.ghost) return;
       if (state.playlist.active && state.playlist.switching) return;
@@ -1041,10 +1041,19 @@
       const ghostAtStart = state.ghost;
       if (state.playlist.active && state.done) cancelPlaylistCountdown('已取消自动续玩倒计时。');
       state.starting = true;
-      try {
-        await refreshPlayerSettings();
-      } catch (_) {
-        notice('无法刷新玩家设置，将使用最近一次读取的布局。', true);
+      if (playerSettings) {
+        state.timingOffsetMs = playerSettings.timingOffsetMs;
+        state.keybindings = [...playerSettings.keybindings];
+        buildLanes();
+        const label = doc.getElementById('timing-offset-label');
+        if (label) label.textContent = `当前输入偏移：${state.timingOffsetMs >= 0 ? '+' : '−'}${Math.abs(state.timingOffsetMs).toFixed(1)} ms`;
+        updateMetrics();
+      } else {
+        try {
+          await refreshPlayerSettings();
+        } catch (_) {
+          notice('无法刷新玩家设置，将使用最近一次读取的布局。', true);
+        }
       }
       state.starting = false;
       if (!state.chart || !state.ghost || state.chart !== chartAtStart || state.ghost !== ghostAtStart) return;
@@ -1129,7 +1138,13 @@
         fileReplay: state.fileReplay,
         audioUrl: state.audioUrl,
         playlistItem: state.playlist.currentItem,
-        rate: rate()
+        rate: rate(),
+        startMs: state.practice.startMs,
+        endMs: state.practice.endMs,
+        playerSettings: {
+          timingOffsetMs: state.timingOffsetMs,
+          keybindings: [...state.keybindings]
+        }
       };
       const hasRun = state.practice.current.total > 0;
       els.exportJson.disabled = !hasRun; els.exportHtml.disabled = !hasRun;
@@ -1436,9 +1451,9 @@
       state.practice.stopAfterRound = false;
       els.loop.checked = false;
       els.exitLoop.disabled = true;
-      setClipRange(0, replay.chart.duration_ms);
+      setClipRange(replay.startMs, replay.endMs);
       notice('正在重玩刚完成的歌曲和难度。');
-      start();
+      start(false, replay.playerSettings);
     }
 
     els.audio.addEventListener('seeked', () => {

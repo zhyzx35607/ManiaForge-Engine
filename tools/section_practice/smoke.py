@@ -217,7 +217,7 @@ def main() -> None:
             assert page.locator("#loop-enabled").is_checked()
             page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
             assert not page.locator("#loop-enabled").is_checked()
-            assert not page.locator("#exit-loop").is_enabled()
+            assert page.locator("#exit-loop").evaluate("button => button.disabled")
 
             round_number = 1
             page.locator("#chart-audio").evaluate("""audio => {
@@ -248,9 +248,9 @@ def main() -> None:
             wait_for_round(page, round_number, expected_count)
             assert "练习成绩 · 0.50×" in page.locator("#round-stats").inner_text()
             assert abs(page.locator("#chart-audio").evaluate("audio => audio.playbackRate") - RATES[0]) < 0.001
-            assert page.locator("#rate").is_enabled(), (
+            assert page.locator("#rate").evaluate("select => !select.disabled"), (
                 f"第 {round_number} 轮结束后速度仍不可选：状态={page.locator('#race-state').inner_text()}，"
-                f"循环={page.locator('#loop-enabled').is_checked()}，退出循环可用={page.locator('#exit-loop').is_enabled()}"
+                f"循环={page.locator('#loop-enabled').is_checked()}，退出循环可用={page.locator('#exit-loop').evaluate('button => !button.disabled')}"
             )
 
             for next_rate in RATES[1:]:
@@ -262,6 +262,27 @@ def main() -> None:
                 wait_for_round(page, round_number, expected_count)
                 assert float(page.locator("#chart-audio").evaluate("audio => audio.playbackRate")) == next_rate
 
+            finished_song = page.locator("#chart-title").inner_text()
+            finished_difficulty = page.locator("#chart-details").inner_text()
+            finished_rate = float(page.locator("#rate").input_value())
+            finished_range = (page.locator("#point-a").inner_text(), page.locator("#point-b").inner_text())
+            assert finished_song == "Loop Study", finished_song
+            assert finished_difficulty.startswith("Four Lanes"), finished_difficulty
+            assert page.locator("#retry-song").evaluate("button => !button.disabled"), "结算后没有启用“再来一次”入口"
+
+            page.locator("#retry-song").click()
+            round_number += 1
+            assert page.locator("#chart-title").inner_text() == finished_song
+            assert page.locator("#chart-details").inner_text() == finished_difficulty
+            assert float(page.locator("#rate").input_value()) == finished_rate
+            assert (page.locator("#point-a").inner_text(), page.locator("#point-b").inner_text()) == finished_range
+            assert not page.locator("#loop-enabled").is_checked(), "再来一次应作为独立一轮运行"
+            wait_for_playback_start(page, round_number)
+            play_clip(page, notes, finished_rate)
+            wait_for_round(page, round_number, expected_count)
+            assert page.locator("#retry-song").evaluate("button => !button.disabled"), "重玩后没有正常出现第二次结算"
+            assert page.locator("#export-json").evaluate("button => !button.disabled"), "重玩结算没有生成可导出的成绩"
+
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 if records_path.exists() and len(json.loads(records_path.read_text(encoding="utf-8"))) == round_number - 1:
@@ -271,6 +292,10 @@ def main() -> None:
             assert len(records) == round_number - 1, f"本地记录轮数错误：{len(records)}"
             assert all(record.get("practice") is True for record in records), "练习成绩缺少隔离标记"
             assert {record["rate"] for record in records} == set(RATES)
+            replay_record = records[-1]
+            assert replay_record["chart"]["title"] == "Loop Study"
+            assert replay_record["chart"]["difficulty"] == "Four Lanes"
+            assert replay_record["rate"] == finished_rate
 
             page.reload(wait_until="domcontentloaded")
             page.wait_for_function("document.querySelector('#chart-title').textContent.includes('Loop Study')")
@@ -294,7 +319,7 @@ def main() -> None:
             assert not page_errors, f"浏览器脚本异常：{page_errors}"
             browser.close()
 
-        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符（含 {hold_count} 个长按），长按尾判定、暂停恢复、重新开始和片段保存恢复均通过，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}，练习成绩已隔离保存。")
+        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符（含 {hold_count} 个长按），长按尾判定、暂停恢复、重新开始、片段保存恢复及“再来一次”同曲同难度复跑均通过，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}，练习成绩已隔离保存。")
         server.terminate()
         try:
             server.wait(timeout=5)
