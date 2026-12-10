@@ -299,7 +299,7 @@
   function mount(doc) {
     const $ = id => doc.getElementById(id);
     const els = {
-      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), audio: $('chart-audio'), audioRow: $('audio-row'), lyricsPanel: $('lyrics-panel'), lyricsVisible: $('lyrics-visible'), lyricsCurrent: $('lyrics-current'), lyricsNext: $('lyrics-next'), lyricsOffsetControls: $('lyrics-offset-controls'), lyricsOffset: $('lyrics-offset'), saveLyricsOffset: $('save-lyrics-offset')
+      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retrySong: $('retry-song'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), audio: $('chart-audio'), audioRow: $('audio-row'), lyricsPanel: $('lyrics-panel'), lyricsVisible: $('lyrics-visible'), lyricsCurrent: $('lyrics-current'), lyricsNext: $('lyrics-next'), lyricsOffsetControls: $('lyrics-offset-controls'), lyricsOffset: $('lyrics-offset'), saveLyricsOffset: $('save-lyrics-offset')
     };
     if (!els.stage) return;
     const ctx = els.stage.getContext('2d');
@@ -314,7 +314,7 @@
       audioUrl: playlistParams.get('audio') || '', autoAdvance: false, ready: false, loading: false,
       switching: false, countdownTimer: 0, countdownRemaining: 0
     };
-    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, keybindings: [...DEFAULT_KEY_LABELS], timingReady: false, starting: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, audioUrl: playlistParams.get('audio') || '', lyrics: { songId: '', lines: [], offsetMs: 0, request: 0 }, playlist, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorPending: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
+    const state = { chart: null, ghost: null, playerEvents: [], clock: -APPROACH_MS, timingOffsetMs: 0, keybindings: [...DEFAULT_KEY_LABELS], timingReady: false, starting: false, running: false, paused: false, done: false, lastFrame: 0, fileReplay: null, raf: 0, pressed: new Map(), completedResult: null, completedReplay: null, audioUrl: playlistParams.get('audio') || '', lyrics: { songId: '', lines: [], offsetMs: 0, request: 0 }, playlist, practice: { startMs: 0, endMs: 10000, playheadMs: 0, round: 0, previous: null, current: null, timer: 0, looping: true, stopAfterRound: false, audioStarted: false, audioAnchorPending: false, audioAnchorSeconds: 0, audioAnchorChartMs: 0, chartSlice: null } };
     let audioCtx;
 
     const playlistPanel = doc.createElement('section');
@@ -721,6 +721,7 @@
       els.roundNumber.textContent = '尚未完成';
       els.roundStats.textContent = '完成一轮后显示片段判定。';
       els.roundDelta.textContent = '准确率、漏键与最高连击变化会与上一轮对照。';
+      els.retrySong.disabled = true;
       els.retryClip.disabled = true;
     }
     function renderTimeline() {
@@ -795,6 +796,7 @@
       state.done = false;
       state.playerEvents = [];
       state.completedResult = null;
+      state.completedReplay = null;
       els.exportJson.disabled = true; els.exportHtml.disabled = true;
       els.rate.disabled = false;
       els.start.disabled = !state.chart || !state.ghost;
@@ -879,6 +881,7 @@
       state.chart = chart;
       state.playerEvents = [];
       state.done = false;
+      state.completedReplay = null;
       if (els.editChart) els.editChart.href = `/editor/#osu=${encodeChart(text)}`;
       renderMeta();
     }
@@ -1017,6 +1020,7 @@
       els.audio.pause();
       els.audio.muted = false;
       state.running = false; state.paused = false; state.done = false; state.clock = -APPROACH_MS; state.lastFrame = 0; state.playerEvents = [];
+      state.completedReplay = null;
       state.pressed.clear();
       state.practice.audioStarted = false;
       state.practice.audioAnchorPending = false;
@@ -1053,6 +1057,7 @@
       state.playerEvents = [];
       state.pressed.clear();
       state.completedResult = null;
+      state.completedReplay = null;
       clearJudgementAnalysis();
       els.exportJson.disabled = true; els.exportHtml.disabled = true;
       els.rate.disabled = true;
@@ -1118,6 +1123,14 @@
       const clipChart = selectedChartSlice();
       const songId = resolveLyricsSongId(state.playlist.currentItem?.song_id, root.location?.search);
       state.completedResult = resultCard(clipChart, eventsForClip(state.playerEvents), eventsForClip(state.ghost.events), rate(), undefined, state.timingOffsetMs, songId);
+      state.completedReplay = {
+        chart: state.chart,
+        ghost: state.ghost,
+        fileReplay: state.fileReplay,
+        audioUrl: state.audioUrl,
+        playlistItem: state.playlist.currentItem,
+        rate: rate()
+      };
       const hasRun = state.practice.current.total > 0;
       els.exportJson.disabled = !hasRun; els.exportHtml.disabled = !hasRun;
       const analysisButton = doc.getElementById('judgement-analysis');
@@ -1138,6 +1151,7 @@
           }
         }
       }
+      els.retrySong.disabled = !hasRun;
       els.retryClip.disabled = !hasRun;
       updateMetrics(); renderTimeline(); draw();
       if (root.fetch) {
@@ -1406,6 +1420,27 @@
       }
     }
 
+    function retryCompletedSong() {
+      const replay = state.completedReplay;
+      if (!state.done || !replay || state.running || state.starting) return;
+      if (state.practice.timer) { clearTimeout(state.practice.timer); state.practice.timer = 0; }
+      if (state.playlist.active) cancelPlaylistCountdown('已取消自动续玩倒计时。');
+      state.chart = replay.chart;
+      state.ghost = replay.ghost;
+      state.fileReplay = replay.fileReplay;
+      state.audioUrl = replay.audioUrl;
+      if (state.playlist.active) state.playlist.currentItem = replay.playlistItem;
+      els.rate.value = String(nearestPracticeRate(replay.rate));
+      els.rateOutput.value = rateLabel();
+      state.practice.looping = false;
+      state.practice.stopAfterRound = false;
+      els.loop.checked = false;
+      els.exitLoop.disabled = true;
+      setClipRange(0, replay.chart.duration_ms);
+      notice('正在重玩刚完成的歌曲和难度。');
+      start();
+    }
+
     els.audio.addEventListener('seeked', () => {
       if (!state.practice.audioStarted || !state.practice.audioAnchorPending) return;
       const audioSeconds = els.audio.currentTime;
@@ -1487,6 +1522,7 @@
     els.savedClips.addEventListener('change', () => { els.loadSavedClip.disabled = !els.savedClips.value; });
     els.loadSavedClip.addEventListener('click', openSelectedClip);
     els.retryClip.addEventListener('click', () => start(true));
+    els.retrySong.addEventListener('click', retryCompletedSong);
     els.exitLoop.addEventListener('click', exitLoop);
     els.visible.addEventListener('change', draw);
     els.lyricsVisible.addEventListener('change', renderLyrics);
