@@ -9,6 +9,7 @@
     title: $('selected-title'), byline: $('selected-byline'), difficulty: $('selected-difficulty'), keys: $('selected-keys'),
     format: $('selected-format'), path: $('selected-path'), notices: $('selected-notices'), audio: $('audio-preview'),
     audioEmpty: $('audio-empty'), audioLabel: $('audio-label'), launch: $('launch-button'), launchHint: $('launch-hint'),
+    previewToggle: $('preview-toggle'), previewVolume: $('preview-volume'), previewStatus: $('preview-status'),
     lyricsFile: $('lyrics-file'), lyricsChoose: $('lyrics-choose'), lyricsSave: $('lyrics-save'),
     lyricsRemove: $('lyrics-remove'), lyricsLabel: $('lyrics-label'), lyricsStatus: $('lyrics-status'), lyricsPreview: $('lyrics-preview'),
     lyricsOffset: $('lyrics-offset'), lyricsOffsetSave: $('lyrics-offset-save'),
@@ -19,7 +20,18 @@
     playlistMissing: $('playlist-missing'), playlistItems: $('playlist-items'), playlistStart: $('playlist-start-button')
   };
 
-  const state = { roots: [], rows: [], selected: null, playerUrl: 'http://127.0.0.1:8765/', pendingLrc: null, playlists: [], favorites: new Set(), selectedPlaylistId: '', unavailablePlaylistCharts: new Map() };
+  const state = { roots: [], rows: [], selected: null, previewRow: null, previewStatus: 'idle', playerUrl: 'http://127.0.0.1:8765/', pendingLrc: null, playlists: [], favorites: new Set(), selectedPlaylistId: '', unavailablePlaylistCharts: new Map() };
+
+  const preview = window.SongPreview.create(elements.audio, ({ status, playing }) => {
+    state.previewStatus = status;
+    elements.previewStatus.textContent = status;
+    elements.previewToggle.textContent = playing ? '暂停试听'
+      : status === '正在载入试听' ? '取消试听'
+        : preview.canResume() ? '继续试听'
+          : status === '试听片段播放完毕' ? '重新试听' : '试听片段';
+    elements.previewToggle.disabled = !state.selected?.audio_exists || !state.selected?.audio_path;
+  });
+  preview.setVolume(elements.previewVolume.value);
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -376,7 +388,24 @@
     if ([...elements.keyFilter.options].some(option => option.value === previous)) elements.keyFilter.value = previous;
   }
 
+  function startPreview(row) {
+    if (!sameChart(state.selected, row)) selectRow(row);
+    if (!row.audio_exists || !row.audio_path) {
+      state.previewRow = null;
+      elements.previewStatus.textContent = '此难度没有可试听音频。';
+      elements.previewToggle.disabled = true;
+      return;
+    }
+    if (sameChart(state.previewRow, row) && ['正在载入试听', '正在试听'].includes(state.previewStatus)) return;
+    state.previewRow = row;
+    preview.play(sourceUrl('/api/audio', row.audio_path), row.preview_time_ms);
+  }
+
   function selectRow(row) {
+    if (!sameChart(state.selected, row)) {
+      preview.stop(true);
+      state.previewRow = null;
+    }
     state.selected = row;
     renderPlaylists();
     state.pendingLrc = null;
@@ -404,15 +433,10 @@
       elements.notices.append(notice);
     }
 
-    elements.audio.pause();
-    elements.audio.removeAttribute('src');
     elements.audio.hidden = !row.audio_exists || !row.audio_path;
     elements.audioEmpty.hidden = elements.audio.hidden;
     elements.audioLabel.textContent = row.audio_exists && row.audio_path ? row.audio_path.split(/[\\/]/).pop() : '没有可用音频';
-    if (!elements.audio.hidden) {
-      elements.audio.src = sourceUrl('/api/audio', row.audio_path);
-      elements.audio.load();
-    }
+    elements.previewToggle.disabled = !row.audio_exists || !row.audio_path;
 
     elements.launch.disabled = true;
     elements.launch.textContent = '正在准备谱面…';
@@ -443,7 +467,7 @@
         elements.launchHint.classList.add('error');
       });
 
-    for (const button of elements.songs.querySelectorAll('[data-chart-path]')) {
+    for (const button of elements.songs.querySelectorAll('.difficulty-select[data-chart-path]')) {
       const chartIndex = button.dataset.chartIndex ? Number(button.dataset.chartIndex) : null;
       button.classList.toggle('selected', button.dataset.chartPath === row.chart_path && chartIndex === (row.chart_index ?? null));
     }
@@ -488,9 +512,18 @@
         select.classList.toggle('selected', sameChart(state.selected, row));
         select.addEventListener('click', () => selectRow(row));
         item.append(select);
+        const previewButton = node('button', 'preview-trigger', '试听');
+        previewButton.type = 'button';
+        previewButton.dataset.chartPath = row.chart_path;
+        previewButton.dataset.chartIndex = row.chart_index == null ? '' : String(row.chart_index);
+        previewButton.disabled = !row.audio_exists || !row.audio_path;
+        previewButton.setAttribute('aria-label', `试听 ${row.title || '未命名歌曲'} · ${row.difficulty || '未命名难度'}`);
+        previewButton.addEventListener('click', () => startPreview(row));
+        item.append(previewButton);
         if (row.audio_exists) item.append(node('span', 'availability audio-available', '有音频'));
         else item.append(node('span', 'availability audio-missing', '无音频'));
         if ((row.warnings || []).length) item.append(node('span', 'availability has-notice', `${row.warnings.length} 条提示`));
+        entry.addEventListener('mouseenter', () => startPreview(row));
         entry.append(item, scoreDisplay(row));
         difficulties.append(entry);
       }
@@ -507,9 +540,9 @@
     renderSongs();
     renderPlaylists();
     if (state.selected && !state.rows.some(row => sameChart(row, state.selected))) {
+      preview.stop(true);
+      state.previewRow = null;
       state.selected = null;
-      elements.audio.pause();
-      elements.audio.removeAttribute('src');
       elements.details.hidden = true;
       elements.empty.hidden = false;
     } else if (state.selected) {
@@ -612,6 +645,8 @@
         failureMessage = `${failedCount} 项歌单资源无法读取，请查看缺失资源列表中的具体原因并移除对应项目。`;
         return;
       }
+      preview.stop(true);
+      state.previewRow = null;
       opened.location = playerTarget(first, firstResources.playerText, String(current.id));
       elements.playlistStatus.textContent = `正在启动「${current.name}」。`;
     } catch (error) {
@@ -639,6 +674,12 @@
   });
 
   elements.rescan.addEventListener('click', () => refresh());
+  elements.previewToggle.addEventListener('click', () => {
+    if (preview.isPlaying() || state.previewStatus === '正在载入试听') preview.pause();
+    else if (preview.canResume()) preview.resume();
+    else if (state.selected) startPreview(state.selected);
+  });
+  elements.previewVolume.addEventListener('input', () => preview.setVolume(elements.previewVolume.value));
   elements.search.addEventListener('input', renderSongs);
   elements.keyFilter.addEventListener('change', renderSongs);
   elements.favoriteFilter.addEventListener('change', renderSongs);
@@ -789,6 +830,8 @@
   });
   elements.launch.addEventListener('click', () => {
     if (!state.selected?.playerText) return;
+    preview.stop(true);
+    state.previewRow = null;
     const url = new URL(state.playerUrl);
     url.searchParams.set('song_id', state.selected.song_id);
     if (state.selected.audio_exists && state.selected.audio_path) {

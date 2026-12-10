@@ -198,6 +198,27 @@ class SongLibraryIndexTests(unittest.TestCase):
             self.assertIsNone(row["keys"])
             self.assertTrue(any("CircleSize must be between 1 and 18" in notice for notice in row["warnings"]))
 
+    def test_optional_preview_start_metadata_is_indexed_in_milliseconds(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "explicit.osu").write_text(
+                osu("Explicit").replace("[General]", "[General]\nPreviewTime:5000"), encoding="utf-8"
+            )
+            (root / "unspecified.osu").write_text(
+                osu("Unspecified").replace("[General]", "[General]\nPreviewTime:-1"), encoding="utf-8"
+            )
+            (root / "song.sm").write_text(
+                "#TITLE:Lantern Steps;\n#MUSIC:music.ogg;\n#SAMPLESTART:1.75;\n"
+                "#NOTES:dance-single:\nMapper:\nHard:\n5:\n0,0,0,0,0:\n0000\n1000\n;\n",
+                encoding="utf-8",
+            )
+
+            rows = {Path(row["chart_path"]).name: row for row in scan_root(root)}
+
+            self.assertEqual(rows["explicit.osu"]["preview_time_ms"], 5000)
+            self.assertIsNone(rows["unspecified.osu"]["preview_time_ms"])
+            self.assertEqual(rows["song.sm"]["preview_time_ms"], 1750)
+
     def test_supported_stepmania_and_canonical_json_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

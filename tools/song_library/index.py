@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import unicodedata
 from pathlib import Path
@@ -22,6 +23,18 @@ def _song_id(title: str, artist: str) -> str:
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
 
 
+def _preview_time_ms(value: str | None, *, seconds: bool = False) -> int | None:
+    if value is None:
+        return None
+    try:
+        time = float(value)
+    except ValueError:
+        return None
+    if not math.isfinite(time) or time < 0:
+        return None
+    return round(time * (1000 if seconds else 1))
+
+
 def _row(
     path: Path,
     *,
@@ -31,6 +44,7 @@ def _row(
     difficulty: str,
     keys: int | None,
     audio: str | None = None,
+    preview_time_ms: int | None = None,
     format: str,
     warnings: list[str] | None = None,
     chart_index: int | None = None,
@@ -57,6 +71,7 @@ def _row(
         "chart_path": chart_path,
         "audio_path": audio_path,
         "audio_exists": audio_exists,
+        "preview_time_ms": preview_time_ms,
         "format": format,
         "warnings": notices,
     }
@@ -149,6 +164,7 @@ def _osu(path: Path, text: str) -> dict[str, Any]:
         difficulty=metadata.get("Version", path.stem),
         keys=keys,
         audio=general.get("AudioFilename"),
+        preview_time_ms=_preview_time_ms(general.get("PreviewTime")),
         format="osu",
         warnings=warnings,
     )
@@ -157,11 +173,12 @@ def _osu(path: Path, text: str) -> dict[str, Any]:
 def _sm(path: Path, text: str) -> list[dict[str, Any]]:
     tags = {
         key.upper(): value.strip()
-        for key, value in re.findall(r"#(TITLE|ARTIST|MUSIC)\s*:\s*([^;]*);", text, re.IGNORECASE)
+        for key, value in re.findall(r"#(TITLE|ARTIST|MUSIC|SAMPLESTART)\s*:\s*([^;]*);", text, re.IGNORECASE)
     }
     title = tags.get("TITLE", path.parent.name or path.stem)
     artist = tags.get("ARTIST", "")
     audio = tags.get("MUSIC")
+    preview_time_ms = _preview_time_ms(tags.get("SAMPLESTART"), seconds=True)
     rows = []
     for index, match in enumerate(re.finditer(r"#NOTES\s*:\s*(.*?);", text, re.IGNORECASE | re.DOTALL), 1):
         fields = [part.strip() for part in match.group(1).split(":", 5)]
@@ -182,6 +199,7 @@ def _sm(path: Path, text: str) -> list[dict[str, Any]]:
                 difficulty=difficulty or f"Chart {index}",
                 keys=4,
                 audio=audio,
+                preview_time_ms=preview_time_ms,
                 format="sm",
                 warnings=warnings,
                 chart_index=index,

@@ -41,6 +41,9 @@ jobs:
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/song_library/smoke.py
         env:
           PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
+      - run: ${TMPDIR:-/tmp}/venv/bin/python tools/song_preview/smoke.py
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/score_history/smoke.py
         env:
           PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
