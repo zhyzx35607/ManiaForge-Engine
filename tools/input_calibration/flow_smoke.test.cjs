@@ -184,6 +184,19 @@ async function main() {
     await page.elements.get('save').listeners.get('click')();
     assert.equal((await jsonRequest(baseUrl, '/api/settings')).timing_offset_ms, 40, '微调值通过设置 API 持久化');
 
+    await page.elements.get('restart').listeners.get('click')();
+    assert.equal(page.elements.get('phase').textContent, '待开始', '重新校准返回待开始阶段');
+    assert.equal(page.elements.get('tapCount').textContent, '0 次有效敲击', '重新校准清空输入槽');
+    assert.match(page.elements.get('events').innerHTML, /完成校准后显示逐拍时差/);
+    assert.equal(page.elements.get('suggestion').textContent, '—', '重新校准清空偏移建议');
+    assert.equal(page.elements.get('apply').disabled, true);
+    await page.elements.get('start').listeners.get('click')();
+    assert.equal(page.audio().beats.length, 64, '重新开始会额外生成一轮 32 拍');
+    assert.equal(page.elements.get('phase').textContent, '预备拍');
+    assert.equal(page.elements.get('tapCount').textContent, '0 次有效敲击', '新一轮从空输入槽开始');
+    assert.equal(page.elements.get('suggestion').textContent, '—');
+    await page.elements.get('restart').listeners.get('click')();
+
     const restartedPage = createCalibrationPage(baseUrl);
     await restartedPage.settle();
     assert.equal(restartedPage.elements.get('savedOffset').textContent, '+40.0 ms', '重启页面后读回已保存值');

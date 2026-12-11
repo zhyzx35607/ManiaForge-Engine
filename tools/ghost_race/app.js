@@ -418,7 +418,7 @@
         els.start.disabled = true;
         return;
       }
-      els.start.disabled = !state.chart || !state.ghost || state.running;
+      els.start.disabled = !state.timingReady || !state.chart || !state.ghost || state.running;
     }
     function playlistNextItem(items = state.playlist.items) {
       return items[state.playlist.index + 1] || null;
@@ -874,6 +874,7 @@
         if (label) label.textContent = `当前输入偏移：${state.timingOffsetMs >= 0 ? '+' : '−'}${Math.abs(state.timingOffsetMs).toFixed(1)} ms`;
         if (state.chart) buildLanes();
         updateMetrics();
+        setStartAvailability();
         startPlaylistWhenReady();
       }
     }
@@ -1029,7 +1030,8 @@
       state.pressed.clear();
       state.practice.audioStarted = false;
       state.practice.audioAnchorPending = false;
-      els.start.disabled = !state.chart || !state.ghost; els.pause.disabled = true; els.pause.textContent = '暂停'; els.restart.disabled = true; els.rate.disabled = false;
+      els.pause.disabled = true; els.pause.textContent = '暂停'; els.restart.disabled = true; els.rate.disabled = false;
+      setStartAvailability();
       els.raceState.textContent = '准备就绪'; els.exportJson.disabled = true; els.exportHtml.disabled = true;
       renderLyrics();
       renderTimeline();
