@@ -29,7 +29,7 @@ function waitForServer(server) {
   });
 }
 
-function createCalibrationPage(baseUrl) {
+function createCalibrationPage(baseUrl, { useOutputTimestamp = true, baseLatency = 0, outputLatency = 0 } = {}) {
   const elements = new Map();
   const documentListeners = new Map();
   const requests = [];
@@ -50,10 +50,12 @@ function createCalibrationPage(baseUrl) {
   class AudioContextStub {
     constructor() {
       this.currentTime = 1;
-      this.baseLatency = 0;
+      this.baseLatency = baseLatency;
+      this.outputLatency = outputLatency;
       this.state = 'running';
       this.destination = {};
       this.beats = [];
+      if (!useOutputTimestamp) this.getOutputTimestamp = undefined;
       AudioContextStub.latest = this;
     }
     resume() { return Promise.resolve(); }
@@ -207,6 +209,21 @@ async function main() {
     await restartedPage.elements.get('defaults').listeners.get('click')();
     assert.equal(restartedPage.elements.get('savedOffset').textContent, '+0.0 ms');
     assert.equal((await jsonRequest(baseUrl, '/api/settings')).timing_offset_ms, 0, '恢复默认值也已持久化');
+
+    const fallbackPage = createCalibrationPage(baseUrl, { useOutputTimestamp: false, baseLatency: 0.03, outputLatency: 0.04 });
+    await fallbackPage.settle();
+    await fallbackPage.elements.get('start').listeners.get('click')();
+    await Promise.resolve();
+    const fallbackAudio = fallbackPage.audio();
+    const outputDelay = fallbackAudio.baseLatency + fallbackAudio.outputLatency;
+    for (let tap = 0; tap < 24; tap++) {
+      const target = fallbackAudio.beats[0] + (8 + tap) * beatSeconds;
+      fallbackAudio.currentTime = target + 0.01;
+      fallbackPage.keydown(1000 + (target - 1 + outputDelay) * 1000 + 25);
+    }
+    fallbackAudio.currentTime = fallbackAudio.beats[0] + 32 * beatSeconds + 0.1;
+    fallbackPage.tick();
+    assert.equal(fallbackPage.elements.get('suggestion').textContent, '+25.0 ms', '无 output timestamp 时使用 baseLatency 与 outputLatency 对齐声音目标');
     console.log('输入偏移流程通过：入口、32 个生成节拍、24 次敲击、中位数建议、应用微调、保存重启、±40 ms 原创短谱试玩及恢复默认。');
   } finally {
     if (server.exitCode === null && server.signalCode === null) {

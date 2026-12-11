@@ -172,12 +172,21 @@
       el.start.disabled = Boolean(session && !session.done);
       el.restart.disabled = false;
     }
-    function contextToPerformance(at) {
+    function performanceAnchor() {
       if (typeof context.getOutputTimestamp === "function") {
         const stamp = context.getOutputTimestamp();
-        if (stamp && Number.isFinite(stamp.performanceTime) && Number.isFinite(stamp.contextTime) && stamp.performanceTime > 0) return stamp.performanceTime + (at - stamp.contextTime) * 1000;
+        if (stamp && Number.isFinite(stamp.performanceTime) && Number.isFinite(stamp.contextTime) && stamp.performanceTime > 0) {
+          return { performanceTime: stamp.performanceTime, contextTime: stamp.contextTime, outputDelay: 0 };
+        }
       }
-      return performance.now() + (at - context.currentTime + (context.baseLatency || 0)) * 1000;
+      return {
+        performanceTime: performance.now(),
+        contextTime: context.currentTime,
+        outputDelay: (context.baseLatency || 0) + (context.outputLatency || 0),
+      };
+    }
+    function contextToPerformance(at, anchor) {
+      return anchor.performanceTime + (at - anchor.contextTime + anchor.outputDelay) * 1000;
     }
     function click(at, accented) {
       const oscillator = context.createOscillator(), gain = context.createGain();
@@ -199,8 +208,8 @@
       if (!context || context.state === "closed") { context = new AudioContext(); master = context.createGain(); master.gain.value = .22; master.connect(context.destination); }
       stopScheduledClicks();
       await context.resume();
-      const beat = 60 / TEMPO, total = WARMUP + MEASURED, startAt = context.currentTime + .4, targets = [];
-      for (let i = 0; i < total; i++) { const at = startAt + i * beat; click(at, i % 4 === 0); if (i >= WARMUP) targets.push(contextToPerformance(at)); }
+      const beat = 60 / TEMPO, total = WARMUP + MEASURED, startAt = context.currentTime + .4, targets = [], anchor = performanceAnchor();
+      for (let i = 0; i < total; i++) { const at = startAt + i * beat; click(at, i % 4 === 0); if (i >= WARMUP) targets.push(contextToPerformance(at, anchor)); }
       session = { startAt, beatSeconds: beat, beatMs: beat * 1000, targets, slots: Array(MEASURED).fill(null), done: false, lastBeat: -1 };
       el.start.disabled = true; el.phase.textContent = "预备拍"; el.status.textContent = "先听节奏"; el.detail.textContent = `0/${WARMUP} 个预备拍`; el.progress.firstElementChild.style.width = "0%";
       render(); timer = setInterval(updateClock, 20);
