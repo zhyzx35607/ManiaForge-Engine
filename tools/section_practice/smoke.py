@@ -87,7 +87,7 @@ def wait_for_playback_start(page, number: int) -> None:
     )
 
 
-def play_clip(page, notes: list[tuple[int, int, int]], rate: float) -> None:
+def arm_clip_inputs(page, notes: list[tuple[int, int, int]]) -> None:
     actions: list[tuple[float, int, str, str]] = []
     for note_ms, lane, end_ms in notes:
         due_down = note_ms
@@ -96,25 +96,23 @@ def play_clip(page, notes: list[tuple[int, int, int]], rate: float) -> None:
         due_up = release_ms
         actions.append((due_up, 0, KEYS[lane], "up"))
     actions.sort()
-    selected_rate = page.locator("#chart-audio").evaluate("audio => audio.playbackRate")
-    assert abs(selected_rate - rate) < 0.001, f"音乐播放速度未应用所选倍速：选择 {rate}×，实际 {selected_rate}×"
-    after = page.locator("#chart-audio").evaluate("audio => audio.currentTime")
-    position = page.locator("#position-readout").inner_text()
-    match = re.search(r"播放位置 (\d+):(\d+)\.(\d)", position)
-    assert match, f"无法读取谱面位置：{position}"
-    chart_ms = (int(match.group(1)) * 60 + int(match.group(2))) * 1000 + int(match.group(3)) * 100
-    assert abs(chart_ms - after * 1000) < 180, f"音乐与谱面时钟不同步：{after:.3f} 秒，{position}"
     scheduled_actions = [
         {"at_ms": max(0, due - INPUT_LEAD_MS), "key": key, "action": action}
         for due, _, key, action in actions
     ]
-    page.evaluate("""actions => new Promise((resolve, reject) => {
+    page.evaluate("""actions => {
         const audio = document.querySelector('#chart-audio');
         let next = 0;
         let frame = 0;
+        let resolveClip;
+        let rejectClip;
+        window.practiceClipPromise = new Promise((resolve, reject) => {
+            resolveClip = resolve;
+            rejectClip = reject;
+        });
         const timeout = setTimeout(() => {
             cancelAnimationFrame(frame);
-            reject(new Error(JSON.stringify({
+            rejectClip(new Error(JSON.stringify({
                 state: document.querySelector('#race-state')?.textContent || null,
                 audio: {paused: audio.paused, muted: audio.muted, time: audio.currentTime, rate: audio.playbackRate},
                 key_trace: window.practiceKeyTrace || [],
@@ -132,13 +130,25 @@ def play_clip(page, notes: list[tuple[int, int, int]], rate: float) -> None:
             }
             if (next === actions.length) {
                 clearTimeout(timeout);
-                resolve();
+                resolveClip();
             } else {
                 frame = requestAnimationFrame(tick);
             }
         };
         frame = requestAnimationFrame(tick);
-    })""", scheduled_actions)
+    }""", scheduled_actions)
+
+
+def play_clip(page, rate: float) -> None:
+    selected_rate = page.locator("#chart-audio").evaluate("audio => audio.playbackRate")
+    assert abs(selected_rate - rate) < 0.001, f"音乐播放速度未应用所选倍速：选择 {rate}×，实际 {selected_rate}×"
+    after = page.locator("#chart-audio").evaluate("audio => audio.currentTime")
+    position = page.locator("#position-readout").inner_text()
+    match = re.search(r"播放位置 (\d+):(\d+)\.(\d)", position)
+    assert match, f"无法读取谱面位置：{position}"
+    chart_ms = (int(match.group(1)) * 60 + int(match.group(2))) * 1000 + int(match.group(3)) * 100
+    assert abs(chart_ms - after * 1000) < 180, f"音乐与谱面时钟不同步：{after:.3f} 秒，{position}"
+    page.evaluate("() => window.practiceClipPromise")
 
 
 def wait_for_round(page, number: int, clip_note_count: int) -> None:
@@ -342,12 +352,13 @@ def main() -> None:
             assert page.locator("#position-readout").inner_text() == paused_position, "暂停后谱面时钟仍在推进"
             page.locator("#pause-button").click()
             page.wait_for_function("!document.querySelector('#chart-audio').paused")
+            arm_clip_inputs(page, notes)
             page.locator("#restart-button").click()
             round_number += 1
             assert float(page.locator("#rate").input_value()) == RATES[0]
             assert not page.locator("#loop-enabled").is_checked()
             wait_for_playback_start(page, round_number)
-            play_clip(page, notes, RATES[0])
+            play_clip(page, RATES[0])
             wait_for_round(page, round_number, expected_count)
             assert "练习成绩 · 0.50×" in page.locator("#round-stats").inner_text()
             assert abs(page.locator("#chart-audio").evaluate("audio => audio.playbackRate") - RATES[0]) < 0.001
@@ -358,10 +369,11 @@ def main() -> None:
 
             for next_rate in RATES[1:]:
                 page.locator("#rate").select_option(format(next_rate, "g"))
+                arm_clip_inputs(page, notes)
                 page.locator("#start-button").click()
                 round_number += 1
                 wait_for_playback_start(page, round_number)
-                play_clip(page, notes, next_rate)
+                play_clip(page, next_rate)
                 wait_for_round(page, round_number, expected_count)
                 assert float(page.locator("#chart-audio").evaluate("audio => audio.playbackRate")) == next_rate
 
@@ -376,6 +388,7 @@ def main() -> None:
             assert finished_difficulty.startswith("Four Lanes"), finished_difficulty
             assert page.locator("#retry-song").evaluate("button => !button.disabled"), "结算后没有启用“再来一次”入口"
 
+            arm_clip_inputs(page, notes)
             page.locator("#retry-song").click()
             round_number += 1
             assert page.locator("#chart-title").inner_text() == finished_song
@@ -384,7 +397,7 @@ def main() -> None:
             assert (page.locator("#point-a").inner_text(), page.locator("#point-b").inner_text()) == finished_range
             assert not page.locator("#loop-enabled").is_checked(), "再来一次应作为独立一轮运行"
             wait_for_playback_start(page, round_number)
-            play_clip(page, notes, finished_rate)
+            play_clip(page, finished_rate)
             wait_for_round(page, round_number, expected_count)
             assert page.locator("#retry-song").evaluate("button => !button.disabled"), "重玩后没有正常出现第二次结算"
             assert page.locator("#export-json").evaluate("button => !button.disabled"), "重玩结算没有生成可导出的成绩"
