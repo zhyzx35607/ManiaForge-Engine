@@ -231,10 +231,12 @@ def verify_section_loop(browser, base: str) -> int:
     assert page.locator("#point-b").inner_text() == "B 00:13.0"
 
     page.locator("#clear-clip").click()
+    duration_ms = int(page.locator("#timeline-position").get_attribute("max"))
     assert page.locator("#point-a").inner_text() == "A 00:00.0"
-    assert page.locator("#point-b").inner_text() == "B 00:24.0"
+    expected_b = f"B {duration_ms // 60_000:02d}:{(duration_ms % 60_000) // 1_000:02d}.{(duration_ms % 1_000) // 100}"
+    assert page.locator("#point-b").inner_text() == expected_b
     assert not page.locator("#loop-enabled").is_checked(), "清除片段后应关闭循环"
-    assert_timeline_range(page, 0, 24_000)
+    assert_timeline_range(page, 0, duration_ms)
 
     set_range(page, START_MS)
     page.locator("#mark-a").click()
