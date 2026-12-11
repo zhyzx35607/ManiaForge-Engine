@@ -140,10 +140,18 @@ def arm_clip_inputs(page, notes: list[tuple[int, int, int]]) -> None:
 
 
 def play_clip(page, rate: float) -> None:
-    selected_rate = page.locator("#chart-audio").evaluate("audio => audio.playbackRate")
+    snapshot = page.evaluate("""() => {
+        const audio = document.querySelector('#chart-audio');
+        return {
+            rate: audio.playbackRate,
+            time: audio.currentTime,
+            position: document.querySelector('#position-readout').textContent,
+        };
+    }""")
+    selected_rate = snapshot["rate"]
     assert abs(selected_rate - rate) < 0.001, f"音乐播放速度未应用所选倍速：选择 {rate}×，实际 {selected_rate}×"
-    after = page.locator("#chart-audio").evaluate("audio => audio.currentTime")
-    position = page.locator("#position-readout").inner_text()
+    after = snapshot["time"]
+    position = snapshot["position"]
     match = re.search(r"播放位置 (\d+):(\d+)\.(\d)", position)
     assert match, f"无法读取谱面位置：{position}"
     chart_ms = (int(match.group(1)) * 60 + int(match.group(2))) * 1000 + int(match.group(3)) * 100
@@ -352,12 +360,12 @@ def main() -> None:
             assert page.locator("#position-readout").inner_text() == paused_position, "暂停后谱面时钟仍在推进"
             page.locator("#pause-button").click()
             page.wait_for_function("!document.querySelector('#chart-audio').paused")
-            arm_clip_inputs(page, notes)
             page.locator("#restart-button").click()
             round_number += 1
             assert float(page.locator("#rate").input_value()) == RATES[0]
             assert not page.locator("#loop-enabled").is_checked()
             wait_for_playback_start(page, round_number)
+            arm_clip_inputs(page, notes)
             play_clip(page, RATES[0])
             wait_for_round(page, round_number, expected_count)
             assert "练习成绩 · 0.50×" in page.locator("#round-stats").inner_text()
@@ -369,10 +377,10 @@ def main() -> None:
 
             for next_rate in RATES[1:]:
                 page.locator("#rate").select_option(format(next_rate, "g"))
-                arm_clip_inputs(page, notes)
                 page.locator("#start-button").click()
                 round_number += 1
                 wait_for_playback_start(page, round_number)
+                arm_clip_inputs(page, notes)
                 play_clip(page, next_rate)
                 wait_for_round(page, round_number, expected_count)
                 assert float(page.locator("#chart-audio").evaluate("audio => audio.playbackRate")) == next_rate
@@ -388,7 +396,6 @@ def main() -> None:
             assert finished_difficulty.startswith("Four Lanes"), finished_difficulty
             assert page.locator("#retry-song").evaluate("button => !button.disabled"), "结算后没有启用“再来一次”入口"
 
-            arm_clip_inputs(page, notes)
             page.locator("#retry-song").click()
             round_number += 1
             assert page.locator("#chart-title").inner_text() == finished_song
@@ -397,6 +404,7 @@ def main() -> None:
             assert (page.locator("#point-a").inner_text(), page.locator("#point-b").inner_text()) == finished_range
             assert not page.locator("#loop-enabled").is_checked(), "再来一次应作为独立一轮运行"
             wait_for_playback_start(page, round_number)
+            arm_clip_inputs(page, notes)
             play_clip(page, finished_rate)
             wait_for_round(page, round_number, expected_count)
             assert page.locator("#retry-song").evaluate("button => !button.disabled"), "重玩后没有正常出现第二次结算"

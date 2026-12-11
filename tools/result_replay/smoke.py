@@ -128,7 +128,6 @@ def wait_round(page, round_number: int) -> None:
 
 
 def play_round(page, round_number: int) -> None:
-    arm_inputs(page, selected_notes())
     page.locator("#start-button").click()
     page.wait_for_function(
         "n => document.querySelector('#race-state').textContent === `第 ${n} 轮练习中`",
@@ -139,6 +138,7 @@ def play_round(page, round_number: int) -> None:
         f"() => {{ const a = document.querySelector('#chart-audio'); return !a.paused && !a.muted && Math.abs(a.currentTime * 1000 - {START_MS}) < 180; }}",
         timeout=10_000,
     )
+    arm_inputs(page, selected_notes())
     page.evaluate("() => window.replaySmokeInputs")
     wait_round(page, round_number)
 
@@ -209,7 +209,6 @@ def run_smoke() -> None:
                     original_difficulty = game.locator("#chart-details").inner_text()
                     assert original_title.endswith("Loop Study") and original_difficulty.startswith("Four Lanes")
 
-                    arm_inputs(game, selected_notes())
                     game.locator("#retry-song").click()
                     try:
                         game.wait_for_function("document.querySelector('#race-state').textContent.includes('第 1 轮') && !document.querySelector('#race-state').textContent.includes('完成')", timeout=10_000)
@@ -217,16 +216,17 @@ def run_smoke() -> None:
                         state = game.locator("#race-state").inner_text()
                         notice = game.locator("#notice").inner_text()
                         raise AssertionError(f"点击重玩后没有启动第二轮：状态={state!r}，提示={notice!r}，浏览器异常={page_errors}") from error
+                    game.wait_for_function(
+                        f"() => {{ const a = document.querySelector('#chart-audio'); return !a.paused && !a.muted && Math.abs(a.currentTime * 1000 - {START_MS}) < 180; }}",
+                        timeout=10_000,
+                    )
+                    arm_inputs(game, selected_notes())
                     assert game.locator("#chart-title").inner_text() == original_title
                     assert game.locator("#chart-details").inner_text() == original_difficulty
                     assert game.locator("#rate").input_value() == RATE
                     assert game.locator("#point-a").inner_text() == "A 00:11.2"
                     assert game.locator("#point-b").inner_text() == "B 00:13.0"
                     assert not game.locator("#loop-enabled").is_checked()
-                    game.wait_for_function(
-                        f"() => {{ const a = document.querySelector('#chart-audio'); return !a.paused && !a.muted && Math.abs(a.currentTime * 1000 - {START_MS}) < 180; }}",
-                        timeout=10_000,
-                    )
                     game.evaluate("() => window.replaySmokeInputs")
                     wait_round(game, 1)
                     expect(game.locator("#return-library")).to_be_visible()
