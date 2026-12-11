@@ -153,7 +153,7 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
             raise ValueError("请求正文必须为 1 字节至 128 KB")
         body = json.loads(self.rfile.read(length))
         if not isinstance(body, dict):
-            raise ValueError("request body must be a JSON object")
+            raise ValueError("请求正文必须是 JSON 对象")
         return body
 
     def _source_file(self, raw_path: str) -> Path | None:
@@ -188,11 +188,11 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
 
     def _convert_sm_chart(self, source: Path, chart_index: int | None) -> bytes:
         if chart_index is None:
-            raise ValueError("selected StepMania chart is missing its difficulty index")
+            raise ValueError("未提供所选 StepMania 谱面的难度编号")
         text = source.read_text(encoding="utf-8-sig")
         matches = list(SM_NOTES.finditer(text))
         if chart_index > len(matches):
-            raise ValueError("selected StepMania difficulty was not found; rescan this folder")
+            raise ValueError("找不到所选 StepMania 难度，请重新扫描此目录")
         selected = matches[chart_index - 1]
         selected_text = text[:matches[0].start()] + selected.group(0) + text[matches[-1].end():]
         with tempfile.TemporaryDirectory(prefix="maniaforge-song-library-", dir=REPO_ROOT) as temporary:
@@ -216,7 +216,7 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
         )
         if converted.returncode:
             lines = [line.strip() for line in converted.stderr.splitlines() if line.strip()]
-            detail = next((line.partition(":")[2].strip() for line in lines if line.startswith("mania-chart-converter:")), "chart conversion failed")
+            detail = next((line.partition(":")[2].strip() for line in lines if line.startswith("mania-chart-converter:")), "谱面转换失败")
             raise RuntimeError(detail)
         return converted.stdout.encode("utf-8")
 
@@ -296,11 +296,11 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
         if request.path in {"/api/audio", "/api/chart"}:
             source, chart_index = self._query_source()
             if source is None:
-                self._json(404, {"error": "source file is missing or outside the imported folders"})
+                self._json(404, {"error": "源文件不存在或不在已导入的目录中"})
                 return
             if request.path == "/api/chart":
                 if source.suffix.lower() not in {".osu", ".sm", ".json"}:
-                    self._json(415, {"error": "Ghost Race supports osu!mania, StepMania, and canonical JSON chart sources"})
+                    self._json(415, {"error": "Ghost Race 支持 osu!mania、StepMania 和标准 JSON 谱面文件"})
                     return
                 try:
                     if source.suffix.lower() == ".osu":
@@ -313,13 +313,13 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
                     self._json(404, {"error": str(error)})
                     return
                 except subprocess.TimeoutExpired:
-                    self._json(504, {"error": "chart conversion timed out"})
+                    self._json(504, {"error": "谱面转换超时"})
                     return
                 except RuntimeError as error:
                     self._json(422, {"error": str(error)})
                     return
                 if len(data) > MAX_CHART_BYTES:
-                    self._json(413, {"error": "chart is larger than the 16 MB player limit"})
+                    self._json(413, {"error": "谱面超过播放器的 16 MB 大小限制"})
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -579,7 +579,7 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
             if request_path == "/api/roots":
                 path = self._body().get("path")
                 if not isinstance(path, str) or not path.strip():
-                    raise ValueError("path is required")
+                    raise ValueError("必须提供目录路径")
                 snapshot = self.library_store.add_root(path.strip())
             elif request_path == "/api/lyrics":
                 body = self._body()
@@ -660,7 +660,7 @@ class SongLibraryHandler(SimpleHTTPRequestHandler):
                 return
             path = body.get("path")
             if not isinstance(path, str) or not path.strip():
-                raise ValueError("path is required")
+                raise ValueError("必须提供目录路径")
             snapshot = self.library_store.remove_root(path.strip())
         except (OSError, TypeError, ValueError) as error:
             self._json(400, {"error": str(error)})

@@ -548,19 +548,24 @@
   function applySnapshot(snapshot, message = '') {
     state.roots = Array.isArray(snapshot.roots) ? snapshot.roots : [];
     state.rows = Array.isArray(snapshot.rows) ? snapshot.rows : [];
-    renderRoots();
-    renderKeyFilter();
-    renderSongs();
-    renderPlaylists();
-    if (state.selected && !state.rows.some(row => sameChart(row, state.selected))) {
+    state.unavailablePlaylistCharts.clear();
+    const selected = state.selected && state.rows.find(row => sameChart(row, state.selected));
+    if (state.selected && !selected) {
       preview.stop(true);
       state.previewRow = null;
       state.selected = null;
       elements.details.hidden = true;
       elements.empty.hidden = false;
-    } else if (state.selected) {
-      state.selected = state.rows.find(row => sameChart(row, state.selected));
+    } else if (selected) {
+      state.selected = selected;
+    }
+    renderRoots();
+    renderKeyFilter();
+    renderSongs();
+    if (selected) {
       selectRow(state.selected);
+    } else {
+      renderPlaylists();
     }
     const missing = state.roots.filter(root => !root.exists).length;
     showStatus(message || (missing ? `${missing} 个目录不可用。重新连接或移动后请重新扫描。` : '曲库已更新。'));
