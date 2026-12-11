@@ -211,13 +211,13 @@
       const beat = 60 / TEMPO, total = WARMUP + MEASURED, startAt = context.currentTime + .4, targets = [], anchor = performanceAnchor();
       for (let i = 0; i < total; i++) { const at = startAt + i * beat; click(at, i % 4 === 0); if (i >= WARMUP) targets.push(contextToPerformance(at, anchor)); }
       session = { startAt, beatSeconds: beat, beatMs: beat * 1000, targets, slots: Array(MEASURED).fill(null), done: false, lastBeat: -1 };
-      el.start.disabled = true; el.phase.textContent = "预备拍"; el.status.textContent = "先听节奏"; el.detail.textContent = `0/${WARMUP} 个预备拍`; el.progress.firstElementChild.style.width = "0%";
+      el.start.disabled = true; el.phase.textContent = "预备拍"; el.status.textContent = "先听节奏"; el.detail.textContent = `0/${WARMUP} 个预备拍`; el.progress.style.width = "0%";
       render(); timer = setInterval(updateClock, 20);
     }
     function updateClock() {
       if (!session || session.done) return;
       const elapsed = context.currentTime - session.startAt, beatIndex = Math.floor(elapsed / session.beatSeconds), total = WARMUP + MEASURED;
-      const played = Math.max(0, Math.min(total, beatIndex)); el.progress.firstElementChild.style.width = `${played / total * 100}%`;
+      const played = Math.max(0, Math.min(total, beatIndex)); el.progress.style.width = `${played / total * 100}%`;
       if (beatIndex >= 0 && beatIndex !== session.lastBeat) { session.lastBeat = beatIndex; el.pulse.classList.add("active"); setTimeout(() => el.pulse.classList.remove("active"), 130); }
       if (beatIndex < WARMUP) { el.phase.textContent = "预备拍"; el.status.textContent = `预备拍 ${Math.max(0, beatIndex + 1)} / ${WARMUP}`; el.detail.textContent = "先听节拍，准备跟敲"; }
       else if (beatIndex < total) { el.phase.textContent = "敲击测量"; el.status.textContent = `测量拍 ${beatIndex - WARMUP + 1} / ${MEASURED}`; el.detail.textContent = `${currentErrors().length} / ${MEASURED} 次有效敲击`; }
@@ -234,7 +234,7 @@
     }
     function finishSession() {
       if (!session || session.done) return;
-      session.done = true; clearInterval(timer); stopScheduledClicks(); el.progress.firstElementChild.style.width = "100%"; el.phase.textContent = "已完成"; el.status.textContent = "本轮测量结束"; el.detail.textContent = "可应用建议、微调并保存"; el.start.disabled = false; el.start.textContent = "再试听一轮";
+      session.done = true; clearInterval(timer); stopScheduledClicks(); el.progress.style.width = "100%"; el.phase.textContent = "已完成"; el.status.textContent = "本轮测量结束"; el.detail.textContent = "可应用建议、微调并保存"; el.start.disabled = false; el.start.textContent = "再试听一轮";
       render();
       const stats = sessionStats();
       toast(stats ? `测量完成，建议偏移 ${format(stats.center)}` : `有效敲击不足 ${MIN_TAPS} 次，请重新校准`);
@@ -251,7 +251,7 @@
 
     document.addEventListener("keydown", recordTap, true);
     el.start.addEventListener("click", () => startSession().catch(error => toast(`无法播放节拍：${error.message}`)));
-    el.restart.addEventListener("click", () => { clearInterval(timer); if (context) stopScheduledClicks(); session = null; el.start.disabled = false; el.start.textContent = "试听并开始敲击"; el.phase.textContent = "待开始"; el.status.textContent = "准备好后开始试听"; el.detail.textContent = `100 BPM · 先听 ${WARMUP} 拍，再敲 ${MEASURED} 拍`; el.progress.firstElementChild.style.width = "0%"; render(); });
+    el.restart.addEventListener("click", () => { clearInterval(timer); if (context) stopScheduledClicks(); session = null; el.start.disabled = false; el.start.textContent = "试听并开始敲击"; el.phase.textContent = "待开始"; el.status.textContent = "准备好后开始试听"; el.detail.textContent = `100 BPM · 先听 ${WARMUP} 拍，再敲 ${MEASURED} 拍`; el.progress.style.width = "0%"; render(); });
     el.apply.addEventListener("click", () => { if (suggestion === null) return; el.draft.value = suggestion.toFixed(1); renderDraft(); toast(`已将建议 ${format(suggestion)} 填入待保存值`); });
     el.draft.addEventListener("input", renderDraft);
     el.save.addEventListener("click", saveDraft);
