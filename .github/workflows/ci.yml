@@ -44,3 +44,6 @@ jobs:
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/result_replay/smoke.py
         env:
           PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
+      - run: ${TMPDIR:-/tmp}/venv/bin/python tools/score_history/smoke.py
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers

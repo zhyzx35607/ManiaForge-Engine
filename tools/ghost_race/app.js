@@ -299,7 +299,7 @@
   function mount(doc) {
     const $ = id => doc.getElementById(id);
     const els = {
-      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), nudgeABack: $('nudge-a-back'), nudgeAForward: $('nudge-a-forward'), nudgeBBack: $('nudge-b-back'), nudgeBForward: $('nudge-b-forward'), clearClip: $('clear-clip'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retrySong: $('retry-song'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), returnLibrary: $('return-library'), audio: $('chart-audio'), audioRow: $('audio-row'), lyricsPanel: $('lyrics-panel'), lyricsVisible: $('lyrics-visible'), lyricsCurrent: $('lyrics-current'), lyricsNext: $('lyrics-next'), lyricsOffsetControls: $('lyrics-offset-controls'), lyricsOffset: $('lyrics-offset'), saveLyricsOffset: $('save-lyrics-offset')
+      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), nudgeABack: $('nudge-a-back'), nudgeAForward: $('nudge-a-forward'), nudgeBBack: $('nudge-b-back'), nudgeBForward: $('nudge-b-forward'), clearClip: $('clear-clip'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retrySong: $('retry-song'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), scoreHistoryLink: $('score-history-link'), returnLibrary: $('return-library'), audio: $('chart-audio'), audioRow: $('audio-row'), lyricsPanel: $('lyrics-panel'), lyricsVisible: $('lyrics-visible'), lyricsCurrent: $('lyrics-current'), lyricsNext: $('lyrics-next'), lyricsOffsetControls: $('lyrics-offset-controls'), lyricsOffset: $('lyrics-offset'), saveLyricsOffset: $('save-lyrics-offset')
     };
     if (!els.stage) return;
     const ctx = els.stage.getContext('2d');
@@ -355,6 +355,16 @@
       if (!els.returnLibrary) return;
       if (returnLibraryUrl) els.returnLibrary.href = returnLibraryUrl;
       els.returnLibrary.hidden = !show || !returnLibraryUrl || state.playlist.active;
+    }
+    function showScoreHistory(result = null) {
+      if (!els.scoreHistoryLink) return;
+      els.scoreHistoryLink.hidden = !result;
+      if (!result) return;
+      const params = new URLSearchParams({
+        song_id: result.song_id || result.chart?.title || result.chart_id,
+        difficulty: result.chart?.difficulty || ''
+      });
+      els.scoreHistoryLink.href = `/score-history/?${params}`;
     }
     function setStatus(message, kind = '') { els.ghostStatus.textContent = message; els.ghostStatus.className = `status ${kind}`; }
     function playlistApiUrl(path) {
@@ -736,6 +746,7 @@
       els.roundDelta.textContent = '准确率、漏键与最高连击变化会与上一轮对照。';
       els.retrySong.disabled = true;
       els.retryClip.disabled = true;
+      showScoreHistory();
       showLibraryReturn(false);
     }
     function renderTimeline() {
@@ -1084,6 +1095,7 @@
       beginRound();
     }
     function beginRound(withCountdown = true) {
+      showScoreHistory();
       showLibraryReturn(false);
       state.playerEvents = [];
       state.pressed.clear();
@@ -1155,6 +1167,7 @@
       const clipChart = selectedChartSlice();
       const songId = resolveLyricsSongId(state.playlist.currentItem?.song_id, root.location?.search);
       state.completedResult = resultCard(clipChart, eventsForClip(state.playerEvents), eventsForClip(state.ghost.events), rate(), undefined, state.timingOffsetMs, songId);
+      showScoreHistory();
       state.completedReplay = {
         chart: state.chart,
         ghost: state.ghost,
@@ -1193,8 +1206,14 @@
       els.retryClip.disabled = !hasRun;
       updateMetrics(); renderTimeline(); draw();
       if (root.fetch) {
-        root.fetch('/api/results', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ play: state.completedResult }) })
-          .then(response => { if (!response.ok) throw new Error('本地记录保存失败'); if (!state.practice.looping) notice('本轮完成，成绩已保存到本机记录。'); })
+        const completedResult = state.completedResult;
+        root.fetch('/api/results', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ play: completedResult }) })
+          .then(response => { if (!response.ok) throw new Error('本地记录保存失败'); return response.json(); })
+          .then(payload => {
+            if (state.completedResult !== completedResult || state.running) return;
+            showScoreHistory(payload?.play || completedResult);
+            if (!state.practice.looping) notice('本轮完成，成绩已保存到本机记录。');
+          })
           .catch(() => { if (!state.practice.looping) notice('本轮完成；本地记录不可用，仍可导出成绩卡。', true); });
       } else if (!state.practice.looping) {
         notice('本轮完成。可重练片段或导出成绩卡。');

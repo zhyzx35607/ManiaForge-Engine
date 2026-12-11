@@ -183,7 +183,10 @@ python3 tools/ghost_race/serve.py
 
 ```sh
 cargo build --release -p mania-cli
+cargo run -p mania-cli -- --help
 ```
+
+命令行帮助以简体中文列出谱面检查、难度分析、转换和批量扫描等命令；成绩历史命令可运行 `python3 -m tools.score_history.cli --help` 查看。
 
 运行 Rust 工作区和 MIDI 制谱检查：
 

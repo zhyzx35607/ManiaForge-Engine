@@ -10,6 +10,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from urllib.request import Request, urlopen
 
+from tools.personal_records.store import save_play as save_personal_record
 from tools.score_history.serve import ScoreHistoryHandler
 from tools.score_history.store import query_records, save_result
 
@@ -69,6 +70,31 @@ class ScoreHistoryTests(unittest.TestCase):
                     os.environ.pop("MANIAFORGE_SCORE_HISTORY_FILE", None)
                 else:
                     os.environ["MANIAFORGE_SCORE_HISTORY_FILE"] = previous
+
+    def test_library_song_id_survives_personal_records_rewrite(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = os.path.join(temporary, "scores.json")
+            result = play(2400, "2026-12-10T12:30:00Z")
+            result["song_id"] = "library-song-id"
+            save_result(result, path)
+
+            # The existing personal-records flow reads and rewrites the same file.
+            save_personal_record(play(1900, "2026-12-10T13:30:00Z"), path)
+
+            history = query_records(path=path, song_id="library-song-id", difficulty="Normal")
+            self.assertEqual([record["score"] for record in history["records"]], [2400])
+            self.assertEqual(history["best"]["song_id"], "library-song-id")
+
+    def test_song_id_filter_does_not_match_a_longer_id_with_same_prefix(self) -> None:
+        records = []
+        for song_id, score in (("library-17", 1000), ("library-170", 2000)):
+            result = play(score, "2026-12-10T12:30:00Z")
+            result["song_id"] = song_id
+            records.append(result)
+
+        matches = query_records(records, song_id="library-17")["records"]
+
+        self.assertEqual([record["song_id"] for record in matches], ["library-17"])
 
 
 if __name__ == "__main__":

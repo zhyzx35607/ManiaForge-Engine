@@ -119,12 +119,14 @@ def query_records(
     source = read_records(path) if records is None else [normalize_result(record) for record in records]
     start = _date_boundary(date_from)
     finish = _date_boundary(date_to, end=True)
-    song_filter = (song or song_id or "").casefold()
+    song_filter = (song or "").casefold()
     selected = []
     for record in source:
         chart = record["chart"]
         identity = record.get("song_id") or record["chart_id"]
         if chart_id and record["chart_id"] != chart_id:
+            continue
+        if song_id and identity != song_id:
             continue
         if song_filter and song_filter not in " ".join((identity, record["chart_id"], chart["title"], chart["artist"])).casefold():
             continue

@@ -11,6 +11,8 @@ use std::{env, fs};
 
 mod audio;
 
+const HELP: &str = "ManiaForge Engine 谱面工具\n\n用法：maniaforge <命令> [参数]\n\n命令：\n  inspect FILE.osu [--json]                         查看谱面摘要\n  sr FILE.osu                                      计算星级难度\n  pp FILE.osu                                      计算表现值\n  difficulty FILE.osu [--json] [--timing-aware]    分析谱面难度\n  difficulty --synthetic NAME [--json]            分析示例谱面\n  difficulty explain FILE.osu                     查看难度组成\n  difficulty compare FIRST.osu SECOND.osu          比较两张谱面\n  rating FILE.osu [--accuracy 比例]                计算表现评级\n  score --synthetic [--json]                       计算示例成绩\n  batch-scan [--json] FILE.osu...                  批量扫描谱面\n  audio FILE.wav [--json]                          分析音频\n  bench [物件数]                                   运行解析基准\n  generate GRID.json [--output FILE.osu]           从节拍网格生成谱面\n  convert FILE.osu [--drop-unsupported] [--output FILE.osu]\n                                                  转换谱面格式\n  arrange FILE.osu --preset gentle|easy --output FILE.osu\n                                                  调整谱面难度\n\n选项：\n  -h, --help                                       显示此帮助信息\n  --json                                           以 JSON 输出\n";
+
 #[derive(Serialize)]
 struct BatchResult<'a> {
     file: &'a str,
@@ -29,9 +31,13 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
+    if args.len() == 1 || args[1..].iter().any(|arg| arg == "-h" || arg == "--help") {
+        print!("{HELP}");
+        return Ok(());
+    }
     if args.get(1).map(String::as_str) == Some("score") {
         if args.get(2).map(String::as_str) != Some("--synthetic") || args.len() > 4 {
-            return Err("usage: maniaforge score --synthetic [--json]".into());
+            return Err("用法：maniaforge score --synthetic [--json]".into());
         }
         let input = mania_performance_rating::ScoreInput {
             schema_version: 1,
@@ -63,12 +69,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return maniaforge_difficulty_arranger::run(&args[2..]);
     }
     if args.len() < 3 {
-        return Err("usage: maniaforge score --synthetic | arrange FILE.osu --preset gentle|easy --output FILE.osu | difficulty FILE.osu [--json] | difficulty explain FILE.osu | difficulty compare FIRST.osu SECOND.osu | difficulty --synthetic NAME [--json] | inspect|sr|pp FILE.osu [--json] | batch-scan [--json] FILE.osu... | audio FILE.wav [--json] | bench [OBJECTS] | generate GRID.json [--output FILE.osu] | convert FILE.osu [--drop-unsupported] [--output FILE.osu]".into());
+        return Err("用法：maniaforge <命令> --help 查看命令说明".into());
     }
     if args[1] == "difficulty" {
         if args.get(2).map(String::as_str) == Some("explain") {
             if args.len() != 4 {
-                return Err("usage: maniaforge difficulty explain FILE.osu".into());
+                return Err("用法：maniaforge difficulty explain FILE.osu".into());
             }
             let report = analyze_events(
                 &event_chart(&read_chart(&args[3])?),
@@ -79,7 +85,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         if args.get(2).map(String::as_str) == Some("compare") {
             if args.len() != 5 {
-                return Err("usage: maniaforge difficulty compare FIRST.osu SECOND.osu".into());
+                return Err("用法：maniaforge difficulty compare FIRST.osu SECOND.osu".into());
             }
             let first = event_chart(&read_chart(&args[3])?);
             let second = event_chart(&read_chart(&args[4])?);
@@ -188,7 +194,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args[1] == "audio" {
         if args.len() != 3 && !(args.len() == 4 && args[3] == "--json") {
-            return Err("usage: maniaforge audio FILE.wav [--json]".into());
+            return Err("用法：maniaforge audio FILE.wav [--json]".into());
         }
         return audio::run(&args[2]);
     }

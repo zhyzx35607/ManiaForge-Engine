@@ -87,7 +87,7 @@ def normalize_play(raw: dict[str, Any]) -> dict[str, Any]:
     except ValueError as error:
         raise ValueError("成绩时间必须是 ISO 时间戳字符串") from error
     score_mode = str(raw.get("score_mode") or raw.get("scoring_mode") or SCORE_MODE)
-    return {
+    normalized = {
         "schema_version": 1,
         "chart_id": str(raw.get("chart_id") or _chart_id(normalized_chart)),
         "chart": normalized_chart,
@@ -99,6 +99,12 @@ def normalize_play(raw: dict[str, Any]) -> dict[str, Any]:
         "combo": combo,
         "played_at": played_at,
     }
+    # Score history and the practice library share this file. Keep its stable
+    # library identity when the practice-records view rewrites an existing play.
+    song_id = raw.get("song_id")
+    if song_id is not None and str(song_id).strip():
+        normalized["song_id"] = str(song_id).strip()
+    return normalized
 
 
 def read_records(path: str | Path | None = None) -> list[dict[str, Any]]:

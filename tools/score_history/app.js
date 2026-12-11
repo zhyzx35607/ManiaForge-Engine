@@ -116,6 +116,9 @@
       return Array.isArray(result) ? result : Array.isArray(result?.records) ? result.records : [];
     }
 
+    const initialQuery = new URLSearchParams(root.location?.search || '');
+    let initialFiltersPending = true;
+
     async function request(url) {
       const response = await root.fetch(url);
       const result = await response.json();
@@ -124,7 +127,7 @@
     }
 
     function fillSongs(source = catalogRecords) {
-      const selected = els.song.value;
+      const selected = initialFiltersPending ? initialQuery.get('song_id') || '' : els.song.value;
       const songs = new Map();
       for (const record of source) {
         const id = songId(record);
@@ -138,7 +141,7 @@
     }
 
     function fillDifficulties(source = catalogRecords) {
-      const selected = els.difficulty.value;
+      const selected = initialFiltersPending ? initialQuery.get('difficulty') || '' : els.difficulty.value;
       const matches = source.filter(record => !els.song.value || songId(record) === els.song.value);
       const difficulties = [...new Set(matches.map(record => String(record.difficulty || '未知难度')))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
       els.difficulty.replaceChildren(new Option('全部难度', ''));
@@ -221,6 +224,7 @@
         catalogRecords = historyRecords(result);
         fillSongs();
         fillDifficulties();
+        initialFiltersPending = false;
         await loadCurrent();
       } catch (error) {
         if (sequence !== loadSequence) return;
@@ -241,6 +245,10 @@
     }
     els.refresh.addEventListener('click', refresh);
     let catalogRecords = [];
+    for (const [key, control] of [['from', els.from], ['to', els.to]]) {
+      const value = initialQuery.get(key) || '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) control.value = value;
+    }
     refresh();
   }
 

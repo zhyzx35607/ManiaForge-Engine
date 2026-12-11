@@ -50,6 +50,11 @@
     return result;
   }
 
+  async function rescanLibrary() {
+    await request('/api/rescan', { method: 'POST' });
+    return request('/api/library');
+  }
+
   function parseLrc(text) {
     let sourceOffset = 0;
     for (const match of text.matchAll(/\[offset:([+-]?\d+)\]/gi)) sourceOffset = Number(match[1]);
@@ -339,9 +344,10 @@
       remove.setAttribute('aria-label', `从曲库移除 ${root.path}`);
       remove.addEventListener('click', async () => {
         try {
-          const snapshot = await request('/api/roots', {
+          await request('/api/roots', {
             method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: root.path })
           });
+          const snapshot = await request('/api/library');
           applySnapshot(snapshot, `已从曲库移除目录：${root.path}`);
         } catch (error) { showStatus(error.message, true); }
       });
@@ -574,7 +580,7 @@
   async function refresh(message = '') {
     elements.rescan.disabled = true;
     elements.rescan.textContent = '正在扫描…';
-    try { applySnapshot(await request('/api/rescan', { method: 'POST' }), message || '目录扫描完成。'); }
+    try { applySnapshot(await rescanLibrary(), message || '目录扫描完成。'); }
     catch (error) { showStatus(error.message, true); }
     finally { elements.rescan.disabled = false; elements.rescan.textContent = '重新扫描目录'; }
   }
@@ -630,7 +636,7 @@
     elements.playlistStatus.textContent = '正在检查歌单资源…';
     let failureMessage = '';
     try {
-      applySnapshot(await request('/api/rescan', { method: 'POST' }));
+      applySnapshot(await rescanLibrary());
       const current = selectedPlaylist();
       const items = Array.isArray(current?.items) ? current.items : [];
       const unavailable = items.filter(item => {
@@ -683,9 +689,10 @@
     const submit = elements.rootForm.querySelector('button[type="submit"]');
     submit.disabled = true;
     try {
-      applySnapshot(await request('/api/roots', {
+      await request('/api/roots', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path })
-      }), `已添加目录：${path}`);
+      });
+      applySnapshot(await request('/api/library'), `已添加目录：${path}`);
       elements.rootPath.value = '';
     } catch (error) { showStatus(error.message, true); }
     finally { submit.disabled = false; }
