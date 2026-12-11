@@ -23,6 +23,8 @@ python3 tools/song_library/serve.py
 - 命中歌曲数和谱面数会随条件变化。点“清空筛选”可清除搜索词和筛选条件，恢复曲库列表。
 - 筛选不会改变歌曲卡片中的谱面选择方式。展开目标歌曲后选择具体难度，详情面板会显示所选谱面并提供启动入口。
 
+例如，在首次启动索引的示例曲库中搜索 `Paper Satellites`，设置 OD 范围 `3–6`、键数 `4`，会命中 `Daybreak`（OD 3）和 `Afterglow`（OD 6）两张谱面；范围端点包含在内。选择其中一个难度即可启动游玩。
+
 ## 收藏和编排歌单
 
 - 点歌曲旁的收藏按钮即可收藏或取消收藏；打开收藏筛选后，列表只显示已收藏歌曲。
@@ -115,10 +117,18 @@ python3 tools/song_library/serve.py
    以上步骤也可在本地浏览器和键盘上手动体验。安装 Playwright 与 Chromium 后，运行以下命令执行隔离环境中的真实浏览器冒烟：
 
    ```sh
-   PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/song_library/smoke.py
+   python3 tools/song_library/smoke.py
    ```
 
    冒烟会验证收藏筛选、歌单创建和排序、缺失音频移除、实际载入并完成两首短曲、结算进度、手动下一首与退出、默认关闭自动续玩、取消倒计时及倒计时续播，并重启服务确认收藏、歌单顺序和续玩设置已恢复。首次运行前的 Playwright 与 Chromium 安装步骤见仓库根目录 README。
+
+   单独验证搜索、组合筛选、清空筛选和启动游玩时，可运行精简的真实曲库冒烟：
+
+   ```sh
+   python3 tools/song_library/smoke_search.py
+   ```
+
+   该检查使用仓库中的 Loop Study 和 Paper Satellites 示例曲库，搜索 Paper Satellites 后组合 OD `3–6` 与 `4` 键筛选，核对 Daybreak 和 Afterglow 两张谱面；清空条件后选择 Daybreak 并在 Ghost Race 中启动。
 
 曲库不会复制已导入的谱面或音频，只在本地读取文件进行索引、预览和启动。仅导入你有权使用的曲谱与音乐；仓库示例之外的素材仍由使用者负责确认许可。
 
