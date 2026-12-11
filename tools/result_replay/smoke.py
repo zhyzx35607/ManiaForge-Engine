@@ -176,7 +176,7 @@ def run_smoke() -> None:
                     page = browser.new_page()
                     page.set_default_timeout(10_000)
                     page.on("pageerror", lambda error: page_errors.append(str(error)))
-                    page.goto(library_url, wait_until="networkidle")
+                    page.goto(library_url, wait_until="domcontentloaded")
                     expect(page.get_by_role("button", name="选择 Four Lanes，4 键")).to_be_visible()
                     page.get_by_role("button", name="选择 Four Lanes，4 键").click()
                     with page.expect_popup() as popup:
@@ -184,7 +184,7 @@ def run_smoke() -> None:
                     game = popup.value
                     game.set_default_timeout(10_000)
                     game.on("pageerror", lambda error: page_errors.append(str(error)))
-                    game.wait_for_load_state("networkidle")
+                    game.wait_for_load_state("domcontentloaded")
                     game.wait_for_function("document.querySelector('#chart-title').textContent.endsWith('Loop Study')")
                     game.wait_for_function("document.querySelector('#chart-audio').readyState >= 4", timeout=10_000)
                     expect(game.locator("#chart-details")).to_contain_text("Four Lanes")
@@ -243,10 +243,10 @@ def run_smoke() -> None:
                     assert all(record["chart"]["difficulty"] == "Four Lanes" for record in records)
                     assert all(record["rate"] == float(RATE) for record in records)
                     assert records[0]["played_at"] != records[1]["played_at"]
-                    assert all(record["player"]["accuracy"] > 0 for record in records)
+                    assert all(record["accuracy"] > 0 for record in records)
 
                     game.locator("#return-library").click()
-                    game.wait_for_load_state("networkidle")
+                    game.wait_for_load_state("domcontentloaded")
                     expect(game.get_by_role("heading", name="Loop Study")).to_be_visible()
                     assert not page_errors, f"浏览器运行异常：{page_errors}"
                     browser.close()
