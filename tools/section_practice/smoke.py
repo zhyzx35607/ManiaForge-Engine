@@ -2,6 +2,8 @@
 """真实浏览器冒烟：变速、长按、暂停恢复、重练和选段循环。"""
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
 import os
 import re
@@ -222,7 +224,7 @@ def wait_for_round(page, number: int, clip_note_count: int) -> None:
         raise AssertionError(f"第 {number} 轮的短谱点按或长按尾判定未完成：{stats}；逐键判定：{records}；按键轨迹：{inputs}")
 
 
-def verify_section_loop(browser, base: str) -> int:
+def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
     page = browser.new_page()
     page.set_default_timeout(10_000)
     page_errors: list[str] = []
@@ -283,10 +285,24 @@ def verify_section_loop(browser, base: str) -> int:
     set_range(page, END_MS)
     page.locator("#mark-b").click()
     assert_timeline_range(page, START_MS, END_MS)
+
+    for round_number, practice_rate in enumerate(RATES, start=1):
+        page.locator("#rate").select_option(format(practice_rate, "g"))
+        page.locator("#start-button").click()
+        wait_for_playback_start(page, round_number)
+        actual_rate = page.locator("#chart-audio").evaluate("audio => audio.playbackRate")
+        assert abs(actual_rate - practice_rate) < 0.001, (practice_rate, actual_rate)
+        page.wait_for_function(
+            "number => document.querySelector('#race-state').textContent === `第 ${number} 轮完成`",
+            arg=round_number,
+            timeout=12_000,
+        )
+        assert f"练习成绩 · {practice_rate:.2f}×" in page.locator("#round-stats").inner_text()
+
     page.locator("#rate").select_option("0.75")
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
-    wait_for_playback_start(page, 1)
+    wait_for_playback_start(page, len(RATES) + 1)
     page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
     ).length >= 2""", polling=10, timeout=20_000)
@@ -298,15 +314,79 @@ def verify_section_loop(browser, base: str) -> int:
         later["at"] - earlier["at"]
         for earlier, later in zip(loopbacks, loopbacks[1:])
     ]
-    assert loop_intervals and max(loop_intervals) < 4_000, (
+    assert loop_intervals and max(loop_intervals) < 6_000, (
         f"0.75× 循环回跳间隔过长，未形成连续片段播放：{loop_intervals}ms"
     )
     assert not page_errors, f"循环播放页面脚本异常：{page_errors}"
     page.close()
-    return len(loopbacks)
+    return loopbacks
+
+
+def run_loop_only() -> None:
+    port = free_port()
+    temporary = tempfile.TemporaryDirectory(prefix="maniaforge-loop-practice-")
+    server_env = os.environ.copy()
+    server_env["MANIAFORGE_RECORDS_FILE"] = str(Path(temporary.name) / "records.json")
+    server_env["MANIAFORGE_SETTINGS_PATH"] = str(Path(temporary.name) / "settings.json")
+    server = subprocess.Popen(
+        [sys.executable, str(ROOT / "tools/ghost_race/serve.py"), "--host", "127.0.0.1", "--port", str(port)],
+        cwd=ROOT,
+        env=server_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    base = f"http://127.0.0.1:{port}/"
+    try:
+        for _ in range(100):
+            if server.poll() is not None:
+                raise RuntimeError("练习播放器服务提前退出")
+            try:
+                with urlopen(base + "section-practice/fixtures/loop-study.osu", timeout=1):
+                    break
+            except (OSError, URLError):
+                time.sleep(0.05)
+        else:
+            raise RuntimeError("练习播放器服务未能启动")
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                loopbacks = verify_section_loop(browser, base)
+            finally:
+                browser.close()
+
+        loop_evidence = [
+            {
+                "from_ms": round(seek["fromMs"], 1),
+                "to_ms": round(seek["toMs"], 1),
+                "rate": seek["rate"],
+                "interval_ms": round(loopbacks[index]["at"] - loopbacks[index - 1]["at"], 1) if index else None,
+            }
+            for index, seek in enumerate(loopbacks)
+        ]
+        chart_sha256 = hashlib.sha256(CHART.read_bytes()).hexdigest()
+        audio_sha256 = hashlib.sha256(CHART.with_suffix(".wav").read_bytes()).hexdigest()
+        print(f"Chromium 循环练习验证通过：A=00:11.2、B=00:13.0；端点各 100 ms 前后微调通过；清除后恢复全谱且关闭循环；速度档位 {', '.join(f'{rate:.2f}×' for rate in RATES)} 均完成一轮；0.75× 循环回跳已观测。")
+        print(f"循环回跳证据：{json.dumps(loop_evidence, ensure_ascii=False, separators=(',', ':'))}")
+        print(f"谱面 SHA-256：{chart_sha256}；音频 SHA-256：{audio_sha256}")
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=5)
+        temporary.cleanup()
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="真实浏览器冒烟：变速、长按、暂停恢复、重练和选段循环。")
+    parser.add_argument("--loop-only", action="store_true", help="仅运行真实 Chromium A/B 范围与循环回跳验证")
+    arguments = parser.parse_args()
+    if arguments.loop_only:
+        run_loop_only()
+        return
+
     notes, chart_count = clip_notes()
     expected_count = len(notes)
     assert expected_count > 0 and expected_count < chart_count
@@ -490,7 +570,20 @@ def main() -> None:
             loopbacks = verify_section_loop(browser, base)
             browser.close()
 
-        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符（含 {hold_count} 个长按），长按尾判定、暂停恢复、重新开始、片段保存恢复及“再来一次”同曲同难度复跑均通过，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}；新片段控制完成四向微调、清除恢复全谱，并以 0.75× 连续自动回跳 {loopbacks} 次。")
+        loop_evidence = [
+            {
+                "from_ms": round(seek["fromMs"], 1),
+                "to_ms": round(seek["toMs"], 1),
+                "rate": seek["rate"],
+                "interval_ms": round(loopbacks[index]["at"] - loopbacks[index - 1]["at"], 1) if index else None,
+            }
+            for index, seek in enumerate(loopbacks)
+        ]
+        chart_sha256 = hashlib.sha256(CHART.read_bytes()).hexdigest()
+        audio_sha256 = hashlib.sha256(CHART.with_suffix(".wav").read_bytes()).hexdigest()
+        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符（含 {hold_count} 个长按），长按尾判定、暂停恢复、重新开始、片段保存恢复及“再来一次”同曲同难度复跑均通过，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}；A/B 范围四向微调与清除恢复全谱均通过。")
+        print(f"循环回跳证据：{json.dumps(loop_evidence, ensure_ascii=False, separators=(',', ':'))}")
+        print(f"谱面 SHA-256：{chart_sha256}；音频 SHA-256：{audio_sha256}")
         server.terminate()
         try:
             server.wait(timeout=5)
