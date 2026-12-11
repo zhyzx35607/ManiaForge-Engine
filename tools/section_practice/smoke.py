@@ -24,7 +24,7 @@ KEYS = "sdkl"
 RATES = (0.5, 0.75, 0.9, 1.0)
 START_MS = 11_250
 END_MS = 13_000
-INPUT_LEAD_MS = 70
+INPUT_LEAD_MS = 110
 
 
 def free_port() -> int:
@@ -72,19 +72,59 @@ def assert_timeline_range(page, start_ms: int, end_ms: int) -> None:
 
 
 def wait_for_playback_start(page, number: int) -> None:
-    page.wait_for_function(
-        "number => document.querySelector('#race-state').textContent === `第 ${number} 轮练习中`",
-        arg=number,
-        timeout=10_000,
-    )
-    page.wait_for_function(
-        "start => { const audio = document.querySelector('#chart-audio'); "
-        "return !audio.paused && !audio.muted && !audio.seeking "
-        "&& Math.abs(audio.currentTime * 1000 - start) < 180; }",
-        arg=START_MS,
-        polling=5,
-        timeout=10_000,
-    )
+    try:
+        page.wait_for_function(
+            "number => document.querySelector('#race-state').textContent === `第 ${number} 轮练习中`",
+            arg=number,
+            timeout=10_000,
+        )
+    except Exception as error:
+        diagnostic = page.evaluate("""() => {
+            const audio = document.querySelector('#chart-audio');
+            return {
+                round: document.querySelector('#round-number')?.textContent,
+                raceState: document.querySelector('#race-state')?.textContent,
+                notice: document.querySelector('#notice')?.textContent,
+                startDisabled: document.querySelector('#start-button')?.disabled,
+                rateDisabled: document.querySelector('#rate')?.disabled,
+                audio: {
+                    currentTime: audio.currentTime,
+                    paused: audio.paused,
+                    muted: audio.muted,
+                    seeking: audio.seeking,
+                    readyState: audio.readyState,
+                    playbackRate: audio.playbackRate,
+                },
+            };
+        }""")
+        raise AssertionError(f"第 {number} 轮未进入练习状态：{diagnostic}") from error
+    try:
+        page.wait_for_function(
+            "start => { const audio = document.querySelector('#chart-audio'); "
+            "return !audio.paused && !audio.muted && !audio.seeking "
+            "&& Math.abs(audio.currentTime * 1000 - start) < 180; }",
+            arg=START_MS,
+            polling=5,
+            timeout=10_000,
+        )
+    except Exception as error:
+        diagnostic = page.evaluate("""() => {
+            const audio = document.querySelector('#chart-audio');
+            return {
+                round: document.querySelector('#round-number')?.textContent,
+                raceState: document.querySelector('#race-state')?.textContent,
+                notice: document.querySelector('#notice')?.textContent,
+                audio: {
+                    currentTime: audio.currentTime,
+                    paused: audio.paused,
+                    muted: audio.muted,
+                    seeking: audio.seeking,
+                    readyState: audio.readyState,
+                    playbackRate: audio.playbackRate,
+                },
+            };
+        }""")
+        raise AssertionError(f"第 {number} 轮音频未从片段起点播放：{diagnostic}") from error
 
 
 def arm_clip_inputs(page, notes: list[tuple[int, int, int]]) -> None:
@@ -244,7 +284,7 @@ def verify_section_loop(browser, base: str) -> int:
     page.locator("#mark-b").click()
     assert_timeline_range(page, START_MS, END_MS)
     page.locator("#rate").select_option("0.75")
-    page.locator("#loop-enabled").check()
+    page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
     wait_for_playback_start(page, 1)
     page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
@@ -399,7 +439,7 @@ def main() -> None:
             assert page.locator("#retry-song").evaluate("button => !button.disabled"), "结算后没有启用“再来一次”入口"
 
             page.locator("#retry-song").click()
-            round_number += 1
+            round_number = 1
             assert page.locator("#chart-title").inner_text() == finished_song
             assert page.locator("#chart-details").inner_text() == finished_difficulty
             assert float(page.locator("#rate").input_value()) == finished_rate
@@ -412,13 +452,14 @@ def main() -> None:
             assert page.locator("#retry-song").evaluate("button => !button.disabled"), "重玩后没有正常出现第二次结算"
             assert page.locator("#export-json").evaluate("button => !button.disabled"), "重玩结算没有生成可导出的成绩"
 
+            expected_record_count = len(RATES) + 1
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
-                if records_path.exists() and len(json.loads(records_path.read_text(encoding="utf-8"))) == round_number - 1:
+                if records_path.exists() and len(json.loads(records_path.read_text(encoding="utf-8"))) == expected_record_count:
                     break
                 time.sleep(0.02)
             records = json.loads(records_path.read_text(encoding="utf-8"))
-            assert len(records) == round_number - 1, f"本地记录轮数错误：{len(records)}"
+            assert len(records) == expected_record_count, f"本地记录轮数错误：{len(records)}"
             assert all(record.get("practice") is True for record in records), "练习成绩缺少隔离标记"
             assert {record["rate"] for record in records} == set(RATES)
             replay_record = records[-1]
