@@ -161,6 +161,7 @@ def run_smoke() -> None:
 
                     page.locator("#clear-filters").click()
                     page.get_by_role("button", name="收藏 Paper Satellites").click()
+                    expect(page.get_by_role("button", name="取消收藏 Paper Satellites")).to_be_visible()
                     page.locator("#favorite-filter").select_option("favorites")
                     expect(cards).to_have_count(1)
                     expect(cards.locator("h3", has_text="Paper Satellites")).to_be_visible()
@@ -199,6 +200,10 @@ def run_smoke() -> None:
                     page.locator("#playlist-items li").nth(1).get_by_role("button", name="将第 2 项上移").click()
                     assert_playlist_order(page, ("Paper Satellites", "Loop Study"))
 
+                    page.locator("#playlist-rename").fill("Practice setlist")
+                    page.locator("#playlist-rename-button").click()
+                    expect(page.locator("#playlist-select option")).to_have_text("Practice setlist")
+
                     stop_server(process)
                     process = start_server(
                         SERVER,
@@ -210,11 +215,98 @@ def run_smoke() -> None:
                     )
                     page.reload(wait_until="networkidle")
                     expect(cards).to_have_count(2)
-                    expect(page.locator("#playlist-select option")).to_have_text("Timing review")
+                    expect(page.locator("#playlist-select option")).to_have_text("Practice setlist")
                     assert_playlist_order(page, ("Paper Satellites", "Loop Study"))
                     page.locator("#favorite-filter").select_option("favorites")
                     expect(cards).to_have_count(1)
                     expect(page.get_by_role("heading", name="Paper Satellites")).to_be_visible()
+
+                    # Exercise an ordinary playlist removal separately from the missing-audio removal above.
+                    page.locator("#playlist-items li").nth(0).get_by_role("button", name="移除").click()
+                    expect(page.locator("#playlist-items li")).to_have_count(1)
+                    expect(page.locator("#playlist-items li").first).to_contain_text("Loop Study")
+
+                    page.locator("#playlist-items li").first.get_by_role("button", name="移除").click()
+                    expect(page.locator("#playlist-items li")).to_have_count(0)
+                    page.locator("#favorite-filter").select_option("all")
+                    page.get_by_role("button", name="选择 Daybreak，4 键").click()
+                    page.locator("#playlist-add-button").click()
+                    page.get_by_role("button", name="选择 Four Lanes，4 键").click()
+                    page.locator("#playlist-add-button").click()
+                    page.get_by_role("button", name="选择 Afterglow，4 键").click()
+                    page.locator("#playlist-add-button").click()
+                    page.locator("#playlist-items li").nth(2).get_by_role("button", name="将第 3 项上移").click()
+                    assert_playlist_order(page, ("Paper Satellites", "Paper Satellites", "Loop Study"))
+                    expect(page.locator("#playlist-items li").nth(0)).to_contain_text("Daybreak")
+                    expect(page.locator("#playlist-items li").nth(1)).to_contain_text("Afterglow")
+
+                    # Starting a playlist must load and start its real chart in the player popup.
+                    with page.expect_popup() as playlist_popup:
+                        page.locator("#playlist-start-button").click()
+                    game = playlist_popup.value
+                    game.wait_for_load_state("domcontentloaded")
+                    expect(game.locator(".playlist-round-result")).to_be_visible(timeout=15000)
+                    expect(game.locator(".playlist-round-result p").first).to_contain_text("歌单进度 1 / 3 · Paper Satellites · Daybreak")
+                    expect(game.locator(".playlist-auto-advance input")).not_to_be_checked()
+                    expect(game.locator("#chart-title")).to_contain_text("Paper Satellites")
+                    expect(game.locator("#chart-details")).to_contain_text("Daybreak")
+                    expect(game.locator("#pause-button")).to_be_enabled(timeout=15000)
+
+                    # Let the 8-note chart play to its real settlement; the default-off setting must hold there.
+                    expect(game.locator("#race-state")).to_have_text("第 1 轮完成", timeout=30000)
+                    next_song = game.get_by_role("button", name="播放下一首")
+                    expect(next_song).to_be_enabled()
+                    expect(game.locator(".playlist-round-result p").nth(1)).to_contain_text("自动续玩已关闭")
+                    game.wait_for_timeout(5500)
+                    expect(game.locator(".playlist-round-result p").first).to_contain_text("歌单进度 1 / 3")
+                    next_song.click()
+
+                    # Manual next loads and autostarts the next difficulty, which also settles naturally.
+                    expect(game.locator(".playlist-round-result p").first).to_contain_text("歌单进度 2 / 3 · Paper Satellites · Afterglow", timeout=15000)
+                    expect(game.locator("#chart-details")).to_contain_text("Afterglow")
+                    expect(game.locator("#race-state")).to_contain_text("第 2 轮", timeout=10000)
+                    expect(game.locator("#race-state")).to_have_text("第 2 轮完成", timeout=30000)
+                    expect(game.get_by_role("button", name="播放下一首")).to_be_enabled()
+
+                    # Opting in starts a five-second countdown and advances to the final playlist item.
+                    auto_advance = game.locator(".playlist-auto-advance input")
+                    auto_advance.check()
+                    expect(game.locator(".playlist-round-result p").nth(1)).to_contain_text("自动续玩将在 5 秒后开始")
+                    game.get_by_role("button", name="取消倒计时").click()
+                    expect(game.locator(".playlist-round-result p").nth(1)).to_contain_text("倒计时已取消")
+                    game.wait_for_timeout(5500)
+                    expect(game.locator(".playlist-round-result p").first).to_contain_text("歌单进度 2 / 3")
+                    auto_advance.uncheck()
+                    expect(game.locator(".playlist-round-result p").nth(1)).to_contain_text("自动续玩已关闭")
+                    auto_advance.check()
+                    expect(game.locator(".playlist-round-result p").nth(1)).to_contain_text("自动续玩将在 5 秒后开始")
+                    expect(game.locator(".playlist-round-result p").first).to_contain_text("歌单进度 3 / 3 · Loop Study", timeout=15000)
+                    expect(game.locator("#chart-title")).to_contain_text("Loop Study")
+                    expect(game.locator("#race-state")).to_contain_text("第 3 轮", timeout=10000)
+
+                    game.get_by_role("button", name="退出歌单").click()
+                    expect(game).to_have_url(f"http://127.0.0.1:{port}/", timeout=15000)
+
+                    # Persisted auto-advance must survive a library service restart and a new playlist launch.
+                    stop_server(process)
+                    process = start_server(
+                        SERVER,
+                        port,
+                        environment,
+                        "--player-url",
+                        player_url,
+                        readiness_path="/api/library",
+                    )
+                    page.reload(wait_until="networkidle")
+                    with page.expect_popup() as restored_playlist_popup:
+                        page.locator("#playlist-start-button").click()
+                    restored_game = restored_playlist_popup.value
+                    restored_game.wait_for_load_state("domcontentloaded")
+                    expect(restored_game.locator(".playlist-round-result")).to_be_visible(timeout=15000)
+                    expect(restored_game.locator(".playlist-auto-advance input")).to_be_checked()
+                    expect(restored_game.locator("#chart-details")).to_contain_text("Daybreak")
+                    restored_game.get_by_role("button", name="退出歌单").click()
+                    expect(restored_game).to_have_url(f"http://127.0.0.1:{port}/", timeout=15000)
                 finally:
                     browser.close()
         finally:
