@@ -592,11 +592,11 @@
     const url = new URL(state.playerUrl);
     url.searchParams.set('song_id', row.song_id);
     if (row.audio_exists && row.audio_path) url.searchParams.set('audio', sourceUrl('/api/audio', row.audio_path));
+    url.searchParams.set('library_url', window.location.origin);
     if (playlistId) {
       url.searchParams.set('playlist_id', playlistId);
       url.searchParams.set('playlist_index', '0');
       url.searchParams.set('autostart', '1');
-      url.searchParams.set('library_url', window.location.origin);
     }
     return `${url.toString()}#osu=${encodeChart(playerText)}`;
   }
@@ -863,6 +863,7 @@
     state.previewRow = null;
     const url = new URL(state.playerUrl);
     url.searchParams.set('song_id', state.selected.song_id);
+    url.searchParams.set('library_url', window.location.origin);
     if (state.selected.audio_exists && state.selected.audio_path) {
       url.searchParams.set('audio', sourceUrl('/api/audio', state.selected.audio_path));
     }

@@ -299,7 +299,7 @@
   function mount(doc) {
     const $ = id => doc.getElementById(id);
     const els = {
-      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), nudgeABack: $('nudge-a-back'), nudgeAForward: $('nudge-a-forward'), nudgeBBack: $('nudge-b-back'), nudgeBForward: $('nudge-b-forward'), clearClip: $('clear-clip'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retrySong: $('retry-song'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), audio: $('chart-audio'), audioRow: $('audio-row'), lyricsPanel: $('lyrics-panel'), lyricsVisible: $('lyrics-visible'), lyricsCurrent: $('lyrics-current'), lyricsNext: $('lyrics-next'), lyricsOffsetControls: $('lyrics-offset-controls'), lyricsOffset: $('lyrics-offset'), saveLyricsOffset: $('save-lyrics-offset')
+      chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), nudgeABack: $('nudge-a-back'), nudgeAForward: $('nudge-a-forward'), nudgeBBack: $('nudge-b-back'), nudgeBForward: $('nudge-b-forward'), clearClip: $('clear-clip'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retrySong: $('retry-song'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), returnLibrary: $('return-library'), audio: $('chart-audio'), audioRow: $('audio-row'), lyricsPanel: $('lyrics-panel'), lyricsVisible: $('lyrics-visible'), lyricsCurrent: $('lyrics-current'), lyricsNext: $('lyrics-next'), lyricsOffsetControls: $('lyrics-offset-controls'), lyricsOffset: $('lyrics-offset'), saveLyricsOffset: $('save-lyrics-offset')
     };
     if (!els.stage) return;
     const ctx = els.stage.getContext('2d');
@@ -308,6 +308,14 @@
     const playlistParams = new URLSearchParams(root.location?.search || '');
     const playlistId = playlistParams.get('playlist_id') || '';
     const playlistIndex = Number(playlistParams.get('playlist_index'));
+    let returnLibraryUrl = '';
+    const libraryUrlParam = playlistParams.get('library_url') || '';
+    if (libraryUrlParam) {
+      try {
+        const library = new URL(libraryUrlParam, root.location?.href || 'http://localhost/');
+        if (['http:', 'https:'].includes(library.protocol)) returnLibraryUrl = library.href;
+      } catch (_) {}
+    }
     const playlist = {
       active: Boolean(playlistId), id: playlistId, index: Number.isInteger(playlistIndex) && playlistIndex >= 0 ? playlistIndex : 0,
       libraryUrl: playlistParams.get('library_url') || '', items: [], rows: [], currentItem: null,
@@ -343,6 +351,11 @@
     doc.getElementById('round-result')?.appendChild(playlistPanel);
 
     function notice(message = '', isError = false) { els.notice.textContent = message; els.notice.style.color = isError ? 'var(--red)' : 'var(--amber)'; }
+    function showLibraryReturn(show) {
+      if (!els.returnLibrary) return;
+      if (returnLibraryUrl) els.returnLibrary.href = returnLibraryUrl;
+      els.returnLibrary.hidden = !show || !returnLibraryUrl || state.playlist.active;
+    }
     function setStatus(message, kind = '') { els.ghostStatus.textContent = message; els.ghostStatus.className = `status ${kind}`; }
     function playlistApiUrl(path) {
       const library = new URL(state.playlist.libraryUrl, root.location?.href || 'http://localhost/');
@@ -723,6 +736,7 @@
       els.roundDelta.textContent = '准确率、漏键与最高连击变化会与上一轮对照。';
       els.retrySong.disabled = true;
       els.retryClip.disabled = true;
+      showLibraryReturn(false);
     }
     function renderTimeline() {
       if (!state.chart || !els.timeline) return;
@@ -1070,6 +1084,7 @@
       beginRound();
     }
     function beginRound(withCountdown = true) {
+      showLibraryReturn(false);
       state.playerEvents = [];
       state.pressed.clear();
       state.completedResult = null;
@@ -1136,6 +1151,7 @@
       state.practice.current = { ...summary, round: state.practice.round };
       state.practice.previous = summary;
       renderRoundResult(state.practice.current);
+      showLibraryReturn(true);
       const clipChart = selectedChartSlice();
       const songId = resolveLyricsSongId(state.playlist.currentItem?.song_id, root.location?.search);
       state.completedResult = resultCard(clipChart, eventsForClip(state.playerEvents), eventsForClip(state.ghost.events), rate(), undefined, state.timingOffsetMs, songId);
