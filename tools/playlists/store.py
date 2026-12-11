@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import threading
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 def _default_path() -> Path:
@@ -24,6 +26,36 @@ class PlaylistStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path).expanduser() if path is not None else _default_path()
         self._lock = threading.RLock()
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """Serialize state changes across both threads and processes."""
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path = self.path.with_name(self.path.name + ".lock")
+            with lock_path.open("a+b") as lock_file:
+                if os.name == "nt":
+                    import msvcrt
+
+                    lock_file.seek(0, os.SEEK_END)
+                    if lock_file.tell() == 0:
+                        lock_file.write(b"\0")
+                        lock_file.flush()
+                    lock_file.seek(0)
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+                    try:
+                        yield
+                    finally:
+                        lock_file.seek(0)
+                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                    try:
+                        yield
+                    finally:
+                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
     def _read(self) -> dict[str, Any]:
         if not self.path.is_file():
@@ -76,12 +108,22 @@ class PlaylistStore:
 
     def _write(self, value: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(self.path.name + ".tmp")
+        temporary: Path | None = None
         try:
-            temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                prefix=f".{self.path.name}.",
+                suffix=".tmp",
+                dir=self.path.parent,
+                delete=False,
+            ) as output:
+                temporary = Path(output.name)
+                output.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
             temporary.replace(self.path)
         finally:
-            temporary.unlink(missing_ok=True)
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def snapshot(self) -> dict[str, Any]:
         """返回收藏、歌单与自动续玩设置的副本。"""
@@ -105,7 +147,7 @@ class PlaylistStore:
             raise ValueError("歌曲编号不能为空")
         if not isinstance(favorite, bool):
             raise ValueError("收藏状态必须是布尔值")
-        with self._lock:
+        with self._transaction():
             value = self._read()
             favorites = value["favorites"]
             if favorite and song_id not in favorites:
@@ -121,7 +163,7 @@ class PlaylistStore:
         """切换收藏状态并返回切换后的状态。"""
         if not isinstance(song_id, str) or not song_id.strip():
             raise ValueError("歌曲编号不能为空")
-        with self._lock:
+        with self._transaction():
             value = self._read()
             favorites = value["favorites"]
             if song_id in favorites:
@@ -136,7 +178,7 @@ class PlaylistStore:
     def create_playlist(self, name: str) -> dict[str, Any]:
         name = self._name(name)
         playlist = {"id": uuid.uuid4().hex, "name": name, "items": []}
-        with self._lock:
+        with self._transaction():
             value = self._read()
             value["playlists"].append(playlist)
             self._write(value)
@@ -144,7 +186,7 @@ class PlaylistStore:
 
     def rename_playlist(self, playlist_id: str, name: str) -> dict[str, Any]:
         name = self._name(name)
-        with self._lock:
+        with self._transaction():
             value = self._read()
             playlist = self._find(value, playlist_id)
             playlist["name"] = name
@@ -173,7 +215,7 @@ class PlaylistStore:
         }
         if not stored["song_id"] or not stored["chart_path"] or not stored["difficulty"]:
             raise ValueError("歌曲编号、谱面路径和难度不能为空")
-        with self._lock:
+        with self._transaction():
             value = self._read()
             playlist = self._find(value, playlist_id)
             if not any(
@@ -191,7 +233,7 @@ class PlaylistStore:
         ):
             raise ValueError("谱面序号必须是正整数或空值")
         path = str(Path(chart_path).expanduser())
-        with self._lock:
+        with self._transaction():
             value = self._read()
             playlist = self._find(value, playlist_id)
             remaining = [
@@ -205,7 +247,7 @@ class PlaylistStore:
             return {**playlist, "items": [dict(row) for row in playlist["items"]]}
 
     def move_item(self, playlist_id: str, from_index: int, to_index: int) -> dict[str, Any]:
-        with self._lock:
+        with self._transaction():
             value = self._read()
             playlist = self._find(value, playlist_id)
             items = playlist["items"]
@@ -219,7 +261,7 @@ class PlaylistStore:
     def set_auto_advance(self, enabled: bool) -> bool:
         if not isinstance(enabled, bool):
             raise ValueError("自动续玩选项必须是布尔值")
-        with self._lock:
+        with self._transaction():
             value = self._read()
             if value["auto_advance"] != enabled:
                 value["auto_advance"] = enabled

@@ -1,11 +1,20 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import tempfile
 import unittest
 from pathlib import Path
 
 from tools.playlists import PlaylistStore
+
+
+def _create_playlists_concurrently(path: str, worker: int, start: multiprocessing.synchronize.Event) -> None:
+    if not start.wait(timeout=20):
+        raise TimeoutError("concurrent playlist test was not started")
+    store = PlaylistStore(path)
+    for index in range(12):
+        store.create_playlist(f"worker-{worker}-{index}")
 
 
 class PlaylistStoreTests(unittest.TestCase):
@@ -43,6 +52,37 @@ class PlaylistStoreTests(unittest.TestCase):
             self.assertEqual([item["difficulty"] for item in saved["playlists"][0]["items"]], ["Insane", "Hard"])
             self.assertEqual([item["chart_path"] for item in saved["playlists"][0]["items"]], ["/charts/b.osu", "/charts/a.osu"])
             self.assertEqual([item["audio_path"] for item in saved["playlists"][0]["items"]], ["/audio/b.wav", "/audio/a.wav"])
+
+    def test_concurrent_processes_preserve_all_playlist_updates(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "playlists.json")
+            context = multiprocessing.get_context("spawn")
+            start = context.Event()
+            processes = [
+                context.Process(target=_create_playlists_concurrently, args=(path, worker, start))
+                for worker in range(6)
+            ]
+            try:
+                for process in processes:
+                    process.start()
+                start.set()
+                for process in processes:
+                    process.join(timeout=30)
+            finally:
+                for process in processes:
+                    if process.is_alive():
+                        process.terminate()
+                    process.join()
+
+            self.assertEqual([process.exitcode for process in processes], [0] * len(processes))
+            saved = PlaylistStore(path).snapshot()["playlists"]
+            saved_names = {playlist["name"] for playlist in saved}
+            expected_names = {
+                f"worker-{worker}-{index}"
+                for worker in range(len(processes))
+                for index in range(12)
+            }
+            self.assertEqual(saved_names, expected_names)
 
     def test_item_removal_is_by_chart_and_missing_resources_are_reported(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

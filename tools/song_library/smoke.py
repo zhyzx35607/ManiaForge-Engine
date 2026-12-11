@@ -187,6 +187,8 @@ def run_smoke() -> None:
                         missing = page.locator("#playlist-missing")
                         expect(missing).to_be_visible()
                         expect(missing).to_contain_text("缺少音频文件")
+                        expect(missing).to_contain_text("启动前需要处理这些资源")
+                        expect(page.locator("#playlist-status")).to_contain_text("请移除对应项目后再开始")
                         expect(page.locator("#playlist-start-button")).to_be_disabled()
                         missing.get_by_role("button", name="从歌单移除").click()
                         expect(missing).to_be_hidden()
@@ -248,8 +250,8 @@ def run_smoke() -> None:
                     expect(game.locator(".playlist-round-result")).to_be_visible(timeout=15000)
                     expect(game.locator(".playlist-round-result p").first).to_contain_text("歌单进度 1 / 3 · Paper Satellites · Daybreak")
                     expect(game.locator(".playlist-auto-advance input")).not_to_be_checked()
-                    expect(game.locator("#chart-title")).to_contain_text("Paper Satellites")
-                    expect(game.locator("#chart-details")).to_contain_text("Daybreak")
+                    expect(game.locator("#chart-title")).to_have_text("Paper Satellites")
+                    expect(game.locator("#chart-details")).to_contain_text("Daybreak · 4K")
                     expect(game.locator("#pause-button")).to_be_enabled(timeout=15000)
 
                     # Let the 8-note chart play to its real settlement; the default-off setting must hold there.
@@ -263,9 +265,10 @@ def run_smoke() -> None:
 
                     # Manual next loads and autostarts the next difficulty, which also settles naturally.
                     expect(game.locator(".playlist-round-result p").first).to_contain_text("歌单进度 2 / 3 · Paper Satellites · Afterglow", timeout=15000)
-                    expect(game.locator("#chart-details")).to_contain_text("Afterglow")
-                    expect(game.locator("#race-state")).to_contain_text("第 2 轮", timeout=10000)
-                    expect(game.locator("#race-state")).to_have_text("第 2 轮完成", timeout=30000)
+                    expect(game.locator("#chart-title")).to_have_text("Paper Satellites")
+                    expect(game.locator("#chart-details")).to_contain_text("Afterglow · 4K")
+                    expect(game.locator("#race-state")).to_contain_text("第 1 轮", timeout=10000)
+                    expect(game.locator("#race-state")).to_have_text("第 1 轮完成", timeout=30000)
                     expect(game.get_by_role("button", name="播放下一首")).to_be_enabled()
 
                     # Opting in starts a five-second countdown and advances to the final playlist item.
@@ -281,8 +284,10 @@ def run_smoke() -> None:
                     auto_advance.check()
                     expect(game.locator(".playlist-round-result p").nth(1)).to_contain_text("自动续玩将在 5 秒后开始")
                     expect(game.locator(".playlist-round-result p").first).to_contain_text("歌单进度 3 / 3 · Loop Study", timeout=15000)
-                    expect(game.locator("#chart-title")).to_contain_text("Loop Study")
-                    expect(game.locator("#race-state")).to_contain_text("第 3 轮", timeout=10000)
+                    expect(game.locator("#chart-title")).to_have_text("Loop Study")
+                    expect(game.locator("#chart-details")).to_contain_text("Four Lanes · 4K")
+                    expect(game.locator("#race-state")).to_contain_text("第 1 轮", timeout=10000)
+                    expect(game.locator("#race-state")).to_have_text("第 1 轮完成", timeout=30000)
 
                     game.get_by_role("button", name="退出歌单").click()
                     expect(game).to_have_url(f"http://127.0.0.1:{port}/", timeout=15000)
@@ -304,7 +309,8 @@ def run_smoke() -> None:
                     restored_game.wait_for_load_state("domcontentloaded")
                     expect(restored_game.locator(".playlist-round-result")).to_be_visible(timeout=15000)
                     expect(restored_game.locator(".playlist-auto-advance input")).to_be_checked()
-                    expect(restored_game.locator("#chart-details")).to_contain_text("Daybreak")
+                    expect(restored_game.locator("#chart-title")).to_have_text("Paper Satellites")
+                    expect(restored_game.locator("#chart-details")).to_contain_text("Daybreak · 4K")
                     restored_game.get_by_role("button", name="退出歌单").click()
                     expect(restored_game).to_have_url(f"http://127.0.0.1:{port}/", timeout=15000)
                 finally:
