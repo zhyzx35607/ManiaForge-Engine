@@ -12,3 +12,7 @@ dist/
 .tmp-test-target/
 *.rlib
 *.rmeta
+
+# Browser profiles and downloaded browser/cache probes created by smoke runs.
+.runtime-input-calibration-chrome/
+.browser-cache/

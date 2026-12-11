@@ -38,7 +38,7 @@ function createCalibrationPage(baseUrl, { useOutputTimestamp = true, baseLatency
   function element(id) {
     if (!elements.has(id)) {
       elements.set(id, {
-        id, textContent: '', innerHTML: '', value: '', disabled: false,
+        id, textContent: '', innerHTML: '', value: '', disabled: false, style: {},
         firstElementChild: { style: {} }, listeners: new Map(),
         classList: { add() {}, remove() {} },
         addEventListener(name, handler) { this.listeners.set(name, handler); },
@@ -93,6 +93,12 @@ function createCalibrationPage(baseUrl, { useOutputTimestamp = true, baseLatency
     keydown: timeStamp => documentListeners.get('keydown')({
       code: 'Space', repeat: false, timeStamp, preventDefault() {},
     }),
+    async waitForClock() {
+      for (let attempt = 0; attempt < 20 && !clockTick; attempt++) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      assert.equal(typeof clockTick, 'function', `节拍会话注册时钟更新器；提示：${elements.get('toast')?.textContent || '无'}`);
+    },
     async settle() {
       while (!elements.get('savedOffset').textContent) {
         if (requests.length) await Promise.all(requests.splice(0));
@@ -141,7 +147,8 @@ async function main() {
     const playerResponse = await fetch(baseUrl);
     assert.equal(playerResponse.status, 200);
     const playerHtml = await playerResponse.text();
-    assert.match(playerHtml, /href="\/input-calibration\/">输入偏移校准/);
+    assert.match(playerHtml, /<section class="setup panel" aria-label="游戏设置">[\s\S]*?href="\/input-calibration\/">输入偏移校准[\s\S]*?<\/section>/,
+      '输入偏移校准从播放器的游戏设置区进入');
     const calibrationResponse = await fetch(new URL('/input-calibration/', baseUrl));
     assert.equal(calibrationResponse.status, 200, '播放器设置入口可打开校准页');
 
@@ -149,8 +156,7 @@ async function main() {
     await page.settle();
     assert.equal(page.elements.get('savedOffset').textContent, '+0.0 ms');
     await page.elements.get('start').listeners.get('click')();
-    await Promise.resolve();
-    await Promise.resolve();
+    await page.waitForClock();
 
     const audio = page.audio();
     const beatSeconds = 0.6;
@@ -213,7 +219,7 @@ async function main() {
     const fallbackPage = createCalibrationPage(baseUrl, { useOutputTimestamp: false, baseLatency: 0.03, outputLatency: 0.04 });
     await fallbackPage.settle();
     await fallbackPage.elements.get('start').listeners.get('click')();
-    await Promise.resolve();
+    await fallbackPage.waitForClock();
     const fallbackAudio = fallbackPage.audio();
     const outputDelay = fallbackAudio.baseLatency + fallbackAudio.outputLatency;
     for (let tap = 0; tap < 24; tap++) {
