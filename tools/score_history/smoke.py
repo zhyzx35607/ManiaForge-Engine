@@ -79,6 +79,7 @@ def launch_song(library, difficulty: str, errors: list[str]):
         input.dispatchEvent(new Event('input', {bubbles: true}));
         input.dispatchEvent(new Event('change', {bubbles: true}));
     }""")
+    assert game.locator("#timeline-position").input_value() == game.locator("#timeline-position").get_attribute("max")
     game.locator("#mark-b").click()
     expect(game.locator("#point-a")).to_have_text("A 00:00.0")
     return game

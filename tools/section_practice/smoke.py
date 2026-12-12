@@ -22,17 +22,37 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "tools/section_practice/fixtures/loop-study.osu"
+CHART_AUDIO = CHART.with_suffix(".wav")
 KEYS = "sdkl"
 RATES = (0.5, 0.75, 0.9, 1.0)
 START_MS = 11_250
 END_MS = 13_000
-INPUT_LEAD_MS = 110
+INPUT_LEAD_MS = 50
 
 
 def free_port() -> int:
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         return listener.getsockname()[1]
+
+
+def fixture_hashes() -> dict[str, str]:
+    return {
+        "chart": hashlib.sha256(CHART.read_bytes()).hexdigest(),
+        "audio": hashlib.sha256(CHART_AUDIO.read_bytes()).hexdigest(),
+    }
+
+
+def assert_fixtures_unchanged(expected: dict[str, str]) -> dict[str, str]:
+    actual = fixture_hashes()
+    assert actual == expected, f"练习改写了原始谱面或音频：运行前 {expected}，运行后 {actual}"
+    return actual
+
+
+def assert_rate_display(page, rate: float) -> None:
+    displayed = page.locator("#rate-output").evaluate("output => output.value || output.textContent.trim()")
+    expected = f"{rate:.2f}×"
+    assert displayed == expected, f"开始前速度展示错误：预期 {expected}，实际 {displayed}"
 
 
 def clip_notes() -> tuple[list[tuple[int, int, int]], int]:
@@ -338,6 +358,7 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
 
     for round_number, practice_rate in enumerate(RATES, start=1):
         page.locator("#rate").select_option(format(practice_rate, "g"))
+        assert_rate_display(page, practice_rate)
         page.locator("#start-button").click()
         wait_for_playback_start(page, round_number)
         actual_rate = page.locator("#chart-audio").evaluate("audio => audio.playbackRate")
@@ -350,6 +371,7 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
         assert f"练习成绩 · {practice_rate:.2f}×" in page.locator("#round-stats").inner_text()
 
     page.locator("#rate").select_option("0.75")
+    assert_rate_display(page, 0.75)
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
     wait_for_playback_start(page, len(RATES) + 1)
@@ -374,6 +396,7 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
 
 
 def run_loop_only() -> None:
+    original_fixture_hashes = fixture_hashes()
     port = free_port()
     temporary = tempfile.TemporaryDirectory(prefix="maniaforge-loop-practice-")
     server_env = os.environ.copy()
@@ -415,11 +438,10 @@ def run_loop_only() -> None:
             }
             for index, seek in enumerate(loopbacks)
         ]
-        chart_sha256 = hashlib.sha256(CHART.read_bytes()).hexdigest()
-        audio_sha256 = hashlib.sha256(CHART.with_suffix(".wav").read_bytes()).hexdigest()
+        unchanged_fixture_hashes = assert_fixtures_unchanged(original_fixture_hashes)
         print(f"Chromium 循环练习验证通过：A=00:11.2、B=00:13.0；端点各 100 ms 前后微调通过；清除后恢复全谱且关闭循环；速度档位 {', '.join(f'{rate:.2f}×' for rate in RATES)} 均完成一轮；0.75× 循环回跳已观测。")
         print(f"循环回跳证据：{json.dumps(loop_evidence, ensure_ascii=False, separators=(',', ':'))}")
-        print(f"谱面 SHA-256：{chart_sha256}；音频 SHA-256：{audio_sha256}")
+        print(f"原谱与音频 SHA-256（运行前后相同）：谱面 {unchanged_fixture_hashes['chart']}；音频 {unchanged_fixture_hashes['audio']}")
     finally:
         server.terminate()
         try:
@@ -438,6 +460,7 @@ def main() -> None:
         run_loop_only()
         return
 
+    original_fixture_hashes = fixture_hashes()
     notes, chart_count = clip_notes()
     expected_count = len(notes)
     assert expected_count > 0 and expected_count < chart_count
@@ -476,6 +499,27 @@ def main() -> None:
             page = browser.new_page()
             page.set_default_timeout(10_000)
             page.on("pageerror", lambda error: page_errors.append(str(error)))
+
+            seeded_standard_record: dict | None = None
+
+            def preserve_standard_record(route) -> None:
+                nonlocal seeded_standard_record
+                if seeded_standard_record is None:
+                    play = route.request.post_data_json["play"]
+                    seeded_standard_record = {
+                        **play,
+                        "practice": False,
+                        "rate": 1,
+                        "score_mode": "maniaforge-standard-v1",
+                        "player": {**play["player"], "score": 12345, "accuracy": 0.5, "combo": 1},
+                    }
+                    records_path.write_text(
+                        json.dumps([seeded_standard_record], ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
+                route.continue_()
+
+            page.route("**/api/results", preserve_standard_record)
             page.add_init_script("""
                 window.practiceKeyTrace = [];
                 document.addEventListener('keydown', event => {
@@ -514,6 +558,7 @@ def main() -> None:
             assert page.locator("#exit-loop").evaluate("button => button.disabled")
 
             round_number = 1
+            assert_rate_display(page, RATES[0])
             page.locator("#chart-audio").evaluate("""audio => {
                 window.pausedDuringAudioSeek = false;
                 audio.addEventListener('seeking', () => {
@@ -536,6 +581,7 @@ def main() -> None:
             page.locator("#restart-button").click()
             round_number += 1
             assert float(page.locator("#rate").input_value()) == RATES[0]
+            assert_rate_display(page, RATES[0])
             assert not page.locator("#loop-enabled").is_checked()
             wait_for_playback_start(page, round_number)
             verify_playback_clock(page, RATES[0])
@@ -552,6 +598,7 @@ def main() -> None:
 
             for next_rate in RATES[1:]:
                 page.locator("#rate").select_option(format(next_rate, "g"))
+                assert_rate_display(page, next_rate)
                 page.locator("#start-button").click()
                 round_number += 1
                 wait_for_playback_start(page, round_number)
@@ -585,7 +632,7 @@ def main() -> None:
             assert page.locator("#retry-song").evaluate("button => !button.disabled"), "重玩后没有正常出现第二次结算"
             assert page.locator("#export-json").evaluate("button => !button.disabled"), "重玩结算没有生成可导出的成绩"
 
-            expected_record_count = len(RATES) + 1
+            expected_record_count = len(RATES) + 2
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 if records_path.exists() and len(json.loads(records_path.read_text(encoding="utf-8"))) == expected_record_count:
@@ -593,9 +640,17 @@ def main() -> None:
                 time.sleep(0.02)
             records = json.loads(records_path.read_text(encoding="utf-8"))
             assert len(records) == expected_record_count, f"本地记录轮数错误：{len(records)}"
-            assert all(record.get("practice") is True for record in records), "练习成绩缺少隔离标记"
-            assert {record["rate"] for record in records} == set(RATES)
-            replay_record = records[-1]
+            practice_records = [record for record in records if record.get("practice") is True]
+            ordinary_records = [record for record in records if record.get("practice") is not True]
+            assert len(practice_records) == len(RATES) + 1, f"练习成绩轮数错误：{len(practice_records)}"
+            assert {record["rate"] for record in practice_records} == set(RATES)
+            assert len(ordinary_records) == 1, f"普通成绩未被保留：{len(ordinary_records)}"
+            ordinary_record = ordinary_records[0]
+            assert ordinary_record["practice"] is False
+            assert ordinary_record["score_mode"] == "maniaforge-standard-v1"
+            assert ordinary_record["score"] == 12345
+            assert ordinary_record["chart_id"] == practice_records[0]["chart_id"], "普通与练习成绩没有验证同一谱面隔离"
+            replay_record = practice_records[-1]
             assert replay_record["chart"]["title"] == "Loop Study"
             assert replay_record["chart"]["difficulty"] == "Four Lanes"
             assert replay_record["rate"] == finished_rate
@@ -623,6 +678,7 @@ def main() -> None:
             loopbacks = verify_section_loop(browser, base)
             browser.close()
 
+        unchanged_fixture_hashes = assert_fixtures_unchanged(original_fixture_hashes)
         loop_evidence = [
             {
                 "from_ms": round(seek["fromMs"], 1),
@@ -634,9 +690,9 @@ def main() -> None:
         ]
         chart_sha256 = hashlib.sha256(CHART.read_bytes()).hexdigest()
         audio_sha256 = hashlib.sha256(CHART.with_suffix(".wav").read_bytes()).hexdigest()
-        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符（含 {hold_count} 个长按），长按尾判定、暂停恢复、重新开始、片段保存恢复及“再来一次”同曲同难度复跑均通过，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}；A/B 范围四向微调与清除恢复全谱均通过。")
+        print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符（含 {hold_count} 个长按），开始前速度展示、长按尾判定、暂停恢复、重新开始、片段保存恢复及“再来一次”同曲同难度复跑均通过，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}；普通成绩与 {len(practice_records)} 条练习成绩按同谱面隔离保存；A/B 范围四向微调与清除恢复全谱均通过。")
         print(f"循环回跳证据：{json.dumps(loop_evidence, ensure_ascii=False, separators=(',', ':'))}")
-        print(f"谱面 SHA-256：{chart_sha256}；音频 SHA-256：{audio_sha256}")
+        print(f"原谱与音频 SHA-256（运行前后相同）：谱面 {unchanged_fixture_hashes['chart']}；音频 {unchanged_fixture_hashes['audio']}")
         server.terminate()
         try:
             server.wait(timeout=5)

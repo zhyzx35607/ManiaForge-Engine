@@ -1,0 +1,3 @@
+Loop Study 示例谱面与音频
+
+本目录中的 loop-study.osu 与 loop-study.wav 均为 ManiaForge contributors 原创，特此以 CC0 1.0 Universal 公共领域奉献方式发布。您可复制、修改、分发和演奏这些文件，无需署名。完整法律文本：https://creativecommons.org/publicdomain/zero/1.0/legalcode。
