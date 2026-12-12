@@ -60,6 +60,7 @@ class ScoreHistoryTests(unittest.TestCase):
                     summary = json.load(response)
                 self.assertEqual(payload["records"][0]["score"], 2400)
                 self.assertEqual(payload["records"][0]["song_id"], "library-song-id")
+                self.assertEqual(payload["records"][0]["chart"]["difficulty"], "Normal")
                 self.assertEqual(summary["best"]["score"], 2400)
                 self.assertEqual(summary["recent"]["played_at"], "2026-12-10T12:30:00Z")
             finally:
