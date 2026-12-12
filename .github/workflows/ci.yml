@@ -7,10 +7,19 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       TMPDIR: ${{ runner.temp }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Scan repository history for secrets
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -27,7 +36,7 @@ jobs:
       - run: node tools/judgement_analysis/analysis.test.cjs
       - run: node tools/ghost_race/tests/judgement-ledger.test.cjs
       - run: node tools/input_calibration/smoke.test.cjs
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.x'
       - run: python -m venv "${TMPDIR:-/tmp}/venv"
