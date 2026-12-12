@@ -31,15 +31,17 @@ def free_port() -> int:
 
 def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, chartTimeMs}) => new Promise(resolve => {
+        """({key, chartTimeMs}) => new Promise((resolve, reject) => {
           const timeline = document.querySelector('#timeline-position');
+          let timeout;
           function scheduleHit(frameTime) {
             const position = Number(timeline.value);
             if (position < chartTimeMs - 120) {
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            clearTimeout(timeout);
+            const event = new KeyboardEvent('keydown', { key, code: `Key${key.toUpperCase()}`, bubbles: true });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
@@ -48,6 +50,9 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
             document.dispatchEvent(event);
             resolve();
           }
+          timeout = setTimeout(() => reject(new Error(
+            `等待谱面时间 ${chartTimeMs} ms 超时：时间轴停在 ${timeline.value}/${timeline.max} ms，状态为 ${document.querySelector('#race-state').textContent}`
+          )), 15000);
           requestAnimationFrame(scheduleHit);
         })""",
         {"key": key, "chartTimeMs": chart_time_ms},
@@ -113,6 +118,9 @@ def main() -> None:
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
             assert not page.locator("#loop-enabled").is_checked()
+            page.locator("#timeline-position").evaluate("timeline => { timeline.step = '1'; timeline.value = timeline.max; timeline.dispatchEvent(new Event('input', { bubbles: true })); }")
+            page.locator("#mark-b").click()
+            assert page.locator("#point-b").inner_text() == "B 00:12.0"
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
@@ -144,12 +152,19 @@ def main() -> None:
             assert all(abs(record["error_ms"] + 15) <= 3 for record in (run["records"][0], run["records"][3])), run["records"]
             assert all(abs(record["error_ms"] - 45) <= 3 for record in (run["records"][1], run["records"][4])), run["records"]
 
-            page.locator("#judgement-analysis").click()
-            page.wait_for_url("**/judgement-analysis/")
-            analysis = page.locator("#phrase-summary")
+            analysis_page = context.new_page()
+            analysis_page.set_default_timeout(10_000)
+            analysis_page.on("pageerror", lambda error: page_errors.append(str(error)))
+            analysis_page.goto(base, wait_until="domcontentloaded")
+            analysis_page.evaluate(
+                "run => sessionStorage.setItem('maniaforge.judgement-analysis.v1', JSON.stringify(run))",
+                run,
+            )
+            analysis_page.goto(base + "judgement-analysis/", wait_until="domcontentloaded")
+            analysis = analysis_page.locator("#phrase-summary")
             analysis.wait_for(state="visible", timeout=10_000)
-            assert "本局时机" in page.locator("#phrases-title").inner_text()
-            segments = page.locator("#phrase-summary .phrase-card")
+            assert "本局时机" in analysis_page.locator("#phrases-title").inner_text()
+            segments = analysis_page.locator("#phrase-summary .phrase-card")
             assert segments.count() == 2, "十二秒谱面应归入两个固定十秒乐段"
             for segment in segments.all():
                 summary = segment.inner_text()
@@ -168,9 +183,9 @@ def main() -> None:
                 assert "滞后 45 ms" in late_row.inner_text(), rows.all_inner_texts()
                 assert "漏击 · 无命中偏差" in miss_row.inner_text(), rows.all_inner_texts()
 
-            markers = page.locator("#song-timeline .timeline-marker")
+            markers = analysis_page.locator("#song-timeline .timeline-marker")
             assert markers.count() == 6, "时间轴应逐条标出本局真实判定事件"
-            events = page.locator("#song-timeline .timeline-event")
+            events = analysis_page.locator("#song-timeline .timeline-event")
             assert events.count() == 6, "每条判定事件都应有可见且可点击的毫秒标签"
             labels = []
             for marker in markers.all():
@@ -193,7 +208,7 @@ def main() -> None:
 
             late_index = next(index for index, label in enumerate(labels) if re.search(r"滞后\s+\d+\s*ms", label))
             late_time = run["records"][late_index]["time_ms"]
-            with page.expect_popup() as popup_info:
+            with analysis_page.expect_popup() as popup_info:
                 events.nth(late_index).click()
             practice_page = popup_info.value
             practice_page.wait_for_load_state("domcontentloaded")
@@ -211,14 +226,11 @@ def main() -> None:
             assert segments.count() == 2
             practice_page.close()
 
-            # Return to the completed round in the same tab. Restarting it must
-            # clear the real stored run before any input is received.
-            page.go_back(wait_until="domcontentloaded")
-            page.wait_for_url(base)
-            page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
+            # Keep the completed player alive while inspecting analysis in a
+            # separate tab; starting another round must clear its stored run.
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
             page.locator("#start-button").click()
-            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
+            page.wait_for_function("sessionStorage.getItem('maniaforge.judgement-analysis.v1') === null")
             assert page.locator("#judgement-analysis").is_hidden()
             page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
