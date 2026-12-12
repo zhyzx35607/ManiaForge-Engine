@@ -72,15 +72,9 @@ def launch_song(library, difficulty: str, errors: list[str]):
     game.wait_for_function("document.querySelector('#chart-audio').readyState >= 4")
     expect(game.locator("#chart-details")).to_contain_text(difficulty)
     game.locator("#ghost-select").select_option("target")
-    if game.locator("#loop-enabled").is_checked():
-        game.locator("label.toggle").filter(has=game.locator("#loop-enabled")).click()
-    game.locator("#timeline-position").evaluate("""input => {
-        input.value = input.max;
-        input.dispatchEvent(new Event('input', {bubbles: true}));
-        input.dispatchEvent(new Event('change', {bubbles: true}));
-    }""")
-    game.locator("#mark-b").click()
+    game.locator("#clear-clip").click()
     expect(game.locator("#point-a")).to_have_text("A 00:00.0")
+    expect(game.locator("#loop-enabled")).not_to_be_checked()
     return game
 
 
@@ -105,7 +99,7 @@ def play_song(game, notes: list[tuple[int, int, int]], round_number: int) -> dic
 
 def run_smoke() -> None:
     player = library_server = None
-    with tempfile.TemporaryDirectory(prefix=".score-history-smoke-", dir=ROOT) as temporary:
+    with tempfile.TemporaryDirectory(prefix="score-history-smoke-") as temporary:
         data = Path(temporary)
         songs = data / "songs"
         shutil.copytree(LIBRARY / "fixtures", songs)
@@ -141,6 +135,7 @@ def run_smoke() -> None:
                     print(f"真实全曲首次结算：{first['score']} 分。", flush=True)
                     second = play_song(game, notes, 2)
                     assert second["score"] > first["score"], (first["score"], second["score"])
+                    expected_score = f"{round(second['score']):,}"
                     expect(game.locator("#round-stats")).to_contain_text(f"{len(notes)} 个音符")
                     expect(game.locator("#round-stats")).to_contain_text("0 次漏键")
                     print(f"真实全曲再次结算：{second['score']} 分，最佳成绩已提高。", flush=True)
@@ -160,8 +155,8 @@ def run_smoke() -> None:
                     expect(history.locator("#difficulty-filter")).to_have_value("Four Lanes")
                     history.reload()
                     expect(history.locator("#record-count")).to_have_text("2 条记录")
-                    expect(history.locator("#best-score")).to_have_text(f"{second['score']:,}")
-                    expect(history.locator("#recent-score")).to_have_text(f"{second['score']:,}")
+                    expect(history.locator("#best-score")).to_have_text(expected_score)
+                    expect(history.locator("#recent-score")).to_have_text(expected_score)
                     expect(history.locator("#history-body tr")).to_have_count(2)
                     expect(history.locator(".trend-point")).to_have_count(2)
                     points = history.locator(".trend-point").evaluate_all("points => points.map(p => Number(p.getAttribute('cy')))")
@@ -191,10 +186,9 @@ def run_smoke() -> None:
 
                     library.reload()
                     library.get_by_role("button", name="选择 Four Lanes，4 键").click()
-                    expected = f"{second['score']:,}"
-                    expect(library.locator(".selected-score-summary .score-best")).to_have_text(f"最佳 {expected}")
-                    expect(library.locator(".selected-score-summary .score-recent")).to_have_text(f"最近 {expected}")
-                    expect(library.locator(".score-preview .score-best").filter(has_text=expected)).to_be_visible()
+                    expect(library.locator(".selected-score-summary .score-best")).to_have_text(f"最佳 {expected_score}")
+                    expect(library.locator(".selected-score-summary .score-recent")).to_have_text(f"最近 {expected_score}")
+                    expect(library.locator(".score-preview .score-best").filter(has_text=expected_score)).to_be_visible()
                     row = library.request.get(library_url + "api/library").json()["rows"]
                     summary = next(item["score_summary"] for item in row if item["difficulty"] == "Four Lanes")
                     assert summary["best"]["score"] == second["score"] == summary["recent"]["score"], summary

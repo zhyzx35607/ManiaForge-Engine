@@ -74,6 +74,25 @@ assert.equal(offsetCard.timing_offset_ms, 35, 'exported plays record the active 
 assert.equal(offsetCard.practice, true, 'exported practice results carry a separate practice marker');
 assert.equal(offsetCard.player.mean_signed_error_ms, 0, 'exported play statistics use corrected input timing');
 
+const scoringChart = {
+  title: 'Scoring check', artist: '', difficulty: 'Normal', keys: 4, duration_ms: 4000,
+  objects: [
+    { time_ms: 1000, column: 0, is_hold: false },
+    { time_ms: 2000, column: 1, is_hold: false },
+    { time_ms: 3000, column: 2, is_hold: false },
+    { time_ms: 4000, column: 3, is_hold: false },
+  ],
+};
+const scoringCard = GhostRace.resultCard(scoringChart, [
+  { time_ms: 1010, column: 0, action: 'down' },
+  { time_ms: 2030, column: 1, action: 'down' },
+  { time_ms: 3075, column: 2, action: 'down' },
+], GhostRace.makeTarget(scoringChart), 1, '2026-12-10T12:30:00Z');
+assert.deepEqual(scoringCard.player.counts, { great: 1, good: 1, ok: 1, miss: 1 });
+assert.equal(scoringCard.player.score, 2000, 'deterministic judgments award 1000, 700, 300, and 0 points');
+assert.equal(scoringCard.player.accuracy, 0.5, 'accuracy uses Great/Good/OK weights and counts misses');
+assert.equal(scoringCard.player.combo, 3, 'a miss ends the preceding three-note combo');
+
 const holdChart = { ...offsetChart, duration_ms: 1000, objects: [{ ...offsetChart.objects[0], raw_end_time_ms: 2000, end_time_ms: 1000, is_hold: true }] };
 assert.equal(holdChart.objects[0].time_ms, 0, 'hold heads keep their normalized chart time');
 assert.equal(holdChart.objects[0].end_time_ms, 1000, 'hold tails keep their normalized chart time');

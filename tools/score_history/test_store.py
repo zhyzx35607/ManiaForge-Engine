@@ -54,13 +54,17 @@ class ScoreHistoryTests(unittest.TestCase):
                 request = Request(f"{base}/api/results", data=json.dumps({"play": result}).encode(), headers={"Content-Type": "application/json"}, method="POST")
                 with urlopen(request) as response:
                     self.assertEqual(response.status, 201)
+                    saved = json.load(response)["play"]
                 with urlopen(f"{base}/api/history?song_id=library-song-id&difficulty=Normal") as response:
                     payload = json.load(response)
                 with urlopen(f"{base}/api/summary?chart_id=chart-demo&difficulty=Normal") as response:
                     summary = json.load(response)
-                self.assertEqual(payload["records"][0]["score"], 2400)
+                expected_stats = {"score": 2400, "accuracy": 0.97, "combo": 8}
+                self.assertEqual({key: saved[key] for key in expected_stats}, expected_stats)
+                self.assertEqual({key: payload["records"][0][key] for key in expected_stats}, expected_stats)
                 self.assertEqual(payload["records"][0]["song_id"], "library-song-id")
-                self.assertEqual(summary["best"]["score"], 2400)
+                self.assertEqual({key: summary["best"][key] for key in expected_stats}, expected_stats)
+                self.assertEqual({key: summary["recent"][key] for key in expected_stats}, expected_stats)
                 self.assertEqual(summary["recent"]["played_at"], "2026-12-10T12:30:00Z")
             finally:
                 server.shutdown()

@@ -39,6 +39,10 @@
     return String(record.song_id || record.chart_id || songTitle(record));
   }
 
+  function difficultyName(record) {
+    return String(record.difficulty || record.chart?.difficulty || '未知难度');
+  }
+
   function svgNode(doc, name, attributes) {
     const element = doc.createElementNS('http://www.w3.org/2000/svg', name);
     for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
@@ -143,7 +147,7 @@
     function fillDifficulties(source = catalogRecords) {
       const selected = initialFiltersPending ? initialQuery.get('difficulty') || '' : els.difficulty.value;
       const matches = source.filter(record => !els.song.value || songId(record) === els.song.value);
-      const difficulties = [...new Set(matches.map(record => String(record.difficulty || '未知难度')))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+      const difficulties = [...new Set(matches.map(difficultyName))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
       els.difficulty.replaceChildren(new Option('全部难度', ''));
       for (const difficulty of difficulties) els.difficulty.append(new Option(difficulty, difficulty));
       if (difficulties.includes(selected)) els.difficulty.value = selected;
@@ -156,7 +160,7 @@
       if (!visible.length) {
         els.body.innerHTML = '<tr><td colspan="5" class="empty">当前筛选没有成绩记录。</td></tr>';
       } else {
-        els.body.innerHTML = visible.map(record => `<tr><td><strong>${escapeHtml(songTitle(record))}</strong><small>${escapeHtml(record.difficulty || '未知难度')}</small></td><td class="score">${formatScore(record.score)}</td><td>${formatAccuracy(record.accuracy)}</td><td>${formatScore(record.combo)}x</td><td>${escapeHtml(formatDate(record.played_at))}</td></tr>`).join('');
+        els.body.innerHTML = visible.map(record => `<tr><td><strong>${escapeHtml(songTitle(record))}</strong><small>${escapeHtml(difficultyName(record))}</small></td><td class="score">${formatScore(record.score)}</td><td>${formatAccuracy(record.accuracy)}</td><td>${formatScore(record.combo)}x</td><td>${escapeHtml(formatDate(record.played_at))}</td></tr>`).join('');
       }
       return visible;
     }
