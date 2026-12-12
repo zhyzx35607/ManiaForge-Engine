@@ -1,12 +1,13 @@
 name: Rust CI
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
-    branches: [main]
+    branches: ['**']
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -27,10 +28,14 @@ jobs:
       - run: node tools/input_calibration/smoke.test.cjs
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.x'
+          python-version: '3.12'
       - run: python -m venv "${TMPDIR:-/tmp}/venv"
-      - run: ${TMPDIR:-/tmp}/venv/bin/python -m pip install playwright
-      - run: ${TMPDIR:-/tmp}/venv/bin/python -m playwright install --with-deps chromium
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/venv/browsers
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-1.65.3-chromium-headless
+      - run: ${TMPDIR:-/tmp}/venv/bin/python -m pip install playwright==1.65.3
+      - run: ${TMPDIR:-/tmp}/venv/bin/python -m playwright install --only-shell chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/section_practice/smoke.py
