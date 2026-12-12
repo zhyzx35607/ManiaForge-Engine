@@ -182,14 +182,14 @@ def arm_clip_inputs(page, notes: list[tuple[int, int, int]]) -> None:
 
 
 def play_clip(page, rate: float) -> None:
-    snapshot = page.evaluate("""() => {
+    snapshot = page.evaluate("""() => new Promise(resolve => requestAnimationFrame(() => {
         const audio = document.querySelector('#chart-audio');
-        return {
+        resolve({
             rate: audio.playbackRate,
             time: audio.currentTime,
             position: document.querySelector('#position-readout').textContent,
-        };
-    }""")
+        });
+    }))""")
     selected_rate = snapshot["rate"]
     assert abs(selected_rate - rate) < 0.001, f"音乐播放速度未应用所选倍速：选择 {rate}×，实际 {selected_rate}×"
     after = snapshot["time"]
@@ -303,6 +303,7 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
     wait_for_playback_start(page, len(RATES) + 1)
+    page.evaluate("() => { window.practiceLoopSeeks.length = 0; }")
     page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
     ).length >= 2""", polling=10, timeout=20_000)
