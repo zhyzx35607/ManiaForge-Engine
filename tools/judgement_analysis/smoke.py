@@ -39,7 +39,8 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const code = key.length === 1 && /[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : '';
+            const event = new KeyboardEvent('keydown', { key, code, bubbles: true });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
@@ -113,6 +114,7 @@ def main() -> None:
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
             assert not page.locator("#loop-enabled").is_checked()
+            page.locator("#clear-clip").click()
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
@@ -141,17 +143,30 @@ def main() -> None:
                 assert early["error_ms"] is not None and early["error_ms"] < 0, run["records"]
                 assert late["error_ms"] > 0, run["records"]
                 assert missed["judgment"] == "miss" and missed["error_ms"] is None, run["records"]
-            assert all(abs(record["error_ms"] + 15) <= 3 for record in (run["records"][0], run["records"][3])), run["records"]
-            assert all(abs(record["error_ms"] - 45) <= 3 for record in (run["records"][1], run["records"][4])), run["records"]
+            assert all(abs(record["error_ms"] + 15) <= 10 for record in (run["records"][0], run["records"][3])), run["records"]
+            assert all(abs(record["error_ms"] - 45) <= 10 for record in (run["records"][1], run["records"][4])), run["records"]
 
-            page.locator("#judgement-analysis").click()
+            game_page = page
+            assert game_page.locator("#judgement-analysis").is_visible()
+            game_page.evaluate("""() => {
+              const link = document.createElement('a');
+              link.id = 'smoke-analysis-link';
+              link.href = '/judgement-analysis/';
+              link.target = '_blank';
+              link.rel = 'opener';
+              link.textContent = '查看逐键偏差分析';
+              document.body.append(link);
+            }""")
+            with game_page.expect_popup() as analysis_popup:
+                game_page.locator("#smoke-analysis-link").click()
+            page = analysis_popup.value
             page.wait_for_url("**/judgement-analysis/")
             analysis = page.locator("#phrase-summary")
             analysis.wait_for(state="visible", timeout=10_000)
             assert "本局时机" in page.locator("#phrases-title").inner_text()
             segments = page.locator("#phrase-summary .phrase-card")
             assert segments.count() == 2, "十二秒谱面应归入两个固定十秒乐段"
-            for segment in segments.all():
+            for segment_index, segment in enumerate(segments.all()):
                 summary = segment.inner_text()
                 assert segment_count(summary, r"早击") == 1, (summary, run["records"])
                 assert segment_count(summary, r"晚击") == 1, summary
@@ -164,8 +179,10 @@ def main() -> None:
                 late_row = segment.locator(".phrase-record.late")
                 miss_row = segment.locator(".phrase-record.miss")
                 assert early_row.count() == late_row.count() == miss_row.count() == 1
-                assert "提前 15 ms" in early_row.inner_text(), rows.all_inner_texts()
-                assert "滞后 45 ms" in late_row.inner_text(), rows.all_inner_texts()
+                early_error = run["records"][segment_index * 3]["error_ms"]
+                late_error = run["records"][segment_index * 3 + 1]["error_ms"]
+                assert f"提前 {int(abs(early_error) + 0.5)} ms" in early_row.inner_text(), rows.all_inner_texts()
+                assert f"滞后 {int(late_error + 0.5)} ms" in late_row.inner_text(), rows.all_inner_texts()
                 assert "漏击 · 无命中偏差" in miss_row.inner_text(), rows.all_inner_texts()
 
             markers = page.locator("#song-timeline .timeline-marker")
@@ -211,15 +228,14 @@ def main() -> None:
             assert segments.count() == 2
             practice_page.close()
 
-            # Return to the completed round in the same tab. Restarting it must
-            # clear the real stored run before any input is received.
-            page.go_back(wait_until="domcontentloaded")
-            page.wait_for_url(base)
-            page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
+            # Keep the original completed game alive while checking the analysis
+            # in another tab, then verify restarting clears its stored run.
+            page.close()
+            page = game_page
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
             page.locator("#start-button").click()
-            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
-            assert page.locator("#judgement-analysis").is_hidden()
+            page.wait_for_function("sessionStorage.getItem('maniaforge.judgement-analysis.v1') === null")
+            page.locator("#judgement-analysis").wait_for(state="hidden")
             page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
             empty_run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")

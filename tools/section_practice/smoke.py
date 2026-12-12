@@ -181,23 +181,73 @@ def arm_clip_inputs(page, notes: list[tuple[int, int, int]]) -> None:
     }""", scheduled_actions)
 
 
-def play_clip(page, rate: float) -> None:
+def verify_playback_clock(page, rate: float) -> None:
+    page.wait_for_timeout(250)
     snapshot = page.evaluate("""() => {
         const audio = document.querySelector('#chart-audio');
         return {
             rate: audio.playbackRate,
             time: audio.currentTime,
-            position: document.querySelector('#position-readout').textContent,
+            chartMs: Number(document.querySelector('#timeline-position').value),
+            wallMs: performance.now(),
         };
     }""")
     selected_rate = snapshot["rate"]
     assert abs(selected_rate - rate) < 0.001, f"音乐播放速度未应用所选倍速：选择 {rate}×，实际 {selected_rate}×"
-    after = snapshot["time"]
-    position = snapshot["position"]
-    match = re.search(r"播放位置 (\d+):(\d+)\.(\d)", position)
-    assert match, f"无法读取谱面位置：{position}"
-    chart_ms = (int(match.group(1)) * 60 + int(match.group(2))) * 1000 + int(match.group(3)) * 100
-    assert abs(chart_ms - after * 1000) < 180, f"音乐与谱面时钟不同步：{after:.3f} 秒，{position}"
+    page.wait_for_timeout(650)
+    after = page.evaluate("""() => {
+        const audio = document.querySelector('#chart-audio');
+        return {
+            time: audio.currentTime,
+            chartMs: Number(document.querySelector('#timeline-position').value),
+            wallMs: performance.now(),
+        };
+    }""")
+    wall_delta_ms = after["wallMs"] - snapshot["wallMs"]
+    audio_delta_ms = (after["time"] - snapshot["time"]) * 1000
+    chart_delta_ms = after["chartMs"] - snapshot["chartMs"]
+    assert wall_delta_ms >= 350, wall_delta_ms
+    assert abs(audio_delta_ms - wall_delta_ms * rate) < 120, (
+        f"音频未按所选速度推进：{rate}×，墙钟 {wall_delta_ms:.1f} ms，音频 {audio_delta_ms:.1f} ms"
+    )
+    assert abs(chart_delta_ms - audio_delta_ms) < 120, (
+        f"谱面时钟与音频推进不同步：{rate}×，谱面 {chart_delta_ms:.1f} ms，音频 {audio_delta_ms:.1f} ms"
+    )
+    assert abs(after["chartMs"] - after["time"] * 1000) < 180, (
+        f"音乐与谱面时钟位置不同步：{after['time']:.3f} 秒，谱面 {after['chartMs']:.0f} ms"
+    )
+
+
+def verify_pause_resume_clock(page, rate: float) -> None:
+    page.locator("#pause-button").click()
+    page.wait_for_function("document.querySelector('#chart-audio').paused && document.querySelector('#race-state').textContent === '已暂停'")
+    paused = page.evaluate("""() => ({
+        time: document.querySelector('#chart-audio').currentTime,
+        chartMs: Number(document.querySelector('#timeline-position').value),
+    })""")
+    page.wait_for_timeout(250)
+    still_paused = page.evaluate("""() => ({
+        time: document.querySelector('#chart-audio').currentTime,
+        chartMs: Number(document.querySelector('#timeline-position').value),
+    })""")
+    assert abs(still_paused["time"] - paused["time"]) < 0.03, "暂停后音频时间仍在推进"
+    assert still_paused["chartMs"] == paused["chartMs"], "暂停后谱面时间仍在推进"
+    page.locator("#pause-button").click()
+    page.wait_for_function("!document.querySelector('#chart-audio').paused && document.querySelector('#race-state').textContent.endsWith('练习中')")
+    resumed_rate = page.locator("#chart-audio").evaluate("audio => audio.playbackRate")
+    assert abs(resumed_rate - rate) < 0.001, f"继续后速度改变：暂停前 {rate}×，继续后 {resumed_rate}×"
+
+
+def play_clip(page, rate: float) -> None:
+    snapshot = page.evaluate("""() => ({
+        time: document.querySelector('#chart-audio').currentTime,
+        chartMs: Number(document.querySelector('#timeline-position').value),
+    })""")
+    assert abs(snapshot["chartMs"] - snapshot["time"] * 1000) < 180, (
+        f"音乐与谱面时钟位置不同步：{snapshot['time']:.3f} 秒，谱面 {snapshot['chartMs']:.0f} ms"
+    )
+    selected_rate = page.locator("#chart-audio").evaluate("audio => audio.playbackRate")
+    assert abs(selected_rate - rate) < 0.001, f"音乐播放速度未应用所选倍速：选择 {rate}×，实际 {selected_rate}×"
     page.evaluate("() => window.practiceClipPromise")
 
 
@@ -303,6 +353,7 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
     wait_for_playback_start(page, len(RATES) + 1)
+    page.evaluate("window.practiceLoopSeeks = []")
     page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
     ).length >= 2""", polling=10, timeout=20_000)
@@ -487,6 +538,8 @@ def main() -> None:
             assert float(page.locator("#rate").input_value()) == RATES[0]
             assert not page.locator("#loop-enabled").is_checked()
             wait_for_playback_start(page, round_number)
+            verify_playback_clock(page, RATES[0])
+            verify_pause_resume_clock(page, RATES[0])
             arm_clip_inputs(page, notes)
             play_clip(page, RATES[0])
             wait_for_round(page, round_number, expected_count)
