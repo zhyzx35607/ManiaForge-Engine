@@ -35,11 +35,16 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
           const timeline = document.querySelector('#timeline-position');
           function scheduleHit(frameTime) {
             const position = Number(timeline.value);
-            if (position < chartTimeMs - 120) {
+            const raceState = document.querySelector('#race-state').textContent;
+            if (raceState.includes('倒计时') || position < chartTimeMs - 120) {
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const event = new KeyboardEvent('keydown', {
+              key,
+              code: `Key${key.toUpperCase()}`,
+              bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
