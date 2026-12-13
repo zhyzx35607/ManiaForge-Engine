@@ -302,6 +302,8 @@
       chartSelect: $('chart-select'), chartFile: $('chart-file'), editChart: $('edit-chart-link'), ghostSelect: $('ghost-select'), replayFile: $('replay-file'), rate: $('rate'), rateOutput: $('rate-output'), start: $('start-button'), pause: $('pause-button'), restart: $('restart-button'), chartTitle: $('chart-title'), chartDetails: $('chart-details'), ghostStatus: $('ghost-status'), visible: $('ghost-visible'), stage: $('stage'), laneButtons: $('lane-buttons'), raceState: $('race-state'), progress: $('progress-label'), keyHint: $('key-hint'), scoreGap: $('score-gap'), playerScore: $('player-score'), ghostScore: $('ghost-score'), comboGap: $('combo-gap'), combo: $('combo-value'), accuracy: $('accuracy-value'), mean: $('mean-value'), histogram: $('histogram'), sections: $('sections'), exportJson: $('export-json'), exportHtml: $('export-html'), notice: $('notice'), timelineTrack: $('timeline-track'), timeline: $('timeline-position'), positionReadout: $('position-readout'), rangeLabel: $('clip-range-label'), pointA: $('point-a'), pointB: $('point-b'), markA: $('mark-a'), markB: $('mark-b'), nudgeABack: $('nudge-a-back'), nudgeAForward: $('nudge-a-forward'), nudgeBBack: $('nudge-b-back'), nudgeBForward: $('nudge-b-forward'), clearClip: $('clear-clip'), loop: $('loop-enabled'), clipName: $('clip-name'), saveClip: $('save-clip'), savedClips: $('saved-clips'), loadSavedClip: $('load-saved-clip'), roundNumber: $('round-number'), roundStats: $('round-stats'), roundDelta: $('round-delta'), retrySong: $('retry-song'), retryClip: $('retry-clip'), exitLoop: $('exit-loop'), scoreHistoryLink: $('score-history-link'), returnLibrary: $('return-library'), audio: $('chart-audio'), audioRow: $('audio-row'), lyricsPanel: $('lyrics-panel'), lyricsVisible: $('lyrics-visible'), lyricsCurrent: $('lyrics-current'), lyricsNext: $('lyrics-next'), lyricsOffsetControls: $('lyrics-offset-controls'), lyricsOffset: $('lyrics-offset'), saveLyricsOffset: $('save-lyrics-offset')
     };
     if (!els.stage) return;
+    const initialAnalysisButton = $('judgement-analysis');
+    if (initialAnalysisButton) initialAnalysisButton.hidden = root.sessionStorage.getItem(JUDGEMENT_ANALYSIS_KEY) === null;
     const ctx = els.stage.getContext('2d');
     const sectionPractice = root.SectionPractice || (typeof require === 'function' ? require('../section_practice/state.js') : null);
     const practiceClock = root.PracticeSpeedClock || (typeof require === 'function' ? require('../practice_speed/clock.js') : null);
@@ -918,6 +920,7 @@
     }
 
     async function loadChartText(text, label, sourceUrl = '', options = {}) {
+      if (!options.preserveAnalysis) clearJudgementAnalysis();
       resetRace();
       state.chart = null;
       state.ghost = null;
@@ -936,7 +939,8 @@
       }
     }
 
-    async function loadChart(source, label) {
+    async function loadChart(source, label, options = {}) {
+      if (!options.preserveAnalysis) clearJudgementAnalysis();
       resetRace();
       state.chart = null;
       state.ghost = null;
@@ -1045,7 +1049,6 @@
     }
 
     function resetRace() {
-      clearJudgementAnalysis();
       cancelAnimationFrame(state.raf);
       clearTimeout(state.practice.timer); state.practice.timer = 0;
       els.audio.pause();
@@ -1071,6 +1074,7 @@
       if (state.starting) return;
       const chartAtStart = state.chart;
       const ghostAtStart = state.ghost;
+      clearJudgementAnalysis();
       if (state.playlist.active && state.done) cancelPlaylistCountdown('已取消自动续玩倒计时。');
       state.starting = true;
       if (playerSettings) {
@@ -1539,10 +1543,10 @@
       if (!state.playlist.active) state.audioUrl = '';
       await loadChartText(await file.text(), file.name);
     });
-    els.ghostSelect.addEventListener('change', () => { resetRace(); state.fileReplay = null; els.replayFile.value = ''; resolveGhost(); });
+    els.ghostSelect.addEventListener('change', () => { clearJudgementAnalysis(); resetRace(); state.fileReplay = null; els.replayFile.value = ''; resolveGhost(); });
     els.replayFile.addEventListener('change', async () => {
       const file = els.replayFile.files[0]; if (!file) return;
-      resetRace(); state.ghost = null; els.start.disabled = true;
+      clearJudgementAnalysis(); resetRace(); state.ghost = null; els.start.disabled = true;
       try { state.fileReplay = { text: await file.text(), name: file.name }; await resolveGhost(); }
       catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
     });
@@ -1654,9 +1658,9 @@
       });
     } else if (handoff !== null) {
       els.ghostSelect.value = 'target';
-      loadChartText(handoff, 'Edited chart from Chart Editor');
+      loadChartText(handoff, 'Edited chart from Chart Editor', '', { preserveAnalysis: true });
     } else {
-      loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text);
+      loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text, { preserveAnalysis: true });
     }
     loadLyrics();
     loadTimingSettings();
