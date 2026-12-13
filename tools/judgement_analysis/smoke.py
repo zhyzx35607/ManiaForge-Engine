@@ -113,6 +113,11 @@ def main() -> None:
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
             assert not page.locator("#loop-enabled").is_checked()
+            page.locator("#clear-clip").click()
+            assert int(page.locator("#timeline-position").get_attribute("max")) >= 12_000
+            assert page.locator("#point-a").inner_text() == "A 00:00.0"
+            assert page.locator("#point-b").inner_text() == "B 00:12.0"
+            assert not page.locator("#loop-enabled").is_checked()
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.

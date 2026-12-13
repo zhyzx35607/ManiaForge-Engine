@@ -32,12 +32,26 @@ python3 tools/song_library/serve.py
 也可以分别启动服务：
 
 ```sh
+python3 tools/ghost_race/serve.py
+```
+
+在另一个终端中运行：
+
+```sh
 python3 tools/song_library/serve.py
 ```
 
-打开 <http://127.0.0.1:8768/>，添加本机曲目文件夹并扫描。曲库会读取 osu!mania 谱面及其 `AudioFilename` 指定的音频；选择曲目和难度后即可进入普通游玩。首次运行会索引仓库自带的 Loop Study 和 Paper Satellites 原创示例曲。
+打开 <http://127.0.0.1:8768/>。首次启动且尚未创建曲库配置文件时，会自动索引仓库内的 Loop Study 和 Paper Satellites 示例；后续可在“曲库目录”中添加本机目录，曲库支持 `.osu`、StepMania `.sm` 和 ManiaForge 规范 `.json` 谱面。音频需保留在谱面引用的位置。
 
-歌曲列表支持即时搜索，可匹配曲名、艺术家、谱师和难度名称；也可设置 osu!mania OD 范围（0–10），并按可用键数筛选。OD 范围只匹配带有 `OverallDifficulty` 元数据的 osu!mania 谱面。页面会显示命中歌曲数和谱面数，点“清空筛选”可恢复完整列表。筛选后仍可在歌曲卡片中选定具体谱面难度，再从详情直接启动游玩。首次运行会索引仓库自带的 Loop Study 和 Paper Satellites 示例曲库，无需先添加目录即可体验。
+### 从本地曲库进入谱面练习
+
+在“曲库目录”输入本机谱面文件夹路径并点“添加目录”，曲库会立即扫描该目录；目录变更后可点“重新扫描目录”。例如，仓库根目录启动服务时，输入 `tools/song_library/fixtures` 可载入内置示例。添加自己的曲目时，输入包含谱面文件的目录路径，例如 `/home/me/Music/osu-songs`。
+
+在歌曲列表展开目标歌曲，选择具体谱面难度，再点详情面板中的启动按钮。曲库会在新标签页打开 Ghost Race，并载入所选谱面及其配套音频。以仓库示例为例，选择 `Loop Study` 的 `Four Lanes`。在播放器时间轴定位到练习起点并点“当前位置设为 A”，定位到终点并点“当前位置设为 B”，按需要调整 A、B，保持“循环播放”开启后点“开始练习”。默认可用 `S`、`D`、`K`、`L` 或点击轨道击键；“清除片段”可恢复整谱范围。区间循环与练习速度不会修改源谱面。
+
+也可以将 MIDI 生成的谱面放入曲库后练习。按下方步骤在 `$TMPDIR/maniaforge-midi-demo`（默认 `/tmp/maniaforge-midi-demo`）生成 `.osu` 和 WAV 文件，在曲库添加该目录并扫描，选择“原创旋律示例”的具体难度并启动，再按上面的时间轴步骤设置练习区间。
+
+歌曲列表支持即时搜索，可匹配曲名、艺术家、谱师和难度名称；也可设置 osu!mania OD 范围（0–10），并按可用键数筛选。OD 范围只匹配带有 `OverallDifficulty` 元数据的 osu!mania 谱面。页面会显示命中歌曲数和谱面数，点“清空筛选”可恢复完整列表。筛选后仍可在歌曲卡片中选定具体谱面难度，再从详情直接启动游玩。
 
 ### 结算页直接重玩
 
@@ -47,10 +61,20 @@ python3 tools/song_library/serve.py
 
 “再来一次”会作为独立的一局运行，练习循环会在新局开始时停止，避免上一局的循环状态影响重玩。
 
+首次运行真实浏览器冒烟前，在隔离的 Python 虚拟环境中安装 Playwright 与 Chromium。以下命令使用 `$TMPDIR/venv` 和 `$TMPDIR/venv/browsers`；未设置 `TMPDIR` 时默认使用 `/tmp`：
+
+```sh
+export TMPDIR="${TMPDIR:-/tmp}"
+python3 -m venv "$TMPDIR/venv"
+"$TMPDIR/venv/bin/python" -m pip install playwright
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/venv/browsers" "$TMPDIR/venv/bin/python" -m playwright install --with-deps chromium
+```
+
 已安装 Playwright 和 Chromium 后，可运行真实浏览器冒烟，使用本地 Loop Study 谱面完成两局，并核对重玩时歌曲、难度、成绩记录及返回选歌入口：
 
 ```sh
-python3 tools/result_replay/smoke.py
+export TMPDIR="${TMPDIR:-/tmp}"
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/venv/browsers" "$TMPDIR/venv/bin/python" tools/result_replay/smoke.py
 ```
 
 在曲库歌曲列表中点击“试听”即可播放歌曲片段，也可暂停、调整音量或切换歌曲。谱面的 `PreviewTime`（毫秒）可指定试听起点；未设置时会自动选取片段。试听使用曲库中的原音频，开始正式游玩时仍从谱面正式起点加载。
@@ -97,33 +121,26 @@ python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "N
 
 省略筛选选项会列出全部成绩。执行 `python3 -m tools.score_history.cli --help` 或 `python3 -m tools.score_history.cli list --help` 查看简体中文帮助。
 
-可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需要先按下方说明安装 Playwright 与 Chromium）：
+可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证：
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
+export TMPDIR="${TMPDIR:-/tmp}"
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/venv/browsers" "$TMPDIR/venv/bin/python" tools/score_history/smoke.py
 ```
 
 该冒烟会隔离成绩文件，启动播放器并实际游玩 `Evening Garden — Warmup`，等待结算写入 `/api/results`，刷新成绩历史后按歌曲和难度筛选，并核对记录、最佳分、最近分、游玩次数和最高分趋势。
 
 记录默认沿用个人记录文件 `$XDG_DATA_HOME/maniaforge/personal-records.json`，未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/maniaforge/personal-records.json`，已有个人记录会显示在历史页。设置 `MANIAFORGE_SCORE_HISTORY_FILE` 或 `MANIAFORGE_RECORDS_FILE` 可指定记录文件路径。
 
-也可以在一个终端中同时启动曲库和播放器，按 `Ctrl+C` 结束两个服务：
-
-```sh
-python3 tools/ghost_race/serve.py &
-MANIAFORGE_PLAYER_PID=$!
-trap 'kill "$MANIAFORGE_PLAYER_PID" 2>/dev/null || true' EXIT
-python3 tools/song_library/serve.py
-```
-
 ## 从 MIDI 生成四键谱面
 
 制谱命令不依赖额外 Python 套件或商业音源。先查看 MIDI 的轨道编号、名称和音符数；轨道编号从 1 开始。然后选择旋律轨、难度和长音阈值：
 
 ```sh
+export TMPDIR="${TMPDIR:-/tmp}"
 python3 -m tools.midi_chart_maker.cli inspect tools/midi_chart_maker/examples/original-melody.mid
-python3 -m tools.midi_chart_maker.cli generate tools/midi_chart_maker/examples/original-melody.mid --track 2 --difficulty easy --hold-threshold-ms 250 --output-dir /tmp/maniaforge-midi-demo --title "原创旋律示例" --artist "ManiaForge"
-python3 -m tools.midi_chart_maker.cli generate tools/midi_chart_maker/examples/original-melody.mid --track 2 --difficulty hard --hold-threshold-ms 250 --output-dir /tmp/maniaforge-midi-demo --title "原创旋律示例" --artist "ManiaForge"
+python3 -m tools.midi_chart_maker.cli generate tools/midi_chart_maker/examples/original-melody.mid --track 2 --difficulty easy --hold-threshold-ms 250 --output-dir "$TMPDIR/maniaforge-midi-demo" --title "原创旋律示例" --artist "ManiaForge"
+python3 -m tools.midi_chart_maker.cli generate tools/midi_chart_maker/examples/original-melody.mid --track 2 --difficulty hard --hold-threshold-ms 250 --output-dir "$TMPDIR/maniaforge-midi-demo" --title "原创旋律示例" --artist "ManiaForge"
 ```
 
 `easy` 和 `hard` 分别生成较低和较高的音符密度；超过阈值的 MIDI 音符会转成长按。每档谱面配有合成 WAV 音频，命令会显示生成结果和四键分布。示例 MIDI 第 2 轨是旋律轨，并包含速度变化；原创素材采用 CC0 许可，见 [示例许可](tools/midi_chart_maker/examples/LICENSE.txt)。
@@ -140,25 +157,19 @@ python3 tools/midi_chart_maker/smoke.py
 
 ## 其他练习功能
 
-曲库支持收藏和连续歌单。添加歌曲时可指定谱面难度；结算后可以手动进入下一首或退出。自动续玩默认关闭，可在设置中启用。收藏、歌单和续玩偏好保存在本机；歌单数据位置可通过 `MANIAFORGE_PLAYLISTS_FILE` 设置。两首原创短曲的[歌单实玩冒烟步骤](tools/song_library/README.md#原创示例素材与手动冒烟)涵盖收藏、排序、结算续玩、取消倒计时和重启恢复；`python3 tools/song_library/smoke.py` 会在真实 Chromium 中自动游玩并验证这些流程。
+曲库支持收藏和连续歌单。添加歌曲时可指定谱面难度；结算后可以手动进入下一首或退出。自动续玩默认关闭，可在设置中启用。收藏、歌单和续玩偏好保存在本机；歌单数据位置可通过 `MANIAFORGE_PLAYLISTS_FILE` 设置。两首原创短曲的[歌单实玩冒烟步骤](tools/song_library/README.md#原创示例素材与手动冒烟)涵盖收藏、排序、结算续玩、取消倒计时和重启恢复；真实浏览器检查命令见下方完整验证集。
 
 曲目详情页可以导入本机 `.lrc` 歌词；进入播放器后启用歌词显示。歌词依音频时间定位，也可按歌曲调整毫秒偏移。播放器顶部的输入偏移校准会根据节拍敲击给出建议，偏移只用于判定输入，不会改动谱面。
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
-
-首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
-
-```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
-```
 
 运行逐键分析的统计测试和真实浏览器冒烟：
 
 ```sh
 node tools/judgement_analysis/analysis.test.cjs
 node tools/ghost_race/tests/judgement-ledger.test.cjs
-python3 tools/judgement_analysis/smoke.py
+export TMPDIR="${TMPDIR:-/tmp}"
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/venv/browsers" "$TMPDIR/venv/bin/python" tools/judgement_analysis/smoke.py
 ```
 
 ### 实机手动冒烟
@@ -188,16 +199,35 @@ cargo run -p mania-cli -- --help
 
 命令行帮助以简体中文列出谱面检查、难度分析、转换和批量扫描等命令；成绩历史命令可运行 `python3 -m tools.score_history.cli --help` 查看。
 
-运行 Rust 工作区和 MIDI 制谱检查：
+运行与 GitHub Actions 一致的完整验证集：
 
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
+
+python3 -m unittest tools.song_library.test_index tools.song_library.test_serve tools.setlist_builder.test_setlist_store tools.playlists.test_playlists tools.input_calibration.test_settings tools.personal_records.test_store tools.score_history.test_store
+python3 -m unittest tools.lrc_lyrics.test_lrc
 python3 tools/midi_chart_maker/smoke.py
+
+node tools/input_calibration/flow_smoke.test.cjs
+node tools/ghost_race/tests/smoke.test.cjs
+node tools/practice_speed/clock.test.cjs
+node tools/personal_records/tests/grouping.test.cjs
+node tools/judgement_analysis/analysis.test.cjs
+node tools/ghost_race/tests/judgement-ledger.test.cjs
+node tools/input_calibration/smoke.test.cjs
+
+export TMPDIR="${TMPDIR:-/tmp}"
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/venv/browsers" "$TMPDIR/venv/bin/python" tools/section_practice/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/venv/browsers" "$TMPDIR/venv/bin/python" tools/keybinding_editor/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/venv/browsers" "$TMPDIR/venv/bin/python" tools/judgement_analysis/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/venv/browsers" "$TMPDIR/venv/bin/python" tools/song_library/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/venv/browsers" "$TMPDIR/venv/bin/python" tools/result_replay/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/venv/browsers" "$TMPDIR/venv/bin/python" tools/score_history/smoke.py
 ```
 
-GitHub Actions 还会执行 Python、Node.js 和浏览器交互检查，完整命令见 [CI 工作流](.github/workflows/ci.yml)。
+浏览器检查共用上方虚拟环境和缓存路径。完整命令和依赖版本见 [CI 工作流](.github/workflows/ci.yml)。
 
 ## 工作区导航
 
