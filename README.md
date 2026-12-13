@@ -146,11 +146,13 @@ python3 tools/midi_chart_maker/smoke.py
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
-首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
+首次运行真实浏览器冒烟前，在临时目录创建 Python 环境并安装 Playwright 与 Chromium：
 
 ```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+python3 -m venv "${TMPDIR:-/tmp}/venv"
+"${TMPDIR:-/tmp}/venv/bin/python" -m pip install playwright
+export PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/venv/browsers"
+"${TMPDIR:-/tmp}/venv/bin/python" -m playwright install chromium
 ```
 
 运行逐键分析的统计测试和真实浏览器冒烟：
@@ -158,7 +160,7 @@ PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromi
 ```sh
 node tools/judgement_analysis/analysis.test.cjs
 node tools/ghost_race/tests/judgement-ledger.test.cjs
-python3 tools/judgement_analysis/smoke.py
+"${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py
 ```
 
 ### 实机手动冒烟
@@ -173,7 +175,7 @@ MANIAFORGE_RECORDS_FILE="$SMOKE_SETTINGS_DIR/records.json" \
 python3 tools/ghost_race/serve.py
 ```
 
-打开 <http://127.0.0.1:8765/>，确认当前输入偏移为 `+25 ms`，选择 Ghost Race 的 target 对手并上传 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`。开始前关闭默认开启的“循环播放”。玩家时间轴会把谱面起始音符归一到 `0 ms`；六个音符位于 `0、2000、7000、10000、11000、12000 ms`，前 3 个在第一个固定 10 秒乐段，后 3 个在第二个乐段。每段的前两个音符分别用于早击和晚击，第三个音符留作漏击。自动冒烟使用相对目标时间约 `+10 ms` 和 `+70 ms` 的按键输入，在 `+25 ms` 偏移下记录约 `提前 15 ms` 和 `滞后 45 ms`；手动按键误差较大时，以结算标记的方向和实际按键先后为准。结算后打开“本局乐段时机”，确认两个乐段各显示早击 1、晚击 1、命中样本 2、漏击 1；时间轴应显示带方向的毫秒标记和不带偏差值的漏击标记。点击乐段查看明细，再点击命中标记确认播放器定位到对应音符附近，并且仍保留本局结算结果。重新开始但不按任何键并完成短谱，确认页面显示无有效击打提示且不残留上一局统计。完成后按 `Ctrl+C` 结束服务，再在原终端执行 `rm -r "$SMOKE_SETTINGS_DIR"` 清理临时设置目录。
+打开 <http://127.0.0.1:8765/>，确认当前输入偏移为 `+25 ms`，选择 Ghost Race 的 target 对手并上传 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`。上传后点击“清除片段”，确认 B 点为 `00:12.0`，恢复整谱范围并关闭默认开启的循环播放；否则默认 10 秒练习范围无法覆盖后两个音符。玩家时间轴会把谱面起始音符归一到 `0 ms`；六个音符位于 `0、2000、7000、10000、11000、12000 ms`，前 3 个在第一个固定 10 秒乐段，后 3 个在第二个乐段。每段的前两个音符分别用于早击和晚击，第三个音符留作漏击。自动冒烟使用相对目标时间约 `+10 ms` 和 `+70 ms` 的按键输入，在 `+25 ms` 偏移下记录约 `提前 15 ms` 和 `滞后 45 ms`；手动按键误差较大时，以结算标记的方向和实际按键先后为准。结算后打开“本局乐段时机”，确认两个乐段各显示早击 1、晚击 1、命中样本 2、漏击 1；时间轴应显示带方向的毫秒标记和不带偏差值的漏击标记。点击乐段查看明细，再点击命中标记确认播放器定位到对应音符附近，并且仍保留本局结算结果。重新开始但不按任何键并完成短谱，确认页面显示无有效击打提示且不残留上一局统计。完成后按 `Ctrl+C` 结束服务，再在原终端执行 `rm -r "$SMOKE_SETTINGS_DIR"` 清理临时设置目录。
 
 可用仓库自带的原创曲目“窗沿的晨光”体验歌词导入：分别在两个终端启动曲库和播放器，将 `tools/lrc_lyrics/fixtures` 添加为曲库目录并扫描；在歌曲详情中选择 `skyline-demo.lrc` 预览并保存，再启动该曲目。播放器中勾选“显示歌词”，按 `S`、`D`、`K`、`L` 游玩。演示谱面、WAV、LRC 和 CC0 授权说明都在 `tools/lrc_lyrics/fixtures`，无需下载外部歌曲或歌词。播放器使用音频当前播放时间定位歌词；暂停菜单可以保存该歌曲的歌词提前/延后毫秒数。
 
