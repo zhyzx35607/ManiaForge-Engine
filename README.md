@@ -14,7 +14,21 @@ ManiaForge Engine 是一套开源的 osu!mania 谱面工具，包含谱面分析
 
 ## 安装与启动
 
-浏览器工具需要 Python 3；Rust 命令行工具需要稳定版 Rust 和 Cargo。无需安装 JavaScript 前端套件。
+浏览器工具需要 Python 3.10+（仅使用标准库）；Rust 命令行工具需要 stable Rust 和 Cargo。无需安装 JavaScript 前端套件。
+
+### 冷环境：Playwright 与 Chromium
+
+日常启动曲库和播放器不需要 Playwright。只有运行真实浏览器冒烟时才需额外安装；下面的隔离虚拟环境不会向项目添加 Python 依赖。从仓库根目录运行：
+
+```sh
+SMOKE_VENV="${TMPDIR:-/tmp}/venv"
+python3 -m venv "$SMOKE_VENV"
+"$SMOKE_VENV/bin/python" -m pip install playwright
+PLAYWRIGHT_BROWSERS_PATH="$SMOKE_VENV/browsers" \
+  "$SMOKE_VENV/bin/python" -m playwright install chromium
+```
+
+在缺少 Chromium 系统库的 Linux 冷环境中，可将最后一条命令中的 `install chromium` 改为 `install --with-deps chromium`；它会通过系统包管理器安装依赖，可能需要管理员权限。
 
 ### 一键启动曲库和播放器
 
@@ -47,13 +61,27 @@ python3 tools/song_library/serve.py
 
 “再来一次”会作为独立的一局运行，练习循环会在新局开始时停止，避免上一局的循环状态影响重玩。
 
-已安装 Playwright 和 Chromium 后，可运行真实浏览器冒烟，使用本地 Loop Study 谱面完成两局，并核对重玩时歌曲、难度、成绩记录及返回选歌入口：
+按上方步骤安装 Playwright 和 Chromium 后，可运行真实浏览器重玩冒烟。它会启动隔离的本地服务，在浏览器中载入 Loop Study 谱面并实际完成两局，核对歌曲、难度、两条成绩记录及返回曲库入口：
 
 ```sh
-python3 tools/result_replay/smoke.py
+SMOKE_VENV="${TMPDIR:-/tmp}/venv"
+PLAYWRIGHT_BROWSERS_PATH="$SMOKE_VENV/browsers" \
+  "$SMOKE_VENV/bin/python" tools/result_replay/smoke.py
 ```
 
 在曲库歌曲列表中点击“试听”即可播放歌曲片段，也可暂停、调整音量或切换歌曲。谱面的 `PreviewTime`（毫秒）可指定试听起点；未设置时会自动选取片段。试听使用曲库中的原音频，开始正式游玩时仍从谱面正式起点加载。
+
+### 曲库真实游戏冒烟
+
+运行完整歌单冒烟可检查冷环境中的曲库到结算流程。脚本会启动隔离服务和真实 Chromium 浏览器，载入仓库自带的短曲谱面并完成多首实际游玩，验证歌单进度、结算、续玩及服务重启后的状态恢复；无需预先手动启动曲库或播放器：
+
+```sh
+SMOKE_VENV="${TMPDIR:-/tmp}/venv"
+PLAYWRIGHT_BROWSERS_PATH="$SMOKE_VENV/browsers" \
+  "$SMOKE_VENV/bin/python" tools/song_library/smoke.py
+```
+
+手动使用本地浏览器和键盘体验曲库、歌单及结算流程，见[本地曲库操作说明](tools/song_library/README.md)。
 
 在播放器顶部打开“按键布局与试听”，按提示为各轨道录入新键；重复按键会显示冲突，解决冲突后即可用当前布局试听 10 秒，确认后再保存，也可一键恢复默认键位。保存后从曲库启动曲目即可使用新布局，首次运行时曲库会索引仓库自带的示例曲目。
 
@@ -97,10 +125,12 @@ python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "N
 
 省略筛选选项会列出全部成绩。执行 `python3 -m tools.score_history.cli --help` 或 `python3 -m tools.score_history.cli list --help` 查看简体中文帮助。
 
-可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需要先按下方说明安装 Playwright 与 Chromium）：
+可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需先按上方冷环境步骤安装 Playwright 与 Chromium）：
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
+SMOKE_VENV="${TMPDIR:-/tmp}/venv"
+PLAYWRIGHT_BROWSERS_PATH="$SMOKE_VENV/browsers" \
+  "$SMOKE_VENV/bin/python" tools/score_history/smoke.py
 ```
 
 该冒烟会隔离成绩文件，启动播放器并实际游玩 `Evening Garden — Warmup`，等待结算写入 `/api/results`，刷新成绩历史后按歌曲和难度筛选，并核对记录、最佳分、最近分、游玩次数和最高分趋势。
@@ -140,27 +170,19 @@ python3 tools/midi_chart_maker/smoke.py
 
 ## 其他练习功能
 
-曲库支持收藏和连续歌单。添加歌曲时可指定谱面难度；结算后可以手动进入下一首或退出。自动续玩默认关闭，可在设置中启用。收藏、歌单和续玩偏好保存在本机；歌单数据位置可通过 `MANIAFORGE_PLAYLISTS_FILE` 设置。两首原创短曲的[歌单实玩冒烟步骤](tools/song_library/README.md#原创示例素材与手动冒烟)涵盖收藏、排序、结算续玩、取消倒计时和重启恢复；`python3 tools/song_library/smoke.py` 会在真实 Chromium 中自动游玩并验证这些流程。
+曲库支持收藏和连续歌单。添加歌曲时可指定谱面难度；结算后可以手动进入下一首或退出。自动续玩默认关闭，可在设置中启用。收藏、歌单和续玩偏好保存在本机；歌单数据位置可通过 `MANIAFORGE_PLAYLISTS_FILE` 设置。两首原创短曲的[歌单实玩冒烟步骤](tools/song_library/README.md#原创示例素材与手动冒烟)涵盖收藏、排序、结算续玩、取消倒计时和重启恢复；真实浏览器自动游玩命令见上方[曲库真实游戏冒烟](#曲库真实游戏冒烟)。
 
 曲目详情页可以导入本机 `.lrc` 歌词；进入播放器后启用歌词显示。歌词依音频时间定位，也可按歌曲调整毫秒偏移。播放器顶部的输入偏移校准会根据节拍敲击给出建议，偏移只用于判定输入，不会改动谱面。
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
-首次运行真实浏览器冒烟前，在临时目录创建 Python 环境并安装 Playwright 与 Chromium：
-
-```sh
-python3 -m venv "${TMPDIR:-/tmp}/venv"
-"${TMPDIR:-/tmp}/venv/bin/python" -m pip install playwright
-export PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/venv/browsers"
-"${TMPDIR:-/tmp}/venv/bin/python" -m playwright install chromium
-```
-
-运行逐键分析的统计测试和真实浏览器冒烟：
+运行逐键分析的统计测试和真实浏览器冒烟（真实浏览器冒烟使用上方隔离环境）：
 
 ```sh
 node tools/judgement_analysis/analysis.test.cjs
 node tools/ghost_race/tests/judgement-ledger.test.cjs
-"${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/venv/browsers" \
+  "${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py
 ```
 
 ### 实机手动冒烟

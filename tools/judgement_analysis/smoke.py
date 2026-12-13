@@ -219,6 +219,20 @@ def main() -> None:
             page.wait_for_url(base)
             page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
+            stored_analysis = page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')")
+            page.locator("#chart-file").set_input_files([])
+            page.locator("#chart-file").set_input_files(str(CHART))
+            page.wait_for_function(
+                "document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱') "
+                "&& document.querySelector('#chart-details').textContent.includes('6 个音符')"
+            )
+            page.locator("#clear-clip").click()
+            assert not page.locator("#loop-enabled").is_checked()
+            assert page.locator("#point-b").inner_text() == "B 00:12.0"
+            page.evaluate(
+                "value => sessionStorage.setItem('maniaforge.judgement-analysis.v1', value)",
+                stored_analysis,
+            )
             page.locator("#start-button").click()
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
             assert page.locator("#judgement-analysis").is_hidden()
