@@ -1,0 +1,35 @@
+Traceback (most recent call last):
+  File "/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/tools/score_history/smoke.py", line 213, in <module>
+    run_smoke()
+  File "/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/tools/score_history/smoke.py", line 132, in run_smoke
+    browser = playwright.chromium.launch()
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/.tmp-score-history-recovery/venv/lib/python3.12/site-packages/playwright/sync_api/_generated.py", line 4193, in launch
+    self._sync(
+  File "/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/.tmp-score-history-recovery/venv/lib/python3.12/site-packages/playwright/_impl/_sync_base.py", line 125, in _sync
+    return task.result()
+           ^^^^^^^^^^^^^
+  File "/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/.tmp-score-history-recovery/venv/lib/python3.12/site-packages/playwright/_impl/channel_owner.py", line 394, in finish
+    raise e from None
+  File "/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/.tmp-score-history-recovery/venv/lib/python3.12/site-packages/playwright/_impl/channel_owner.py", line 353, in finish
+    result = await zone.run_async(lambda: awaitable)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/.tmp-score-history-recovery/venv/lib/python3.12/site-packages/playwright/_impl/utils/zones.py", line 58, in run_async
+    return await func()
+           ^^^^^^^^^^^^
+  File "/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/.tmp-score-history-recovery/venv/lib/python3.12/site-packages/playwright/_impl/browser_type.py", line 166, in launch
+    await self._channel.launch(
+  File "/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/.tmp-score-history-recovery/venv/lib/python3.12/site-packages/playwright/_impl/channel_owner.py", line 410, in _mapped
+    return mapper(await awaitable)
+                  ^^^^^^^^^^^^^^^
+playwright._impl._errors.Error: BrowserType.launch: Executable doesn't exist at /root/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell
+╔════════════════════════════════════════════════════════════╗
+║ Looks like Playwright was just installed or updated.       ║
+║ Please run the following command to download new browsers: ║
+║                                                            ║
+║     playwright install                                     ║
+║                                                            ║
+║ <3 Playwright Team                                         ║
+╚════════════════════════════════════════════════════════════╝
+
+原始冒烟退出码：1

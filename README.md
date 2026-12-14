@@ -83,29 +83,43 @@ python3 tools/input_calibration/serve.py
 node tools/input_calibration/flow_smoke.test.cjs
 ```
 
-启动成绩历史服务，并保持运行以接收曲库结算成绩：
+### 成绩历史：启动与验证
+
+曲库、播放器和成绩历史网页只需要 Python 3 标准库；无需安装 pip、Node.js 前端套件或 Rust。先在仓库根目录确认 Python 可用，并启动播放器和曲库：
 
 ```sh
-python3 -m tools.score_history.cli serve
+python3 --version
+python3 tools/ghost_race/serve.py &
+PLAYER_PID=$!
+trap 'kill "$PLAYER_PID" 2>/dev/null || true' EXIT
+python3 tools/song_library/serve.py
 ```
 
-打开 <http://127.0.0.1:8769/> 查看成绩历史。曲库歌曲卡片和歌曲详情、播放器结算页均可打开成绩历史；历史页可按歌曲、难度和日期筛选，并展示个人最佳、最近成绩与最高分变化。刷新页面可读取新结算的记录。也可以用命令行筛选，例如：
+打开 <http://127.0.0.1:8768/>，选择示例歌曲 **Loop Study** 的 `Four Lanes` 难度，完成一局并等到结算。结算页的“成绩历史”入口会打开播放器提供的历史页面；曲库所选难度也会显示最佳与最近成绩。另开一个终端，在仓库根目录运行以下命令核对成绩已写入：
+
+```sh
+python3 -m tools.score_history.cli list --song "Loop Study" --difficulty "Four Lanes"
+```
+
+也可以按歌曲、难度和日期筛选，或输出 JSON：
 
 ```sh
 python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "Normal" --from 2026-01-01 --json
 ```
 
-省略筛选选项会列出全部成绩。执行 `python3 -m tools.score_history.cli --help` 或 `python3 -m tools.score_history.cli list --help` 查看简体中文帮助。
+省略筛选条件会列出全部成绩。执行 `python3 -m tools.score_history.cli --help` 或 `python3 -m tools.score_history.cli list --help` 查看简体中文帮助。若需要独立的历史页面，可在另一个终端运行 `python3 -m tools.score_history.cli serve`，然后打开 <http://127.0.0.1:8769/>；这不是接收玩家结算所必需的服务。
 
-可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需要先按下方说明安装 Playwright 与 Chromium）：
+成绩默认与个人记录共用 `$XDG_DATA_HOME/maniaforge/personal-records.json`；未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/maniaforge/personal-records.json`。可用 `MANIAFORGE_SCORE_HISTORY_FILE` 或 `MANIAFORGE_RECORDS_FILE` 指定其他文件；若使用自定义路径，启动播放器、曲库及运行查询命令时都要设置为同一文件。
+
+如果页面或命令行没有显示新成绩，先确认已完成整局并看到结算，再刷新历史页面，或在 CLI 中省略筛选条件检查是否有记录；同时核对启动服务和 CLI 的成绩文件环境变量一致。若启动时报端口已占用，停止旧服务后重试，或为播放器和曲库分别指定新端口，并用曲库的 `--player-url` 指向新播放器端口。
+
+成绩历史的真实浏览器冒烟需要额外安装 Playwright 与 Chromium。CI 会创建 Python 虚拟环境、安装这两个依赖和 Chromium 系统依赖，再运行该检查。本机可先按“其他练习功能”一节安装 Playwright 与 Chromium，然后运行：
 
 ```sh
 PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
 ```
 
-该冒烟会隔离成绩文件，启动播放器并实际游玩 `Evening Garden — Warmup`，等待结算写入 `/api/results`，刷新成绩历史后按歌曲和难度筛选，并核对记录、最佳分、最近分、游玩次数和最高分趋势。
-
-记录默认沿用个人记录文件 `$XDG_DATA_HOME/maniaforge/personal-records.json`，未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/maniaforge/personal-records.json`，已有个人记录会显示在历史页。设置 `MANIAFORGE_SCORE_HISTORY_FILE` 或 `MANIAFORGE_RECORDS_FILE` 可指定记录文件路径。
+冒烟使用仓库内的 Loop Study 和 Paper Satellites 示例曲，自动完成游玩、结算、刷新、歌曲/难度/日期筛选、趋势图以及曲库最佳/最近成绩检查，并使用临时成绩文件，不会改写个人历史。若浏览器启动提示缺少系统库，在 Ubuntu/Debian 上可按 Playwright 提示安装依赖，或运行 `python3 -m playwright install --with-deps chromium` 后重试。
 
 也可以在一个终端中同时启动曲库和播放器，按 `Ctrl+C` 结束两个服务：
 
