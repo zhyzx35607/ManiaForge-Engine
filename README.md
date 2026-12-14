@@ -29,6 +29,20 @@ python3 tools/song_library/serve.py
 
 曲库与歌单的界面操作及收藏、排序、结算续玩和重启恢复的实玩步骤见[本地曲库操作说明](tools/song_library/README.md)。
 
+### 冷启动与游玩恢复验证
+
+需要检查 Rust 工作区并确认从选曲到结算的真实浏览器路径时，在仓库根目录运行：
+
+```sh
+bash scripts/smoke_rust_play_recovery.sh
+```
+
+脚本需要稳定版 Rust/Cargo、Python 3.10 或更新版本、Python Playwright，以及与当前 Playwright 版本兼容的 Chromium。浏览器以无头模式运行，不需要桌面显示服务；脚本会复用 `PLAYWRIGHT_BROWSERS_PATH` 指向的浏览器，不会自动下载 Chromium。缺少 Python 包时可运行 `python3 -m pip install playwright`；首次安装 Chromium 时可指定浏览器缓存目录后运行 `python3 -m playwright install chromium`。
+
+该命令先构建 Rust 工作区，再启动真实曲库和播放器服务，在浏览器中选择仓库自带的原创 CC0 曲目 Loop Study / Four Lanes、按谱面时序输入并完成两局结算。它验证的是当前 Python 服务与浏览器播放器的实际游戏入口；仓库没有可替代此流程的 Rust 游戏二进制。成功时会在 `$TMPDIR` 下新建 `maniaforge-rust-play-recovery.*` 证据目录，包含两项服务日志、冒烟输出、两局结算 JSON 和无头浏览器结算截图。该截图用于自动化核验页面，不代表桌面窗口截图。
+
+若脚本失败，先检查终端中首个失败步骤及证据目录内的 `smoke.log`、`player.log` 和 `library.log`；确认 Rust/Cargo 与 Python 版本符合要求、Playwright 可导入且其 Chromium 路径存在，再原样重跑命令。服务启动或端口问题可先停止本机残留的 ManiaForge 服务；缺少浏览器时按上面的首次安装说明安装到指定缓存目录，再设置 `PLAYWRIGHT_BROWSERS_PATH` 指向该目录重试。脚本不会清理证据目录，便于保留失败现场。
+
 也可以分别启动服务：
 
 ```sh

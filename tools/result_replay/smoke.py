@@ -2,6 +2,7 @@
 """通过真实歌库与浏览器，完成结算后同曲重玩并返回选歌页。"""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -34,14 +35,22 @@ def free_port() -> int:
         return listener.getsockname()[1]
 
 
-def start_server(script: Path, port: int, env: dict[str, str], *args: str, ready: str) -> subprocess.Popen:
-    process = subprocess.Popen(
-        [sys.executable, str(script), "--port", str(port), *args],
-        cwd=ROOT,
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+def start_server(
+    script: Path,
+    port: int,
+    env: dict[str, str],
+    *args: str,
+    ready: str,
+    log_path: Path | None = None,
+) -> subprocess.Popen:
+    command = [sys.executable, "-u", str(script), "--port", str(port), *args]
+    if log_path is None:
+        process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        with log_path.open("w", encoding="utf-8") as log_file:
+            log_file.write(f"启动服务：{script.name}，端口 {port}\n")
+            log_file.flush()
+            process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log_file, stderr=subprocess.STDOUT)
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if process.poll() is not None:
@@ -143,7 +152,9 @@ def play_round(page, round_number: int) -> None:
     wait_round(page, round_number)
 
 
-def run_smoke() -> None:
+def run_smoke(artifact_dir: Path | None = None) -> None:
+    if artifact_dir is not None:
+        artifact_dir.mkdir(parents=True, exist_ok=True)
     player = library = None
     with tempfile.TemporaryDirectory(prefix="maniaforge-result-replay-") as temporary:
         data = Path(temporary)
@@ -162,12 +173,24 @@ def run_smoke() -> None:
         })
         player_port = free_port()
         player_url = f"http://127.0.0.1:{player_port}/"
-        player = start_server(PLAYER_SERVER, player_port, env, ready="/")
+        player = start_server(
+            PLAYER_SERVER,
+            player_port,
+            env,
+            ready="/",
+            log_path=artifact_dir / "player.log" if artifact_dir is not None else None,
+        )
         try:
             library_port = free_port()
             library_url = f"http://127.0.0.1:{library_port}/"
             library = start_server(
-                LIBRARY / "serve.py", library_port, env, "--player-url", player_url, ready="/api/library"
+                LIBRARY / "serve.py",
+                library_port,
+                env,
+                "--player-url",
+                player_url,
+                ready="/api/library",
+                log_path=artifact_dir / "library.log" if artifact_dir is not None else None,
             )
             page_errors: list[str] = []
             with sync_playwright() as playwright:
@@ -245,6 +268,10 @@ def run_smoke() -> None:
                     assert records[0]["played_at"] != records[1]["played_at"]
                     assert all(record["accuracy"] > 0 for record in records)
 
+                    if artifact_dir is not None:
+                        shutil.copyfile(records_file, artifact_dir / "settlement.json")
+                        game.screenshot(path=str(artifact_dir / "settlement.png"), full_page=True)
+
                     game.locator("#return-library").click()
                     game.wait_for_load_state("domcontentloaded")
                     expect(game.get_by_role("heading", name="Loop Study")).to_be_visible()
@@ -254,10 +281,14 @@ def run_smoke() -> None:
                     if browser.is_connected():
                         browser.close()
             print("真实谱面冒烟通过：从歌库启动 Loop Study / Four Lanes，以 0.90× 完成两轮同片段游玩；第二次结算与两条成绩记录正常，并能返回选歌页。")
+            if artifact_dir is not None:
+                print(f"启动日志、结算 JSON 与结算截图已保存：{artifact_dir}")
         finally:
             stop_server(library)
             stop_server(player)
 
 
 if __name__ == "__main__":
-    run_smoke()
+    parser = argparse.ArgumentParser(description="使用真实曲库与浏览器完成谱面游玩和结算。")
+    parser.add_argument("--artifact-dir", type=Path, help="保存服务日志、结算成绩和结算截图的目录")
+    run_smoke(parser.parse_args().artifact_dir)
