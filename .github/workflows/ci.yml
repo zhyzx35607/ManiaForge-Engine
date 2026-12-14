@@ -1,8 +1,9 @@
 name: Rust CI
 on: [push, pull_request]
 jobs:
-  test:
+  rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -11,9 +12,21 @@ jobs:
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo fmt --check
+
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
       - run: python3 -m unittest tools.song_library.test_index tools.song_library.test_serve tools.setlist_builder.test_setlist_store tools.playlists.test_playlists tools.input_calibration.test_settings tools.personal_records.test_store tools.score_history.test_store
       - run: python3 -m unittest tools.lrc_lyrics.test_lrc
       - run: python3 tools/midi_chart_maker/smoke.py
+
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
       - run: node tools/input_calibration/flow_smoke.test.cjs
       - run: node tools/ghost_race/tests/smoke.test.cjs
       - run: node tools/practice_speed/clock.test.cjs
@@ -21,29 +34,40 @@ jobs:
       - run: node tools/judgement_analysis/analysis.test.cjs
       - run: node tools/ghost_race/tests/judgement-ledger.test.cjs
       - run: node tools/input_calibration/smoke.test.cjs
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      TMPDIR: ${{ runner.temp }}
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-browsers
+      RESULT_REPLAY_ARTIFACT_DIR: ${{ runner.temp }}/result-replay-evidence
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/playwright-browsers
+          key: ${{ runner.os }}-playwright-1.65.3-chromium-1255
       - run: python -m venv "${TMPDIR:-/tmp}/venv"
-      - run: ${TMPDIR:-/tmp}/venv/bin/python -m pip install playwright
+      - run: ${TMPDIR:-/tmp}/venv/bin/python -m pip install playwright==1.65.3
       - run: ${TMPDIR:-/tmp}/venv/bin/python -m playwright install --with-deps chromium
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/section_practice/smoke.py
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/keybinding_editor/smoke.py
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/judgement_analysis/smoke.py
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/song_library/smoke.py
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
-      - run: ${TMPDIR:-/tmp}/venv/bin/python tools/result_replay/smoke.py
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
+      - run: |
+          set -o pipefail
+          mkdir -p "$RESULT_REPLAY_ARTIFACT_DIR"
+          printf '运行选曲、游玩、两轮结算和返回歌库烟测。\n'
+          ${TMPDIR:-/tmp}/venv/bin/python tools/result_replay/smoke.py --artifact-dir "$RESULT_REPLAY_ARTIFACT_DIR" 2>&1 | tee "$RESULT_REPLAY_ARTIFACT_DIR/smoke.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-replay-evidence
+          path: ${{ runner.temp }}/result-replay-evidence
+          if-no-files-found: warn
+          retention-days: 7
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/score_history/smoke.py
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
