@@ -1,0 +1,57 @@
+   Compiling unicode-ident v1.0.27
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling syn v3.0.10
+    Checking serde_core v1.0.229
+   Compiling serde_derive v1.0.229
+    Checking serde v1.0.229
+    Checking zmij v1.0.23
+    Checking memchr v2.8.3
+    Checking itoa v1.0.19
+    Checking serde_json v1.0.154
+    Checking mania-parser v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-parser)
+    Checking mania-timing v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-timing)
+    Checking mania-difficulty v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-difficulty)
+    Checking mania-chart-converter v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-chart-converter)
+   Compiling wasm-bindgen-shared v0.2.130
+    Checking mania-patterns v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-patterns)
+    Checking mania-beatgrid v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-beatgrid)
+   Compiling wasm-bindgen-macro-support v0.2.130
+    Checking mania-chart-canonicalizer v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-chart-canonicalizer)
+   Compiling wasm-bindgen-macro v0.2.130
+    Checking cfg-if v1.0.5
+    Checking wasm-bindgen v0.2.130
+    Checking mania-chart-convert v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-chart-convert)
+    Checking mania-validation v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-validation)
+    Checking mania-replay v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-replay)
+    Checking mania-linter v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-linter)
+    Checking mania-pattern-classifier v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-pattern-classifier)
+    Checking hound v3.5.1
+    Checking mania-wasm v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-wasm)
+    Checking mania-audio v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-audio)
+    Checking maniaforge-difficulty-arranger v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/tools/difficulty_arranger)
+    Checking mania-performance-rating v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-performance-rating)
+    Checking mania-replay-analysis v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-replay-analysis)
+    Checking mania-generator v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-generator)
+    Checking mania-audio-analysis v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-audio-analysis)
+    Checking mania-chart-generator v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-chart-generator)
+    Checking mania-pp v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-pp)
+    Checking mania-performance v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-performance)
+    Checking mania-chart-parser v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-chart-parser)
+    Checking mania-wasm-api v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-wasm-api)
+    Checking mania-strain-rating v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-strain-rating)
+    Checking mania-difficulty-rating v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-difficulty-rating)
+    Checking mania-judgement v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-judgement)
+    Checking mania-hold-analysis v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-hold-analysis)
+    Checking mania-chart-similarity v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-chart-similarity)
+    Checking mania-pattern-analysis v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-pattern-analysis)
+    Checking mania-rating v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-rating)
+    Checking mania-scroll-analysis v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-scroll-analysis)
+    Checking mania-chart-synth v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-chart-synth)
+    Checking mania-replay-codec v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-replay-codec)
+    Checking mania-audio-fingerprint v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-audio-fingerprint)
+    Checking mania-beatgrid-alignment v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-beatgrid-alignment)
+    Checking mania-event-index v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-event-index)
+    Checking mania-cli v0.1.0 (/data/factory-workspaces/auto-20261214-mania-score-history-rootcause/crates/mania-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 45s
+clippy elapsed=2:45.75

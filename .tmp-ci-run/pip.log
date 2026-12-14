@@ -1,0 +1,8 @@
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Collecting playwright
+  Using cached https://mirrors.aliyun.com/pypi/packages/ac/30/4b038b65230a3a1775469c45b8329fff12edd1732b31a3af5af4a38ca6ab/playwright-1.66.0-py3-none-manylinux1_x86_64.whl (54.5 MB)
+Collecting greenlet<4.0.0,>=3.1.1 (from playwright)
+  Using cached https://mirrors.aliyun.com/pypi/packages/66/6a/1594f3869c57c149abdb380492529e04d4c0229b5e4d79572c5bd0aaa673/greenlet-3.5.6-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl (621 kB)
+Installing collected packages: greenlet, playwright
+Successfully installed greenlet-3.5.6 playwright-1.66.0
+pip elapsed=0:12.88
