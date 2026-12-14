@@ -1,0 +1,11 @@
+
+### section_practice
+Traceback (most recent call last):
+  File "/data/factory-workspaces/auto-20280315-mania-rust-ci-play-recovery/tools/section_practice/smoke.py", line 607, in <module>
+    main()
+  File "/data/factory-workspaces/auto-20280315-mania-rust-ci-play-recovery/tools/section_practice/smoke.py", line 531, in main
+    play_clip(page, finished_rate)
+  File "/data/factory-workspaces/auto-20280315-mania-rust-ci-play-recovery/tools/section_practice/smoke.py", line 200, in play_clip
+    assert abs(chart_ms - after * 1000) < 180, f"音乐与谱面时钟不同步：{after:.3f} 秒，{position}"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 音乐与谱面时钟不同步：11.712 秒，播放位置 00:11.5

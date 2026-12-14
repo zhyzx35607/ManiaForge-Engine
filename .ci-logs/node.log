@@ -1,0 +1,20 @@
+
+### node tools/input_calibration/flow_smoke.test.cjs
+输入偏移流程通过：入口、32 个生成节拍、24 次敲击、中位数建议、应用微调、保存重启、±40 ms 原创短谱试玩及恢复默认。
+
+### node tools/ghost_race/tests/smoke.test.cjs
+ghost race smoke: 144 notes, 288 replay events, rate 1.25x
+
+### node tools/practice_speed/clock.test.cjs
+practice speed clock: rate scaling, media mapping, and re-anchoring passed
+
+### node tools/personal_records/tests/grouping.test.cjs
+
+### node tools/judgement_analysis/analysis.test.cjs
+逐键分析冒烟通过：提前、滞后、漏击、全谱时间及建议片段边界正确。
+
+### node tools/ghost_race/tests/judgement-ledger.test.cjs
+逐键记录冒烟通过：提前、滞后、漏击和绝对谱面时间正确。
+
+### node tools/input_calibration/smoke.test.cjs
+输入偏移校准冒烟：初始化、设置读取与逐拍敲击显示通过（按键事件由脚本合成，不测硬件延迟）

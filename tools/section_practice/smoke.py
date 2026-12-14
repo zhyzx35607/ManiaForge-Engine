@@ -182,6 +182,15 @@ def arm_clip_inputs(page, notes: list[tuple[int, int, int]]) -> None:
 
 
 def play_clip(page, rate: float) -> None:
+    page.evaluate("""() => new Promise(resolve => {
+        let frames = 0;
+        const settle = () => {
+            frames += 1;
+            if (frames >= 2) resolve();
+            else requestAnimationFrame(settle);
+        };
+        requestAnimationFrame(settle);
+    })""")
     snapshot = page.evaluate("""() => {
         const audio = document.querySelector('#chart-audio');
         return {
