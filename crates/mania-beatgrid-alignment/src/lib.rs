@@ -1,5 +1,6 @@
 //! Robust chart-to-audio beat-grid alignment using bounded consensus fitting.
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -130,18 +131,26 @@ fn match_events(
     tol: f64,
 ) -> Vec<MatchedEvent> {
     let mut result = Vec::new();
-    let mut used = vec![false; audio.len()];
+    let mut available: BTreeSet<usize> = (0..audio.len()).collect();
     for (ci, &ct) in chart.iter().enumerate() {
         let target = ct + offset;
-        let best = audio
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !used[*i])
-            .map(|(i, &t)| (i, t, (t - target).abs()))
-            .filter(|(_, _, d)| *d <= tol)
-            .min_by(|a, b| a.2.total_cmp(&b.2));
-        if let Some((oi, t, _)) = best {
-            used[oi] = true;
+        let split = audio.partition_point(|&time| time < target);
+        let before = available.range(..split).next_back().copied();
+        let after = available.range(split..).next().copied();
+        let best_index = match (before, after) {
+            (Some(before), Some(after)) => {
+                if (audio[before] - target).abs() <= (audio[after] - target).abs() {
+                    Some(before)
+                } else {
+                    Some(after)
+                }
+            }
+            (Some(index), None) | (None, Some(index)) => Some(index),
+            (None, None) => None,
+        };
+        if let Some(oi) = best_index.filter(|&index| (audio[index] - target).abs() <= tol) {
+            let t = audio[oi];
+            available.remove(&oi);
             result.push(MatchedEvent {
                 chart_index: ci,
                 onset_index: oi,
@@ -169,12 +178,16 @@ pub fn align(
     let mut bpm = config.min_bpm;
     while bpm <= config.max_bpm + 1e-9 {
         let period = 60_000.0 / bpm;
+        let mut seen_offsets = HashSet::new();
         // Every onset/chart pair proposes a grid offset; bounded proposals tolerate arbitrary phase.
         for &ct in &chart {
             for &on in &audio {
                 let raw_offset = on - ct;
                 let offset = raw_offset.rem_euclid(period);
                 if offset < config.min_offset_ms || offset > config.max_offset_ms {
+                    continue;
+                }
+                if !seen_offsets.insert(offset.to_bits()) {
                     continue;
                 }
                 let m = match_events(&chart, &audio, offset, period, config.onset_tolerance_ms);
@@ -293,6 +306,22 @@ pub fn align_audio_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matching_uses_nearest_unused_onsets_and_prefers_earlier_ties() {
+        let matches = match_events(&[10.0, 11.0], &[5.0, 10.0], 0.0, 500.0, 10.0);
+
+        assert_eq!(
+            matches
+                .iter()
+                .map(|matched| matched.onset_index)
+                .collect::<Vec<_>>(),
+            vec![1, 0]
+        );
+        let tied = match_events(&[10.0], &[9.0, 11.0], 0.0, 500.0, 1.0);
+        assert_eq!(tied[0].onset_index, 0);
+    }
+
     #[test]
     fn recovers_grid_and_rejects_spurious_onsets() {
         let chart: Vec<f64> = (0..16).map(|i| i as f64 * 500.0).collect();

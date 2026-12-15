@@ -2,6 +2,61 @@
 
 ManiaForge Engine 是一套开源的 osu!mania 谱面工具，包含谱面分析、四键制谱、本地曲库和浏览器练习播放器。Rust 工作区提供解析、检查、转换和难度分析命令；浏览器工具由 Python 3 标准库提供服务，不需要安装前端依赖。文件和练习记录默认保存在本机。
 
+## 快速开始
+
+### 依赖
+
+请从仓库根目录执行命令。浏览器工具需要 Python 3；Rust 命令行工具需要稳定版 Rust 和 Cargo；真实浏览器验证还需要 Playwright 和 Chromium。无需安装 JavaScript 前端套件。
+
+首次运行浏览器验证前安装 Playwright 与 Chromium：
+
+```sh
+python3 -m pip install playwright
+PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+```
+
+### 一键启动曲库和播放器
+
+运行以下命令后，打开 <http://127.0.0.1:8768/> 使用曲库，播放器运行在 <http://127.0.0.1:8765/>。按 `Ctrl+C` 结束曲库，脚本会同时停止播放器。
+
+```sh
+python3 tools/ghost_race/serve.py &
+PLAYER_PID=$!
+trap 'kill "$PLAYER_PID" 2>/dev/null || true' EXIT
+python3 tools/song_library/serve.py
+```
+
+### 分别启动服务
+
+只启动曲库：
+
+```sh
+python3 tools/song_library/serve.py
+```
+
+打开 <http://127.0.0.1:8768/>；只启动播放器：
+
+```sh
+python3 tools/ghost_race/serve.py
+```
+
+打开 <http://127.0.0.1:8765/>。
+
+### 恢复验证
+
+在已安装 Playwright 和 Chromium 的环境中，从仓库根目录运行真实浏览器冒烟：
+
+```sh
+python3 tools/result_replay/smoke.py
+```
+
+该验证会隔离临时数据，从曲库启动 `Loop Study` 的 `Four Lanes` 难度，完成一局结算后点击“再来一次”，并核对：
+
+- 结算后可以重玩同一首歌曲和同一谱面难度；
+- 当前练习速度和 A/B 练习片段会在新一局重新加载；
+- 两局游玩分别写入两条成绩记录；
+- 第二局结算后仍可返回选歌入口。
+
 ## 功能
 
 - **MIDI 制谱**：选择本机 MIDI 和旋律轨，查看轨道信息、试听旋律并预览四键分布；选择简单或标准密度及长音阈值，生成可由播放器加载的 osu!mania 谱面和 WAV 试听音频。
@@ -14,30 +69,15 @@ ManiaForge Engine 是一套开源的 osu!mania 谱面工具，包含谱面分析
 
 ## 安装与启动
 
-浏览器工具需要 Python 3；Rust 命令行工具需要稳定版 Rust 和 Cargo。无需安装 JavaScript 前端套件。
-
-### 一键启动曲库和播放器
-
-在仓库根目录运行以下命令，打开 <http://127.0.0.1:8768/> 使用曲库；播放器运行在 <http://127.0.0.1:8765/>。结束时按 `Ctrl+C`，脚本会停止另一个服务。
-
-```sh
-python3 tools/ghost_race/serve.py &
-PLAYER_PID=$!
-trap 'kill "$PLAYER_PID" 2>/dev/null || true' EXIT
-python3 tools/song_library/serve.py
-```
+快速启动命令、依赖安装和恢复验证见上方“快速开始”。本节补充曲库、播放器和成绩历史的详细操作。
 
 曲库与歌单的界面操作及收藏、排序、结算续玩和重启恢复的实玩步骤见[本地曲库操作说明](tools/song_library/README.md)。
 
-也可以分别启动服务：
+### 曲库操作
 
-```sh
-python3 tools/song_library/serve.py
-```
+按上方“快速开始”的分别启动方式运行曲库后，打开 <http://127.0.0.1:8768/>，添加本机曲目文件夹并扫描。曲库会读取 osu!mania 谱面及其 `AudioFilename` 指定的音频；选择曲目和难度后即可进入普通游玩。首次运行会索引仓库自带的 Loop Study 和 Paper Satellites 原创示例曲，无需先添加目录即可体验。
 
-打开 <http://127.0.0.1:8768/>，添加本机曲目文件夹并扫描。曲库会读取 osu!mania 谱面及其 `AudioFilename` 指定的音频；选择曲目和难度后即可进入普通游玩。首次运行会索引仓库自带的 Loop Study 和 Paper Satellites 原创示例曲。
-
-歌曲列表支持即时搜索，可匹配曲名、艺术家、谱师和难度名称；也可设置 osu!mania OD 范围（0–10），并按可用键数筛选。OD 范围只匹配带有 `OverallDifficulty` 元数据的 osu!mania 谱面。页面会显示命中歌曲数和谱面数，点“清空筛选”可恢复完整列表。筛选后仍可在歌曲卡片中选定具体谱面难度，再从详情直接启动游玩。首次运行会索引仓库自带的 Loop Study 和 Paper Satellites 示例曲库，无需先添加目录即可体验。
+歌曲列表支持即时搜索，可匹配曲名、艺术家、谱师和难度名称；也可设置 osu!mania OD 范围（0–10），并按可用键数筛选。OD 范围只匹配带有 `OverallDifficulty` 元数据的 osu!mania 谱面。页面会显示命中歌曲数和谱面数，点“清空筛选”可恢复完整列表。筛选后仍可在歌曲卡片中选定具体谱面难度，再从详情直接启动游玩。
 
 ### 结算页直接重玩
 
@@ -47,23 +87,13 @@ python3 tools/song_library/serve.py
 
 “再来一次”会作为独立的一局运行，练习循环会在新局开始时停止，避免上一局的循环状态影响重玩。
 
-已安装 Playwright 和 Chromium 后，可运行真实浏览器冒烟，使用本地 Loop Study 谱面完成两局，并核对重玩时歌曲、难度、成绩记录及返回选歌入口：
-
-```sh
-python3 tools/result_replay/smoke.py
-```
+恢复重玩功能的真实浏览器冒烟命令和验证范围见上方“快速开始”的“恢复验证”。
 
 在曲库歌曲列表中点击“试听”即可播放歌曲片段，也可暂停、调整音量或切换歌曲。谱面的 `PreviewTime`（毫秒）可指定试听起点；未设置时会自动选取片段。试听使用曲库中的原音频，开始正式游玩时仍从谱面正式起点加载。
 
 在播放器顶部打开“按键布局与试听”，按提示为各轨道录入新键；重复按键会显示冲突，解决冲突后即可用当前布局试听 10 秒，确认后再保存，也可一键恢复默认键位。保存后从曲库启动曲目即可使用新布局，首次运行时曲库会索引仓库自带的示例曲目。
 
-启动练习播放器：
-
-```sh
-python3 tools/ghost_race/serve.py
-```
-
-打开 <http://127.0.0.1:8765/>，使用 `S`、`D`、`K`、`L` 键或点击轨道游玩。循环练习示例位于 `tools/section_practice/fixtures`，素材许可见该目录的 [说明](tools/section_practice/fixtures/LICENSE.txt)。
+按上方“快速开始”的分别启动方式运行练习播放器后，打开 <http://127.0.0.1:8765/>，使用 `S`、`D`、`K`、`L` 键或点击轨道游玩。循环练习示例位于 `tools/section_practice/fixtures`，素材许可见该目录的 [说明](tools/section_practice/fixtures/LICENSE.txt)。
 
 练习难段时，在时间轴拖到起点并点“当前位置设为 A”，再拖到终点并点“当前位置设为 B”；所选范围会显示在时间轴上。A、B 两端都可按每次 100 毫秒前移或后移，快速收窄或扩展片段，最短范围为 250 毫秒。打开“循环播放”后点“开始练习”，播放到 B 点会回到 A 点开始下一轮；练习速度可选 `0.50×`、`0.75×`、`0.90×` 或 `1.00×`，同时作用于谱面与配套音频。练习中可关闭循环或点“退出循环”，本轮结束后停止；点“清除片段”会恢复整谱范围并关闭循环。练习循环和速度只影响本机播放，不会修改原谱文件。
 
@@ -97,7 +127,7 @@ python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "N
 
 省略筛选选项会列出全部成绩。执行 `python3 -m tools.score_history.cli --help` 或 `python3 -m tools.score_history.cli list --help` 查看简体中文帮助。
 
-可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需要先按下方说明安装 Playwright 与 Chromium）：
+可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需要先按上方“快速开始”的依赖说明安装 Playwright 与 Chromium）：
 
 ```sh
 PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
@@ -107,14 +137,7 @@ PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
 
 记录默认沿用个人记录文件 `$XDG_DATA_HOME/maniaforge/personal-records.json`，未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/maniaforge/personal-records.json`，已有个人记录会显示在历史页。设置 `MANIAFORGE_SCORE_HISTORY_FILE` 或 `MANIAFORGE_RECORDS_FILE` 可指定记录文件路径。
 
-也可以在一个终端中同时启动曲库和播放器，按 `Ctrl+C` 结束两个服务：
-
-```sh
-python3 tools/ghost_race/serve.py &
-MANIAFORGE_PLAYER_PID=$!
-trap 'kill "$MANIAFORGE_PLAYER_PID" 2>/dev/null || true' EXIT
-python3 tools/song_library/serve.py
-```
+曲库和播放器的一键启动命令见上方“快速开始”。
 
 ## 从 MIDI 生成四键谱面
 
@@ -146,12 +169,7 @@ python3 tools/midi_chart_maker/smoke.py
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
-首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
-
-```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
-```
+首次运行真实浏览器冒烟前，请按上方“快速开始”的依赖说明安装 Playwright 与 Chromium。
 
 运行逐键分析的统计测试和真实浏览器冒烟：
 
