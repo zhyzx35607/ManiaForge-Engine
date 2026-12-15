@@ -86,6 +86,48 @@ python3 -m tools.score_history.cli --help
 python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "Normal" --json
 ```
 
+### 个人记录
+
+个人记录页会显示按谱面分组的本地成绩与速度、准确率变化。启动方式如下：
+
+```sh
+python3 tools/personal_records/serve.py
+```
+
+打开 <http://127.0.0.1:8766/>。成绩默认保存在本机；可通过 `MANIAFORGE_RECORDS_FILE` 指定记录文件。详细说明见[个人记录文档](tools/personal_records/README.md)。
+
+### 歌单编排器
+
+歌单编排器可整理本地谱面并保存练习歌单和练习记录：
+
+```sh
+python3 tools/setlist_builder/serve.py
+```
+
+打开 <http://127.0.0.1:8767/>。默认数据保存在 `tools/setlist_builder/setlists/`，可以用 `--data-dir PATH` 指定其他目录。歌单只记录谱面路径，不会复制或移动谱面及音频。
+
+### 谱面编辑器
+
+通常从播放器载入谱面后选择“Edit this chart”，编辑器会在播放器的 `/editor/` 页面打开。也可以独立启动：
+
+```sh
+python3 tools/chart_editor/serve.py
+```
+
+打开 <http://127.0.0.1:8767/>。独立编辑器的“Open in Player”需要播放器运行在默认端口 `8765`。更多编辑方式见[谱面编辑器文档](tools/chart_editor/README.md)。
+
+### 独立练习查看器
+
+练习查看器可配合本地谱面和音频进行变速、音频偏移和 A/B 区间循环练习：
+
+```sh
+python3 -m tools.practice_viewer \
+  --chart tools/practice_viewer/fixtures/looping-daydream.osu \
+  --audio tools/practice_viewer/fixtures/looping-daydream.wav
+```
+
+打开终端显示的本机地址，默认端口为 `8768`。可通过 `--port` 更换端口。该查看器与曲库共用默认端口，不能同时使用默认端口启动两者。
+
 ### 输入校准
 
 输入校准器复用播放器端口，默认也是 `8765`，因此不能和播放器同时监听同一个端口。通常直接从播放器的“游戏设置”打开校准页；需要单独启动时先停止播放器：
@@ -99,6 +141,8 @@ python3 tools/input_calibration/serve.py
 ```sh
 python3 tools/input_calibration/serve.py --port 8775
 ```
+
+旧兼容命令 `python3 tools/timing_calibration/serve.py` 也会启动当前输入校准器。
 
 ## 一键启动曲库和播放器
 
@@ -137,6 +181,22 @@ cargo run --release -p mania-cli -- rating tools/section_practice/fixtures/loop-
 ```
 
 具体参数以当前 CLI 帮助为准；不同分析命令对输入格式和输出选项的要求可能不同。
+
+### 曲库 CLI
+
+曲库网页适合交互式搜索和启动游玩；也可以用 CLI 添加目录并扫描谱面：
+
+```sh
+python3 -m tools.song_library.cli scan \
+  tools/song_library/fixtures/paper-satellites \
+  --store /tmp/paper-satellites-library.json
+python3 -m tools.song_library.cli scan \
+  --rescan \
+  --store /tmp/paper-satellites-library.json \
+  --json
+```
+
+首次命令会保存目录并扫描全部已保存目录；后续使用 `--rescan` 只重新扫描已保存目录。`--store PATH` 指定曲库设置文件，`--json` 输出谱面记录。
 
 ## 从 MIDI 生成四键谱面
 
@@ -229,7 +289,7 @@ CI 工作流会在 Ubuntu 上使用 `python -m venv`、`playwright install --wit
 
 ### `Address already in use`
 
-8765 是播放器和输入校准的默认端口，8768 是曲库端口，8769 是成绩历史端口。停止旧进程，或为服务指定新端口：
+8765 是播放器和输入校准的默认端口，8767 是歌单编排器和独立谱面编辑器的默认端口，8768 是曲库和独立练习查看器的默认端口。个人记录使用 8766，成绩历史使用 8769。遇到冲突时停止占用端口的旧服务，或为支持 `--port` 的服务指定其他端口：
 
 ```sh
 python3 tools/ghost_race/serve.py --port 9000
