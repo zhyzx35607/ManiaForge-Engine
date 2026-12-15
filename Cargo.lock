@@ -97,6 +97,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-chart-diff"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-chart-feasibility"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-chart-generator"
 version = "0.1.0"
 dependencies = [
@@ -112,6 +129,15 @@ name = "mania-chart-parser"
 version = "0.1.0"
 dependencies = [
  "mania-parser",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-chart-semantics"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
  "serde_json",
 ]
 
@@ -156,6 +182,14 @@ version = "0.1.0"
 dependencies = [
  "mania-parser",
  "mania-timing",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-difficulty-calibration"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
 ]
@@ -240,6 +274,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-pattern-features"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-patterns"
 version = "0.1.0"
 dependencies = [
@@ -306,7 +349,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "mania-replay-analyzer"
+version = "0.1.0"
+dependencies = [
+ "mania-parser",
+ "mania-replay",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mania-replay-codec"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mania-scoring"
 version = "0.1.0"
 dependencies = [
  "serde",

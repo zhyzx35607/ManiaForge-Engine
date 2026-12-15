@@ -85,9 +85,21 @@ def launch_song(library, difficulty: str, errors: list[str]):
 
 
 def play_song(game, notes: list[tuple[int, int, int]], round_number: int) -> dict:
-    arm_inputs(game, notes)
     with game.expect_response(lambda response: response.url.endswith("/api/results") and response.request.method == "POST", timeout=40_000) as saved:
         game.locator("#start-button").click()
+        game.wait_for_function(
+            "n => document.querySelector('#race-state').textContent === `第 ${n} 轮练习中`",
+            arg=round_number, timeout=10_000,
+        )
+        game.wait_for_function(
+            """() => {
+                const audio = document.querySelector('#chart-audio');
+                return audio.readyState >= 2 && !audio.paused && !audio.muted && !audio.seeking
+                    && Math.abs(audio.currentTime * 1000) < 180;
+            }""",
+            timeout=10_000,
+        )
+        arm_inputs(game, notes)
         game.wait_for_function(
             "n => document.querySelector('#race-state').textContent === `第 ${n} 轮完成`",
             arg=round_number, timeout=40_000,
