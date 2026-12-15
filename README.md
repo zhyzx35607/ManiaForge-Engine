@@ -9,7 +9,7 @@ ManiaForge Engine 是一套面向 osu!mania 的本地谱面工具。Rust 工作�
 - **本地游玩**：四键播放器支持长按、速度调整、A/B 小节循环、输入偏移、键位布局和结算后重玩。
 - **曲库与歌单**：扫描本地谱面和 `AudioFilename` 指向的音频，支持搜索、筛选、收藏、歌单、试听和 LRC 歌词。
 - **MIDI 制谱**：从 MIDI 轨道生成不同密度的四键 osu!mania 谱面和 WAV 试听音频。
-- **本地优先**：服务只监听本机；示例素材为原创或明确许可内容，请只导入自己有权使用的文件。
+- **本地优先**：服务默认只监听本机；示例素材为原创或明确许可内容，请只导入自己有权使用的文件。
 
 ## 环境要求
 
@@ -34,9 +34,10 @@ cargo --version
 ```sh
 cargo build --release -p mania-cli
 ./target/release/maniaforge --help
+./target/release/maniaforge score --synthetic --json
 ```
 
-Cargo 包名是 `mania-cli`，构建出的二进制名是 `maniaforge`。只想快速查看帮助，也可以不构建 release 二进制：
+Cargo 包名是 `mania-cli`，构建出的二进制名是 `maniaforge`。`score --synthetic --json` 使用内置样例验证真实 CLI，无需准备外部谱面。只想快速查看帮助，也可以不构建 release 二进制：
 
 ```sh
 cargo run -p mania-cli -- --help
@@ -121,18 +122,18 @@ cargo run -p mania-cli -- --help
 cargo run -p mania-cli -- inspect --help
 ```
 
-检查一个谱面并运行难度分析：
+使用仓库内的练习谱面进行检查和难度分析，也可以替换为自己的谱面路径：
 
 ```sh
-cargo run --release -p mania-cli -- inspect path/to/chart.osu
-cargo run --release -p mania-cli -- difficulty path/to/chart.osu
-cargo run --release -p mania-cli -- rating path/to/chart.osu
+cargo run --release -p mania-cli -- inspect tools/section_practice/fixtures/loop-study.osu
+cargo run --release -p mania-cli -- difficulty tools/section_practice/fixtures/loop-study.osu
+cargo run --release -p mania-cli -- rating tools/section_practice/fixtures/loop-study.osu
 ```
 
 生成 release 二进制后，也可以直接使用：
 
 ```sh
-./target/release/maniaforge inspect path/to/chart.osu
+./target/release/maniaforge inspect tools/section_practice/fixtures/loop-study.osu
 ```
 
 具体参数以当前 CLI 帮助为准；不同分析命令对输入格式和输出选项的要求可能不同。
@@ -142,13 +143,14 @@ cargo run --release -p mania-cli -- rating path/to/chart.osu
 MIDI 制谱器不依赖额外 Python 套件或商业音源。先查看轨道（编号从 1 开始），再选择旋律轨、密度和长音阈值：
 
 ```sh
+export TMPDIR="${TMPDIR:-$(mktemp -d)}"
 python3 -m tools.midi_chart_maker.cli inspect tools/midi_chart_maker/examples/original-melody.mid
 python3 -m tools.midi_chart_maker.cli generate \
   tools/midi_chart_maker/examples/original-melody.mid \
   --track 2 \
   --difficulty easy \
   --hold-threshold-ms 250 \
-  --output-dir /tmp/maniaforge-midi-demo \
+  --output-dir "$TMPDIR/maniaforge-midi-demo" \
   --title "原创旋律示例" \
   --artist "ManiaForge"
 ```
@@ -156,6 +158,22 @@ python3 -m tools.midi_chart_maker.cli generate \
 将生成的 `.osu` 与 `.wav` 放入已登记的曲库目录并重新扫描，即可从曲库启动。也可以从曲库页面顶部进入“本地 MIDI 制谱”。示例 MIDI 和许可说明见 `tools/midi_chart_maker/examples/`。
 
 ## 测试与 CI 检查
+
+### CLI 恢复冒烟
+
+恢复冒烟需要 Bash、Git、稳定版 Rust/Cargo 和 Python 3。在仓库根目录的 Bash 终端运行以下命令，将构建输出和最终摘要保存到仓库外的临时目录；已有的 `TMPDIR` 应指向仓库外可写目录：
+
+```bash
+export TMPDIR="${TMPDIR:-$(mktemp -d)}"
+set -o pipefail
+bash scripts/smoke_ci_play_recovery.sh 2>&1 | tee "$TMPDIR/maniaforge-ci-play-recovery.log"
+```
+
+脚本无需参数，使用 `CARGO_TARGET_DIR`（未设置时为仓库的 `target`）构建 release 版 `maniaforge`，复用已有构建缓存并保留构建产物。它将 `crates/mania-chart-converter/fixtures/synthetic.osu` 复制到临时目录，运行 `--help`、样例谱面的 `inspect` 和 `rating --accuracy 0.97`，以及两次 `score --synthetic --json`，并检查结果字段和输出确定性。退出时只清理临时夹具与输出，不清理构建目录；`tee` 保存的日志仍保留在 `$TMPDIR/maniaforge-ci-play-recovery.log`。`pipefail` 确保脚本失败时不会被 `tee` 的成功退出掩盖。
+
+无论成功或失败，脚本都会输出 `head_sha`、`build_status`、`cli_run_status`、`validation_status` 和 `exit_status`。`head_sha` 是本地检出的提交 SHA，不包含未提交修改。状态字段只覆盖上述 CLI 检查，不表示已复现或修复浏览器 CI 故障；这个冒烟不启动浏览器，也不代表完整 CI 已通过。
+
+### 基础检查
 
 先运行最接近改动范围的检查；完整基础检查与 GitHub Actions 一致：
 
@@ -175,22 +193,37 @@ node tools/ghost_race/tests/judgement-ledger.test.cjs
 node tools/input_calibration/smoke.test.cjs
 ```
 
-真实浏览器冒烟需要先安装依赖：
+### 真实浏览器检查
+
+真实浏览器冒烟需要 Python Playwright 和 Chromium。下面的命令在仓库外的 `TMPDIR` 中创建独立虚拟环境，并优先复用已有的 `PLAYWRIGHT_BROWSERS_PATH`；未设置浏览器目录时才使用临时目录。不需要在仓库内创建 venv；已有的 `TMPDIR` 应指向仓库外可写目录：
 
 ```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+export TMPDIR="${TMPDIR:-$(mktemp -d)}"
+python3 -m venv "$TMPDIR/venv"
+"$TMPDIR/venv/bin/python" -m pip install playwright
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$TMPDIR/venv/browsers}"
 ```
 
-随后可运行曲库、练习、键位、判定、重玩和成绩历史冒烟，例如：
+如果该浏览器目录已经安装当前 Playwright 版本所需的 Chromium，跳过安装，直接运行冒烟。只有缺少对应浏览器时才执行以下命令；Linux 上 `--with-deps` 还会安装 Chromium 所需的系统依赖：
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/song_library/smoke.py
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/result_replay/smoke.py
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
+"$TMPDIR/venv/bin/python" -m playwright install --with-deps chromium
+```
+
+准备好浏览器后，在同一终端从仓库根目录运行与 CI 相同的浏览器冒烟脚本：
+
+```sh
+"$TMPDIR/venv/bin/python" tools/section_practice/smoke.py
+"$TMPDIR/venv/bin/python" tools/keybinding_editor/smoke.py
+"$TMPDIR/venv/bin/python" tools/judgement_analysis/smoke.py
+"$TMPDIR/venv/bin/python" tools/song_library/smoke.py
+"$TMPDIR/venv/bin/python" tools/result_replay/smoke.py
+"$TMPDIR/venv/bin/python" tools/score_history/smoke.py
 ```
 
 CI 工作流会在 Ubuntu 上使用 `python -m venv`、`playwright install --with-deps chromium` 和同一浏览器路径运行完整冒烟，详见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
+
+远端 CI 必须按本次 `head_sha` 核对对应运行和各项检查结果。缺少对应提交的工作流运行或检查结果时，只能记为尚未验证，不能视为成功；本地冒烟也不能替代远端 CI 结果。
 
 ## 失败排查
 
@@ -220,11 +253,16 @@ python3 tools/ghost_race/serve.py
 
 ### 浏览器冒烟提示 Playwright 或 Chromium 缺失
 
-安装 Python Playwright，并使用运行测试时相同的 `PLAYWRIGHT_BROWSERS_PATH` 安装 Chromium。Linux CI 环境还需要系统依赖，因此使用：
+先按“真实浏览器检查”创建虚拟环境并安装 Python Playwright，确认继续使用已有的 `PLAYWRIGHT_BROWSERS_PATH`，不要把可用的浏览器缓存切换到空目录。已有兼容 Chromium 时无需重复下载；仅在提示缺少对应浏览器时，在同一终端用相同的解释器和目录安装。Linux CI 环境还需要系统依赖，因此使用：
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install --with-deps chromium
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$TMPDIR/venv/browsers}"
+"$TMPDIR/venv/bin/python" -m playwright install --with-deps chromium
 ```
+
+### CLI 恢复冒烟失败或与 CI 结果不一致
+
+先保留 `$TMPDIR/maniaforge-ci-play-recovery.log`，核对其中的 `head_sha` 与 GitHub Actions 运行的提交，并检查本地是否有未提交修改。`build_status=FAIL` 时从 Cargo 构建错误排查；`cli_run_status=FAIL` 表示样例夹具准备或真实 CLI 命令执行失败；`validation_status=FAIL` 表示重复输出比较或帮助、谱面、评级、成绩 JSON 校验失败。`NOT_RUN` 表示该阶段尚未开始，应先排查前面的错误。根据日志中最先出现的错误修复后重新运行，不能仅凭 CLI 冒烟成功判断浏览器检查或整套 CI 已通过。
 
 ### 曲库为空、歌曲无法启动或没有音频
 
