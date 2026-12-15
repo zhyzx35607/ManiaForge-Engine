@@ -301,14 +301,15 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
 
     page.locator("#rate").select_option("0.75")
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
+    loopback_start = page.evaluate("window.practiceLoopSeeks.length")
     page.locator("#start-button").click()
     wait_for_playback_start(page, len(RATES) + 1)
-    page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
+    page.wait_for_function("""start => window.practiceLoopSeeks.slice(start).filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
-    ).length >= 2""", polling=10, timeout=20_000)
-    loopbacks = page.evaluate("""() => window.practiceLoopSeeks.filter(seek =>
+    ).length >= 2""", polling=10, timeout=20_000, arg=loopback_start)
+    loopbacks = page.evaluate("""start => window.practiceLoopSeeks.slice(start).filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
-    )""")
+    )""", loopback_start)
     assert all(abs(seek["rate"] - 0.75) < 0.001 for seek in loopbacks), loopbacks
     loop_intervals = [
         later["at"] - earlier["at"]

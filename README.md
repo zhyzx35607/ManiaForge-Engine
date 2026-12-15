@@ -146,20 +146,29 @@ python3 tools/midi_chart_maker/smoke.py
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
-首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
+分析页由 `python3 tools/ghost_race/serve.py` 提供 HTTP 服务。先在 <http://127.0.0.1:8765/> 完成一轮，再从同一标签页的结算入口进入 <http://127.0.0.1:8765/judgement-analysis/>；直接打开 HTML 文件或在没有本局会话记录时打开分析页，不能查看该局数据。
+
+首次运行真实浏览器冒烟前，在仓库根目录创建临时虚拟环境并安装 Playwright 与 Chromium；Linux 的 `--with-deps` 同时安装浏览器系统依赖，与 CI 一致：
 
 ```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+python3 -m venv "${TMPDIR:-/tmp}/venv"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${TMPDIR:-/tmp}/venv/browsers}"
+"${TMPDIR:-/tmp}/venv/bin/python" -m pip install playwright
+"${TMPDIR:-/tmp}/venv/bin/python" -m playwright install --with-deps chromium
 ```
 
-运行逐键分析的统计测试和真实浏览器冒烟：
+已有兼容的 Playwright Chromium 时，保留或设置 `PLAYWRIGHT_BROWSERS_PATH` 指向现有缓存，可跳过最后一步，避免重复下载。安装和运行须使用同一个虚拟环境及浏览器路径；默认路径兼容 `TMPDIR`，未设置时为 CI 默认的 `/tmp/venv/browsers`。
+
+一键运行与 CI 对应的逐键分析统计、真实判定链路和浏览器冒烟检查（任一失败即停止）：
 
 ```sh
-node tools/judgement_analysis/analysis.test.cjs
-node tools/ghost_race/tests/judgement-ledger.test.cjs
-python3 tools/judgement_analysis/smoke.py
+node tools/judgement_analysis/analysis.test.cjs &&
+node tools/ghost_race/tests/judgement-ledger.test.cjs &&
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${TMPDIR:-/tmp}/venv/browsers}" \
+"${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py
 ```
+
+自动冒烟会自行启动随机端口的真实播放器 HTTP 服务，使用隔离的 `+25 ms` 输入偏移和临时成绩文件，并在结束时清理；无需先手动启动播放器。它验证两个固定乐段的真实提前、滞后和漏击、时间轴定位，以及空输入新局不会残留上一局统计。
 
 ### 实机手动冒烟
 

@@ -31,15 +31,25 @@ def free_port() -> int:
 
 def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, chartTimeMs}) => new Promise(resolve => {
+        """({key, chartTimeMs}) => new Promise((resolve, reject) => {
           const timeline = document.querySelector('#timeline-position');
+          timeline.step = 'any';
+          const deadline = performance.now() + 10000;
           function scheduleHit(frameTime) {
+            if (performance.now() >= deadline) {
+              reject(new Error(`timed out waiting to press ${key} at ${chartTimeMs} ms`));
+              return;
+            }
             const position = Number(timeline.value);
             if (position < chartTimeMs - 120) {
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const event = new KeyboardEvent('keydown', {
+              key,
+              code: `Key${key.toUpperCase()}`,
+              bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
@@ -113,6 +123,7 @@ def main() -> None:
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
             assert not page.locator("#loop-enabled").is_checked()
+            page.locator("#clear-clip").click()
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
@@ -211,8 +222,7 @@ def main() -> None:
             assert segments.count() == 2
             practice_page.close()
 
-            # Return to the completed round in the same tab. Restarting it must
-            # clear the real stored run before any input is received.
+            # Restarting from the completed round must clear its stored run.
             page.go_back(wait_until="domcontentloaded")
             page.wait_for_url(base)
             page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
