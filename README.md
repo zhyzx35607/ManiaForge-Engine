@@ -6,18 +6,11 @@ ManiaForge Engine 是一套开源的 osu!mania 谱面工具，包含谱面分析
 
 ### 依赖
 
-请从仓库根目录执行命令。浏览器工具需要 Python 3；Rust 命令行工具需要稳定版 Rust 和 Cargo；真实浏览器验证还需要 Playwright 和 Chromium。无需安装 JavaScript 前端套件。
-
-首次运行浏览器验证前安装 Playwright 与 Chromium：
-
-```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
-```
+请从仓库根目录执行命令。浏览器工具需要 Python 3.10 或更新版本，使用标准库提供服务，无需安装 JavaScript 前端套件。Rust 命令行工具需要稳定版 Rust 和 Cargo。真实浏览器验证还需要 Playwright 与 Chromium。
 
 ### 一键启动曲库和播放器
 
-运行以下命令后，打开 <http://127.0.0.1:8768/> 使用曲库，播放器运行在 <http://127.0.0.1:8765/>。按 `Ctrl+C` 结束曲库，脚本会同时停止播放器。
+首次启动会自动载入仓库自带的原创示例曲目 `Loop Study`（`Four Lanes`）和 `Paper Satellites`（`Daybreak`），无需准备或下载曲谱、音频。运行以下命令后，打开 <http://127.0.0.1:8768/> 使用曲库，播放器运行在 <http://127.0.0.1:8765/>。按 `Ctrl+C` 结束曲库，脚本会同时停止播放器。
 
 ```sh
 python3 tools/ghost_race/serve.py &
@@ -44,18 +37,25 @@ python3 tools/ghost_race/serve.py
 
 ### 恢复验证
 
-在已安装 Playwright 和 Chromium 的环境中，从仓库根目录运行真实浏览器冒烟：
+下面的命令会在 `$TMPDIR` 下建立隔离的 Python 环境，安装 Playwright 和 Chromium，再通过真实曲库入口加载原创示例曲目、完成全曲游玩并读取结算成绩。整段从仓库根目录复制执行即可：
+
+```sh
+RECOVERY_VENV="${TMPDIR:-/tmp}/maniaforge-recovery-venv"
+python3 -m venv "$RECOVERY_VENV"
+"$RECOVERY_VENV/bin/python" -m pip install playwright
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$RECOVERY_VENV/browsers}" \
+  "$RECOVERY_VENV/bin/python" -m playwright install chromium
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$RECOVERY_VENV/browsers}" \
+  "$RECOVERY_VENV/bin/python" scripts/smoke_ci_gameplay_recovery.py
+```
+
+该验证会在临时用户数据目录中启动真实曲库和播放器，从曲库打开 `Loop Study` 的 `Four Lanes` 难度，游玩整首示例曲目并核对结算结果可从成绩接口、文件和历史命令行读取。它会输出实际启动的服务及成绩读取命令；临时服务和数据会在结束时清理。
+
+“再来一次”流程的独立真实浏览器验证仍可在已安装 Playwright 和 Chromium 的环境中运行：
 
 ```sh
 python3 tools/result_replay/smoke.py
 ```
-
-该验证会隔离临时数据，从曲库启动 `Loop Study` 的 `Four Lanes` 难度，完成一局结算后点击“再来一次”，并核对：
-
-- 结算后可以重玩同一首歌曲和同一谱面难度；
-- 当前练习速度和 A/B 练习片段会在新一局重新加载；
-- 两局游玩分别写入两条成绩记录；
-- 第二局结算后仍可返回选歌入口。
 
 ## 功能
 
