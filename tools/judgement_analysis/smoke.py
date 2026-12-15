@@ -31,15 +31,26 @@ def free_port() -> int:
 
 def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, chartTimeMs}) => new Promise(resolve => {
+        """({key, chartTimeMs}) => new Promise((resolve, reject) => {
           const timeline = document.querySelector('#timeline-position');
+          const raceState = document.querySelector('#race-state');
+          let frameId;
+          const timeout = setTimeout(() => {
+            cancelAnimationFrame(frameId);
+            reject(new Error(
+              `等待谱面位置 ${chartTimeMs} ms 超时；当前时间 ${timeline.value} ms，状态 ${raceState.textContent}`
+            ));
+          }, 8000);
           function scheduleHit(frameTime) {
             const position = Number(timeline.value);
             if (position < chartTimeMs - 120) {
-              requestAnimationFrame(scheduleHit);
+              frameId = requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            clearTimeout(timeout);
+            const event = new KeyboardEvent('keydown', {
+              key, code: `Key${key.toUpperCase()}`, bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
@@ -48,7 +59,7 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
             document.dispatchEvent(event);
             resolve();
           }
-          requestAnimationFrame(scheduleHit);
+          frameId = requestAnimationFrame(scheduleHit);
         })""",
         {"key": key, "chartTimeMs": chart_time_ms},
     )
@@ -113,10 +124,17 @@ def main() -> None:
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
             assert not page.locator("#loop-enabled").is_checked()
+            page.locator("#clear-clip").click()
+            assert page.locator("#clip-range-label").inner_text().endswith("00:12.0")
+            # The smoke synchronizes inputs against this range's rendered playhead.
+            # Use millisecond resolution so its 10 ms native step does not quantize
+            # the synthetic input timestamp and invalidate the precise offset checks.
+            page.locator("#timeline-position").evaluate("timeline => { timeline.step = '1'; }")
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
-            # There are three notes in each fixed ten-second phrase.
+            # Use the existing full-chart control because the fixture is longer than
+            # the player's default ten-second practice range.
             page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             # Use corrected errors of -15/+45 ms in both phrases, then leave
             # each phrase's final note unplayed so the real engine records misses.
@@ -144,7 +162,12 @@ def main() -> None:
             assert all(abs(record["error_ms"] + 15) <= 3 for record in (run["records"][0], run["records"][3])), run["records"]
             assert all(abs(record["error_ms"] - 45) <= 3 for record in (run["records"][1], run["records"][4])), run["records"]
 
-            page.locator("#judgement-analysis").click()
+            # Keep the completed player alive for the restart assertions. A same-origin
+            # popup inherits its sessionStorage without depending on back/forward cache.
+            player_page = page
+            with player_page.expect_popup() as analysis_info:
+                player_page.evaluate("window.open('/judgement-analysis/')")
+            page = analysis_info.value
             page.wait_for_url("**/judgement-analysis/")
             analysis = page.locator("#phrase-summary")
             analysis.wait_for(state="visible", timeout=10_000)
@@ -211,9 +234,10 @@ def main() -> None:
             assert segments.count() == 2
             practice_page.close()
 
-            # Return to the completed round in the same tab. Restarting it must
-            # clear the real stored run before any input is received.
-            page.go_back(wait_until="domcontentloaded")
+            # Restart the original completed round and clear its real stored run
+            # before any input is received. The second round uses the analysis button.
+            page.close()
+            page = player_page
             page.wait_for_url(base)
             page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
