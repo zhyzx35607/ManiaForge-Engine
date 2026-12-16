@@ -1453,7 +1453,9 @@
     }
     function markPoint(isStart) {
       if (!state.chart) return;
-      const position = Number(els.timeline.value);
+      const selectedPosition = Number(els.timeline.value);
+      const finalStep = Number(els.timeline.max) - selectedPosition < (Number(els.timeline.step) || 1);
+      const position = !isStart && finalStep ? state.chart.duration_ms : selectedPosition;
       setClipRange(isStart ? position : state.practice.startMs, isStart ? state.practice.endMs : position);
       notice(`已将当前位置设为 ${isStart ? 'A 起点' : 'B 终点'}：${formatTime(position)}。`);
     }
