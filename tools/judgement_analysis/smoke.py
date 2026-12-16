@@ -232,11 +232,11 @@ def main() -> None:
             assert page.locator("#point-b").inner_text() == "B 00:12.0"
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis-return.v1')") is None
-            if page.locator("#loop-enabled").is_checked():
-                page.locator("label.toggle:has(#loop-enabled) .switch").click()
+            if page.locator("#exit-loop").is_enabled():
+                page.locator("#exit-loop").click()
             assert not page.locator("#loop-enabled").is_checked()
             page.locator("#start-button").click()
-            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
+            page.wait_for_function("sessionStorage.getItem('maniaforge.judgement-analysis.v1') === null")
             assert page.locator("#judgement-analysis").is_hidden()
             page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             try:
