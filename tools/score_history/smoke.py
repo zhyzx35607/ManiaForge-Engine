@@ -37,6 +37,10 @@ def chart_notes(path: Path) -> list[tuple[int, int, int]]:
     return notes
 
 
+def displayed_score(score: float) -> str:
+    return f"{int(score + 0.5):,}"
+
+
 def arm_inputs(page, notes: list[tuple[int, int, int]]) -> None:
     actions = []
     for at_ms, lane, tail_ms in notes:
@@ -160,8 +164,9 @@ def run_smoke() -> None:
                     expect(history.locator("#difficulty-filter")).to_have_value("Four Lanes")
                     history.reload()
                     expect(history.locator("#record-count")).to_have_text("2 条记录")
-                    expect(history.locator("#best-score")).to_have_text(f"{second['score']:,}")
-                    expect(history.locator("#recent-score")).to_have_text(f"{second['score']:,}")
+                    expected_score = displayed_score(second["score"])
+                    expect(history.locator("#best-score")).to_have_text(expected_score)
+                    expect(history.locator("#recent-score")).to_have_text(expected_score)
                     expect(history.locator("#history-body tr")).to_have_count(2)
                     expect(history.locator(".trend-point")).to_have_count(2)
                     points = history.locator(".trend-point").evaluate_all("points => points.map(p => Number(p.getAttribute('cy')))")
@@ -191,7 +196,7 @@ def run_smoke() -> None:
 
                     library.reload()
                     library.get_by_role("button", name="选择 Four Lanes，4 键").click()
-                    expected = f"{second['score']:,}"
+                    expected = displayed_score(second["score"])
                     expect(library.locator(".selected-score-summary .score-best")).to_have_text(f"最佳 {expected}")
                     expect(library.locator(".selected-score-summary .score-recent")).to_have_text(f"最近 {expected}")
                     expect(library.locator(".score-preview .score-best").filter(has_text=expected)).to_be_visible()

@@ -208,18 +208,6 @@ python3 tools/midi_chart_maker/smoke.py
 
 GitHub Actions 还会执行 Python、Node.js 和浏览器交互检查，完整命令见 [CI 工作流](.github/workflows/ci.yml)。
 
-逐键判定分析提供真实浏览器冒烟和逻辑检查。首次运行前，在临时目录创建隔离环境并安装 Playwright 与 Chromium；Linux 缺少浏览器系统依赖时，将安装命令中的 `install chromium` 改为 `install --with-deps chromium`：
-
-```sh
-python3 -m venv "${TMPDIR:-/tmp}/venv"
-"${TMPDIR:-/tmp}/venv/bin/python" -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/venv/browsers" "${TMPDIR:-/tmp}/venv/bin/python" -m playwright install chromium
-node tools/judgement_analysis/analysis.test.cjs
-PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/venv/browsers" "${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py
-```
-
-浏览器冒烟会自动启动临时播放器，验证两段真实提前、滞后与漏击判定、分析时间轴定位，以及空输入新局清除上一局数据；无需手动启动服务。
-
 ## 工作区导航
 
 - `crates/mania-parser`、`crates/mania-validation`：谱面解析与验证。

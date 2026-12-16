@@ -757,6 +757,7 @@
       const end = state.practice.endMs;
       const position = Math.max(0, Math.min(duration, state.practice.playheadMs));
       els.timeline.max = String(duration);
+      els.timeline.step = '1';
       els.timeline.value = String(Math.min(duration, position));
       els.timeline.disabled = state.running && !state.paused;
       els.markA.disabled = state.running;
