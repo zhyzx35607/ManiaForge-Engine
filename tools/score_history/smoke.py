@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 from tools.result_replay.smoke import free_port, start_server, stop_server
 
 
@@ -86,12 +86,32 @@ def launch_song(library, difficulty: str, errors: list[str]):
 
 def play_song(game, notes: list[tuple[int, int, int]], round_number: int) -> dict:
     arm_inputs(game, notes)
-    with game.expect_response(lambda response: response.url.endswith("/api/results") and response.request.method == "POST", timeout=40_000) as saved:
-        game.locator("#start-button").click()
-        game.wait_for_function(
-            "n => document.querySelector('#race-state').textContent === `第 ${n} 轮完成`",
-            arg=round_number, timeout=40_000,
-        )
+    try:
+        with game.expect_response(lambda response: response.url.endswith("/api/results") and response.request.method == "POST", timeout=40_000) as saved:
+            game.locator("#start-button").click()
+            game.wait_for_function(
+                "n => document.querySelector('#race-state').textContent === `第 ${n} 轮完成`",
+                arg=round_number, timeout=40_000,
+            )
+    except PlaywrightTimeoutError as error:
+        diagnostics = game.evaluate("""() => {
+            const audio = document.querySelector('#chart-audio');
+            return {
+                state: document.querySelector('#race-state').textContent,
+                stats: document.querySelector('#round-stats').textContent,
+                notice: document.querySelector('#notice').textContent,
+                startDisabled: document.querySelector('#start-button').disabled,
+                audio: {
+                    currentTime: audio.currentTime,
+                    duration: audio.duration,
+                    paused: audio.paused,
+                    muted: audio.muted,
+                    seeking: audio.seeking,
+                    readyState: audio.readyState,
+                },
+            };
+        }""")
+        raise AssertionError(f"第 {round_number} 轮未结算或未保存成绩：{json.dumps(diagnostics, ensure_ascii=False)}") from error
     response = saved.value
     assert response.status == 201, response.text()
     result = response.json()["play"]
