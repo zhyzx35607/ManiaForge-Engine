@@ -83,16 +83,16 @@ python3 tools/input_calibration/serve.py
 node tools/input_calibration/flow_smoke.test.cjs
 ```
 
-启动成绩历史服务，并保持运行以接收曲库结算成绩：
+播放器会在结算时自动把成绩写入本机记录文件，无需额外启动成绩服务。也可以单独启动成绩历史网页：
 
 ```sh
 python3 -m tools.score_history.cli serve
 ```
 
-打开 <http://127.0.0.1:8769/> 查看成绩历史。曲库歌曲卡片和歌曲详情、播放器结算页均可打开成绩历史；历史页可按歌曲、难度和日期筛选，并展示个人最佳、最近成绩与最高分变化。刷新页面可读取新结算的记录。也可以用命令行筛选，例如：
+打开 <http://127.0.0.1:8769/> 查看成绩历史。曲库歌曲卡片和歌曲详情、播放器结算页也可直接打开历史页；页面可按歌曲、难度和日期筛选，并展示个人最佳、最近成绩与最高分变化。刷新页面可读取新结算的记录。也可以用命令行筛选，例如：
 
 ```sh
-python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "Normal" --from 2026-01-01 --json
+python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "四键轻松版" --from 2026-01-01 --json
 ```
 
 省略筛选选项会列出全部成绩。执行 `python3 -m tools.score_history.cli --help` 或 `python3 -m tools.score_history.cli list --help` 查看简体中文帮助。
@@ -103,7 +103,7 @@ python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "N
 PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
 ```
 
-该冒烟会隔离成绩文件，启动播放器并实际游玩 `Evening Garden — Warmup`，等待结算写入 `/api/results`，刷新成绩历史后按歌曲和难度筛选，并核对记录、最佳分、最近分、游玩次数和最高分趋势。
+该冒烟会隔离成绩文件，启动播放器和曲库，在 Loop Study 的 `Four Lanes` 谱上完成两局，再在 Paper Satellites 的 `Daybreak` 谱上完成一局。它会刷新成绩历史并按歌曲、难度和日期筛选，核对成绩记录、最佳分、最近分、记录数量和最高分趋势。
 
 记录默认沿用个人记录文件 `$XDG_DATA_HOME/maniaforge/personal-records.json`，未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/maniaforge/personal-records.json`，已有个人记录会显示在历史页。设置 `MANIAFORGE_SCORE_HISTORY_FILE` 或 `MANIAFORGE_RECORDS_FILE` 可指定记录文件路径。
 
@@ -140,7 +140,11 @@ python3 tools/midi_chart_maker/smoke.py
 
 ## 其他练习功能
 
-曲库支持收藏和连续歌单。添加歌曲时可指定谱面难度；结算后可以手动进入下一首或退出。自动续玩默认关闭，可在设置中启用。收藏、歌单和续玩偏好保存在本机；歌单数据位置可通过 `MANIAFORGE_PLAYLISTS_FILE` 设置。两首原创短曲的[歌单实玩冒烟步骤](tools/song_library/README.md#原创示例素材与手动冒烟)涵盖收藏、排序、结算续玩、取消倒计时和重启恢复；`python3 tools/song_library/smoke.py` 会在真实 Chromium 中自动游玩并验证这些流程。
+曲库支持收藏和连续歌单。添加歌曲时可指定谱面难度；结算后可以手动进入下一首或退出。自动续玩默认关闭，可在设置中启用。收藏、歌单和续玩偏好保存在本机；歌单数据位置可通过 `MANIAFORGE_PLAYLISTS_FILE` 设置。两首原创短曲的[歌单实玩冒烟步骤](tools/song_library/README.md#原创示例素材与手动冒烟)涵盖收藏、排序、结算续玩、取消倒计时和重启恢复；运行真实 Chromium 冒烟验证这些流程：
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/song_library/smoke.py
+```
 
 曲目详情页可以导入本机 `.lrc` 歌词；进入播放器后启用歌词显示。歌词依音频时间定位，也可按歌曲调整毫秒偏移。播放器顶部的输入偏移校准会根据节拍敲击给出建议，偏移只用于判定输入，不会改动谱面。
 
