@@ -1,11 +1,8 @@
 name: Rust CI
-on:
-  push:
-  pull_request:
+on: [push, pull_request]
 jobs:
-  rust:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -14,12 +11,6 @@ jobs:
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo fmt --check
-
-  logic:
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@v4
       - run: python3 -m unittest tools.song_library.test_index tools.song_library.test_serve tools.setlist_builder.test_setlist_store tools.playlists.test_playlists tools.input_calibration.test_settings tools.personal_records.test_store tools.score_history.test_store
       - run: python3 -m unittest tools.lrc_lyrics.test_lrc
       - run: python3 tools/midi_chart_maker/smoke.py
@@ -30,12 +21,6 @@ jobs:
       - run: node tools/judgement_analysis/analysis.test.cjs
       - run: node tools/ghost_race/tests/judgement-ledger.test.cjs
       - run: node tools/input_calibration/smoke.test.cjs
-
-  browser-core:
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -51,20 +36,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/judgement_analysis/smoke.py
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
-
-  browser-history:
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-      - run: python -m venv "${TMPDIR:-/tmp}/venv"
-      - run: ${TMPDIR:-/tmp}/venv/bin/python -m pip install playwright
-      - run: ${TMPDIR:-/tmp}/venv/bin/python -m playwright install --with-deps chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/song_library/smoke.py
