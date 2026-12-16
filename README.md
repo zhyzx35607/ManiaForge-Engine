@@ -50,7 +50,7 @@ python3 tools/song_library/serve.py
 已安装 Playwright 和 Chromium 后，可运行真实浏览器冒烟，使用本地 Loop Study 谱面完成两局，并核对重玩时歌曲、难度、成绩记录及返回选歌入口：
 
 ```sh
-python3 tools/result_replay/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/venv/browsers" "${TMPDIR:-/tmp}/venv/bin/python" tools/result_replay/smoke.py
 ```
 
 在曲库歌曲列表中点击“试听”即可播放歌曲片段，也可暂停、调整音量或切换歌曲。谱面的 `PreviewTime`（毫秒）可指定试听起点；未设置时会自动选取片段。试听使用曲库中的原音频，开始正式游玩时仍从谱面正式起点加载。
@@ -100,7 +100,7 @@ python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "N
 可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需要先按下方说明安装 Playwright 与 Chromium）：
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/venv/browsers" "${TMPDIR:-/tmp}/venv/bin/python" tools/score_history/smoke.py
 ```
 
 该冒烟会隔离成绩文件，启动播放器并实际游玩 `Evening Garden — Warmup`，等待结算写入 `/api/results`，刷新成绩历史后按歌曲和难度筛选，并核对记录、最佳分、最近分、游玩次数和最高分趋势。
@@ -146,11 +146,13 @@ python3 tools/midi_chart_maker/smoke.py
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
-首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
+首次运行真实浏览器冒烟前，安装 Playwright、Chromium 和 Chromium 的系统运行库；Linux 上安装系统运行库可能需要 `sudo`：
 
 ```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+python3 -m venv "${TMPDIR:-/tmp}/venv"
+"${TMPDIR:-/tmp}/venv/bin/python" -m pip install playwright
+PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/venv/browsers" "${TMPDIR:-/tmp}/venv/bin/python" -m playwright install --with-deps chromium
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${TMPDIR:-/tmp}/venv/browsers}"
 ```
 
 运行逐键分析的统计测试和真实浏览器冒烟：
@@ -211,12 +213,13 @@ node tools/ghost_race/tests/judgement-ledger.test.cjs
 node tools/input_calibration/smoke.test.cjs
 ```
 
-真实浏览器冒烟需要 Playwright 和 Chromium。可在临时目录创建独立 Python 环境并安装 Playwright；已有浏览器时，将 `PLAYWRIGHT_BROWSERS_PATH` 指向浏览器缓存目录，避免重复下载。以下命令默认复用 `$HOME/.cache/ms-playwright` 中的 Chromium：
+真实浏览器冒烟需要 Playwright、与其版本匹配的 Chromium 及 Chromium 的系统运行库。新环境可按下面的命令创建独立 Python 环境，并将 Playwright 与 Chromium 安装到临时目录；Linux 上 `--with-deps` 会安装系统运行库，可能需要 `sudo`。已有 Playwright 浏览器缓存时，只有该缓存含有与已安装 Playwright 版本匹配的 Chromium 才可跳过浏览器安装步骤，并将 `PLAYWRIGHT_BROWSERS_PATH` 指向该缓存目录。
 
 ```sh
 python3 -m venv "${TMPDIR:-/tmp}/venv"
 "${TMPDIR:-/tmp}/venv/bin/python" -m pip install playwright
-export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/venv/browsers" "${TMPDIR:-/tmp}/venv/bin/python" -m playwright install --with-deps chromium
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${TMPDIR:-/tmp}/venv/browsers}"
 "${TMPDIR:-/tmp}/venv/bin/python" tools/section_practice/smoke.py
 "${TMPDIR:-/tmp}/venv/bin/python" tools/keybinding_editor/smoke.py
 "${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py

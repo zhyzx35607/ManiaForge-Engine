@@ -301,6 +301,7 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
 
     page.locator("#rate").select_option("0.75")
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
+    page.evaluate("window.practiceLoopSeeks.length = 0")
     page.locator("#start-button").click()
     wait_for_playback_start(page, len(RATES) + 1)
     page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
