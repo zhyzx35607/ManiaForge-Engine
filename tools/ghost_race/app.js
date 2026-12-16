@@ -13,6 +13,7 @@
   const SECTION_COUNT = 4;
   const CLIP_STORAGE_KEY = 'maniaforge.section-practice.v1'; // gitleaks:allow -- stable browser storage namespace, not a credential
   const JUDGEMENT_ANALYSIS_KEY = 'maniaforge.judgement-analysis.v1';
+  const JUDGEMENT_ANALYSIS_RETURN_KEY = 'maniaforge.judgement-analysis-return.v1';
   const PRACTICE_RATES = [0.5, 0.75, 0.9, 1];
   const DEFAULT_KEY_LABELS = ['S', 'D', 'K', 'L', 'A', 'F', 'J', ';', 'Q', 'W', 'E', 'R', 'U', 'I', 'O', 'P', 'Z', 'X'];
   const SHIFTED_PUNCTUATION = { ':': ';', '<': ',', '>': '.', '?': '/', '{': '[', '}': ']', '_': '-', '+': '=', '"': "'", '~': '`' };
@@ -811,11 +812,12 @@
     }
     function clearJudgementAnalysis() {
       root.sessionStorage.removeItem(JUDGEMENT_ANALYSIS_KEY);
+      root.sessionStorage.removeItem(JUDGEMENT_ANALYSIS_RETURN_KEY);
       const analysisButton = doc.getElementById('judgement-analysis');
       if (analysisButton) analysisButton.hidden = true;
     }
-    function setClipRange(start, end) {
-      clearJudgementAnalysis();
+    function setClipRange(start, end, preserveJudgementAnalysis = false) {
+      if (!preserveJudgementAnalysis) clearJudgementAnalysis();
       if (state.practice.timer) { clearTimeout(state.practice.timer); state.practice.timer = 0; els.start.disabled = false; }
       const range = sectionPractice.clampRange(start, end, state.chart.duration_ms);
       state.practice.startMs = range.start_ms;
@@ -918,7 +920,7 @@
     }
 
     async function loadChartText(text, label, sourceUrl = '', options = {}) {
-      resetRace();
+      resetRace({ preserveJudgementAnalysis: options.preserveJudgementAnalysis });
       state.chart = null;
       state.ghost = null;
       els.start.disabled = true;
@@ -926,7 +928,7 @@
       try {
         setChartText(text, label, sourceUrl);
         await resolveGhost();
-        applyRequestedPracticeRange();
+        applyRequestedPracticeRange(options.preserveJudgementAnalysis);
         const queryAutostart = !state.playlist.active && new URLSearchParams(root.location?.search || '').get('autostart') === '1';
         if (options.autoStart ?? queryAutostart) start();
         return Boolean(state.chart && state.ghost);
@@ -963,13 +965,13 @@
       draw();
     }
 
-    function applyRequestedPracticeRange() {
+    function applyRequestedPracticeRange(preserveJudgementAnalysis = false) {
       if (!state.chart) return;
       const params = new URLSearchParams(root.location?.search || '');
       const startMs = Number(params.get('clipStart'));
       const endMs = Number(params.get('clipEnd'));
       if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return;
-      setClipRange(startMs, endMs);
+      setClipRange(startMs, endMs, preserveJudgementAnalysis);
       const positionMs = Number(params.get('position'));
       if (Number.isFinite(positionMs)) {
         state.practice.playheadMs = Math.max(state.practice.startMs, Math.min(state.practice.endMs, positionMs));
@@ -1044,8 +1046,8 @@
       return SHIFTED_PUNCTUATION[label] || label;
     }
 
-    function resetRace() {
-      clearJudgementAnalysis();
+    function resetRace(options = {}) {
+      if (!options.preserveJudgementAnalysis) clearJudgementAnalysis();
       cancelAnimationFrame(state.raf);
       clearTimeout(state.practice.timer); state.practice.timer = 0;
       els.audio.pause();
@@ -1186,20 +1188,20 @@
       els.exportJson.disabled = !hasRun; els.exportHtml.disabled = !hasRun;
       const analysisButton = doc.getElementById('judgement-analysis');
       if (analysisButton) {
-        analysisButton.hidden = !hasRun;
-        if (hasRun) {
-          try {
-            const ledger = root.JudgementLedger;
-            if (!ledger || typeof ledger.captureRun !== 'function') throw new Error('逐键记录模块尚未载入。');
-            const alignment = align(clipChart, eventsForClip(state.playerEvents), Infinity, state.timingOffsetMs);
-            const analysis = ledger.captureRun(clipChart, alignment, state.timingOffsetMs, state.chart.sourceText || '', state.practice.startMs, state.completedResult.played_at);
+        analysisButton.hidden = true;
+        try {
+          const ledger = root.JudgementLedger;
+          if (!ledger || typeof ledger.captureRun !== 'function') throw new Error('逐键记录模块尚未载入。');
+          const alignment = align(clipChart, eventsForClip(state.playerEvents), Infinity, state.timingOffsetMs);
+          const analysis = ledger.captureRun(clipChart, alignment, state.timingOffsetMs, state.chart.sourceText || '', state.practice.startMs, state.completedResult.played_at);
+          if (analysis.records.length > 0) {
             analysis.chart.duration_ms = state.chart.duration_ms;
             analysis.clip.end_ms = state.practice.endMs;
             root.sessionStorage.setItem(JUDGEMENT_ANALYSIS_KEY, JSON.stringify(analysis));
-          } catch (error) {
-            analysisButton.hidden = true;
-            notice(`无法保存本局逐键分析：${error.message}`, true);
+            analysisButton.hidden = false;
           }
+        } catch (error) {
+          notice(`无法保存本局逐键分析：${error.message}`, true);
         }
       }
       els.retrySong.disabled = !hasRun;
@@ -1611,7 +1613,10 @@
     els.exportJson.addEventListener('click', () => exportResult('json'));
     els.exportHtml.addEventListener('click', () => exportResult('html'));
     const analysisButton = doc.getElementById('judgement-analysis');
-    if (analysisButton) analysisButton.addEventListener('click', () => { root.location.href = '/judgement-analysis/'; });
+    if (analysisButton) analysisButton.addEventListener('click', () => {
+      root.sessionStorage.setItem(JUDGEMENT_ANALYSIS_RETURN_KEY, '1');
+      root.location.href = '/judgement-analysis/';
+    });
     doc.addEventListener('keydown', event => {
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
@@ -1637,6 +1642,21 @@
     let handoff = null;
     try { handoff = decodeChart(root.location?.hash || ''); }
     catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
+    let analysisReturn = null;
+    try {
+      if (root.sessionStorage.getItem(JUDGEMENT_ANALYSIS_RETURN_KEY) === '1') {
+        root.sessionStorage.removeItem(JUDGEMENT_ANALYSIS_RETURN_KEY);
+        const run = JSON.parse(root.sessionStorage.getItem(JUDGEMENT_ANALYSIS_KEY) || 'null');
+        const clip = run?.clip;
+        if (run?.schema_version === 1 && typeof run.chart_text === 'string' && run.chart_text.length > 0 && Array.isArray(run.records) && run.records.length > 0 && Number.isFinite(clip?.start_ms) && Number.isFinite(clip?.end_ms) && clip.end_ms > clip.start_ms) {
+          analysisReturn = run;
+        } else {
+          clearJudgementAnalysis();
+        }
+      }
+    } catch (_) {
+      clearJudgementAnalysis();
+    }
     if (state.playlist.active) {
       els.ghostSelect.value = 'target';
       loadPlaylistContext().catch(error => {
@@ -1651,6 +1671,13 @@
         playlistCancel.hidden = true;
         setStatus(message, 'error');
         notice(message, true);
+      });
+    } else if (analysisReturn) {
+      els.ghostSelect.value = 'target';
+      loadChartText(analysisReturn.chart_text, analysisReturn.chart?.title || '分析记录谱面', '', { preserveJudgementAnalysis: true }).then(loaded => {
+        if (!loaded) { clearJudgementAnalysis(); return; }
+        setClipRange(analysisReturn.clip.start_ms, analysisReturn.clip.end_ms, true);
+        if (analysisButton) analysisButton.hidden = false;
       });
     } else if (handoff !== null) {
       els.ghostSelect.value = 'target';

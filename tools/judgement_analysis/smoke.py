@@ -146,6 +146,7 @@ def main() -> None:
             run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert run["timing_offset_ms"] == 25
             assert run["chart"]["duration_ms"] == 12001, run["chart"]
+            assert run["clip"] == {"start_ms": 0, "end_ms": 12001}, run["clip"]
             assert len(run["records"]) == 6, run["records"]
             assert [record["time_ms"] for record in run["records"]] == [0, 2000, 7000, 10000, 11000, 12000], run["records"]
             for early, late, missed in (run["records"][:3], run["records"][3:]):
@@ -155,6 +156,7 @@ def main() -> None:
             assert all(abs(record["error_ms"] + 15) <= 3 for record in (run["records"][0], run["records"][3])), run["records"]
             assert all(abs(record["error_ms"] - 45) <= 3 for record in (run["records"][1], run["records"][4])), run["records"]
 
+            page.evaluate("window.addEventListener('unload', () => {})")
             page.locator("#judgement-analysis").click()
             page.wait_for_url("**/judgement-analysis/")
             analysis = page.locator("#phrase-summary")
@@ -226,12 +228,23 @@ def main() -> None:
             page.go_back(wait_until="domcontentloaded")
             page.wait_for_url(base)
             page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
+            assert "双乐段判定分析冒烟短谱" in page.locator("#chart-title").inner_text()
+            assert page.locator("#point-b").inner_text() == "B 00:12.0"
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
+            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis-return.v1')") is None
+            if page.locator("#loop-enabled").is_checked():
+                page.locator("label.toggle:has(#loop-enabled) .switch").click()
+            assert not page.locator("#loop-enabled").is_checked()
             page.locator("#start-button").click()
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
             assert page.locator("#judgement-analysis").is_hidden()
             page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
-            page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
+            try:
+                page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
+            except Exception:
+                print("空输入结算诊断:", page.locator("#notice").inner_text(), page.locator("#race-state").inner_text())
+                print("会话存储:", page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')"))
+                raise
             empty_run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert len(empty_run["records"]) == 6
             assert all(record["judgment"] == "miss" and record["error_ms"] is None for record in empty_run["records"]), empty_run["records"]
