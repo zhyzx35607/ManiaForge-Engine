@@ -14,7 +14,7 @@ ManiaForge Engine 是一套开源的 osu!mania 谱面工具，包含谱面分析
 
 ## 安装与启动
 
-浏览器工具需要 Python 3；Rust 命令行工具需要稳定版 Rust 和 Cargo。无需安装 JavaScript 前端套件。
+本地浏览器工具服务使用 Python 3 标准库，无需安装 JavaScript 前端套件；Rust 命令行工具需要稳定版 Rust 和 Cargo。运行 Node.js 检查需要 Node.js；运行真实浏览器冒烟还需要 Playwright 与 Chromium，安装步骤见下文。
 
 ### 一键启动曲库和播放器
 
@@ -179,25 +179,53 @@ python3 tools/ghost_race/serve.py
 
 ## 构建与检查
 
-构建 Rust 命令行工具：
+构建并查看 Rust 命令行工具帮助：
 
 ```sh
 cargo build --release -p mania-cli
 cargo run -p mania-cli -- --help
 ```
 
-命令行帮助以简体中文列出谱面检查、难度分析、转换和批量扫描等命令；成绩历史命令可运行 `python3 -m tools.score_history.cli --help` 查看。
+成绩历史命令行帮助：
 
-运行 Rust 工作区和 MIDI 制谱检查：
+```sh
+python3 -m tools.score_history.cli --help
+python3 -m tools.score_history.cli list --help
+```
+
+以下是仓库当前 GitHub Actions 中的本地 Rust、Python、Node.js 检查命令；在仓库根目录执行：
 
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
+python3 -m unittest tools.song_library.test_index tools.song_library.test_serve tools.setlist_builder.test_setlist_store tools.playlists.test_playlists tools.input_calibration.test_settings tools.personal_records.test_store tools.score_history.test_store
+python3 -m unittest tools.lrc_lyrics.test_lrc
 python3 tools/midi_chart_maker/smoke.py
+node tools/input_calibration/flow_smoke.test.cjs
+node tools/ghost_race/tests/smoke.test.cjs
+node tools/practice_speed/clock.test.cjs
+node tools/personal_records/tests/grouping.test.cjs
+node tools/judgement_analysis/analysis.test.cjs
+node tools/ghost_race/tests/judgement-ledger.test.cjs
+node tools/input_calibration/smoke.test.cjs
 ```
 
-GitHub Actions 还会执行 Python、Node.js 和浏览器交互检查，完整命令见 [CI 工作流](.github/workflows/ci.yml)。
+真实浏览器冒烟需要 Playwright 和 Chromium。可在临时目录创建独立 Python 环境并安装 Playwright；已有浏览器时，将 `PLAYWRIGHT_BROWSERS_PATH` 指向浏览器缓存目录，避免重复下载。以下命令默认复用 `$HOME/.cache/ms-playwright` 中的 Chromium：
+
+```sh
+python3 -m venv "${TMPDIR:-/tmp}/venv"
+"${TMPDIR:-/tmp}/venv/bin/python" -m pip install playwright
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+"${TMPDIR:-/tmp}/venv/bin/python" tools/section_practice/smoke.py
+"${TMPDIR:-/tmp}/venv/bin/python" tools/keybinding_editor/smoke.py
+"${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py
+"${TMPDIR:-/tmp}/venv/bin/python" tools/song_library/smoke.py
+"${TMPDIR:-/tmp}/venv/bin/python" tools/result_replay/smoke.py
+"${TMPDIR:-/tmp}/venv/bin/python" tools/score_history/smoke.py
+```
+
+`result_replay/smoke.py` 验证结算后重玩同一曲目及返回选歌；`score_history/smoke.py` 则独立验证成绩写入、刷新、歌曲/难度/日期筛选、趋势图及曲库的最佳/最近成绩。各浏览器冒烟使用隔离的临时数据，不覆盖个人成绩。CI 工作流还包含这些检查的依赖安装步骤，详见 [CI 工作流](.github/workflows/ci.yml)。
 
 ## 工作区导航
 

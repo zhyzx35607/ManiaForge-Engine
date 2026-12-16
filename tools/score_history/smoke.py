@@ -105,7 +105,7 @@ def play_song(game, notes: list[tuple[int, int, int]], round_number: int) -> dic
 
 def run_smoke() -> None:
     player = library_server = None
-    with tempfile.TemporaryDirectory(prefix=".score-history-smoke-", dir=ROOT) as temporary:
+    with tempfile.TemporaryDirectory(prefix="maniaforge-score-history-") as temporary:
         data = Path(temporary)
         songs = data / "songs"
         shutil.copytree(LIBRARY / "fixtures", songs)
