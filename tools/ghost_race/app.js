@@ -936,8 +936,8 @@
       }
     }
 
-    async function loadChart(source, label) {
-      resetRace();
+    async function loadChart(source, label, options = {}) {
+      resetRace(options);
       state.chart = null;
       state.ghost = null;
       els.start.disabled = true;
@@ -1044,8 +1044,13 @@
       return SHIFTED_PUNCTUATION[label] || label;
     }
 
-    function resetRace() {
-      clearJudgementAnalysis();
+    function resetRace({ preserveJudgementAnalysis = false } = {}) {
+      if (preserveJudgementAnalysis) {
+        const analysisButton = doc.getElementById('judgement-analysis');
+        if (analysisButton) analysisButton.hidden = root.sessionStorage.getItem(JUDGEMENT_ANALYSIS_KEY) === null;
+      } else {
+        clearJudgementAnalysis();
+      }
       cancelAnimationFrame(state.raf);
       clearTimeout(state.practice.timer); state.practice.timer = 0;
       els.audio.pause();
@@ -1656,7 +1661,10 @@
       els.ghostSelect.value = 'target';
       loadChartText(handoff, 'Edited chart from Chart Editor');
     } else {
-      loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text);
+      const navigationType = root.performance?.getEntriesByType?.('navigation')?.[0]?.type;
+      loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text, {
+        preserveJudgementAnalysis: navigationType === 'back_forward'
+      });
     }
     loadLyrics();
     loadTimingSettings();

@@ -237,13 +237,24 @@ def main() -> None:
             page.wait_for_url(base)
             page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
+            page.wait_for_function("!document.querySelector('#start-button').disabled")
             page.locator("#start-button").click()
+            page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
             assert page.locator("#judgement-analysis").is_hidden()
+
+            restart_chart = temp_path / "restart-two-sections.osu"
+            restart_chart.write_bytes(CHART.read_bytes())
+            page.locator("#chart-file").set_input_files(str(restart_chart))
+            page.wait_for_function("document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱')")
+            page.wait_for_function("!document.querySelector('#start-button').disabled")
+            page.locator("#clear-clip").click()
+            assert page.locator("#point-b").inner_text() == "B 00:12.0"
+            page.locator("#start-button").click()
             page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
             empty_run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
-            assert len(empty_run["records"]) == 6
+            assert len(empty_run["records"]) == 6, empty_run
             assert all(record["judgment"] == "miss" and record["error_ms"] is None for record in empty_run["records"]), empty_run["records"]
             page.locator("#judgement-analysis").click()
             page.wait_for_url("**/judgement-analysis/")
