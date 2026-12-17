@@ -199,6 +199,23 @@ python3 tools/midi_chart_maker/smoke.py
 
 GitHub Actions 还会执行 Python、Node.js 和浏览器交互检查，完整命令见 [CI 工作流](.github/workflows/ci.yml)。
 
+### 选段循环冒烟故障复现与验证
+
+Rust CI 的 `test` 作业曾在真实 Chromium 步骤 `python tools/section_practice/smoke.py` 失败。使用同一冒烟命令本地复现时，失败位于 `verify_section_loop` 的 0.75× 回跳速度断言：追踪器跨速度轮次累积所有音频跳转，而断言只按跳转起止时间筛选，因此先前 0.9× 和 1.0× 轮次的回跳会被误认为当前 0.75× 循环证据。播放器循环和成绩记录路径不需改变。
+
+为复现完整浏览器冒烟（先安装 Playwright 与 Chromium，参见上方安装命令）：
+
+```sh
+TMPDIR=/tmp/maniaforge-ci PLAYWRIGHT_BROWSERS_PATH=/tmp/maniaforge-ci/venv/browsers /tmp/maniaforge-ci/venv/bin/python tools/section_practice/smoke.py
+```
+
+追踪现在以当前循环开始时的单调时钟时间隔离证据；回归测试确保前序轮次的匹配回跳不会进入当前轮统计。运行针对性检查及真实浏览器验证：
+
+```sh
+python3 -m unittest tools.section_practice.test_loop_trace
+TMPDIR=/tmp/maniaforge-ci PLAYWRIGHT_BROWSERS_PATH=/tmp/maniaforge-ci/venv/browsers /tmp/maniaforge-ci/venv/bin/python tools/section_practice/smoke.py
+```
+
 ## 工作区导航
 
 - `crates/mania-parser`、`crates/mania-validation`：谱面解析与验证。

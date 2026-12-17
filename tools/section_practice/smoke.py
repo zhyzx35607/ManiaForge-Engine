@@ -21,6 +21,11 @@ os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(Path(os.environ.get("TMPDI
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.section_practice.loop_trace import select_current_loopbacks
+
 CHART = ROOT / "tools/section_practice/fixtures/loop-study.osu"
 KEYS = "sdkl"
 RATES = (0.5, 0.75, 0.9, 1.0)
@@ -303,12 +308,13 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
     wait_for_playback_start(page, len(RATES) + 1)
-    page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
-        seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
-    ).length >= 2""", polling=10, timeout=20_000)
-    loopbacks = page.evaluate("""() => window.practiceLoopSeeks.filter(seek =>
-        seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
-    )""")
+    loop_started_at = page.evaluate("performance.now()")
+    page.wait_for_function("""startedAt => window.practiceLoopSeeks.filter(seek =>
+        seek.at >= startedAt && seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
+    ).length >= 2""", arg=loop_started_at, polling=10, timeout=20_000)
+    loopbacks = select_current_loopbacks(
+        page.evaluate("() => window.practiceLoopSeeks"), loop_started_at
+    )
     assert all(abs(seek["rate"] - 0.75) < 0.001 for seek in loopbacks), loopbacks
     loop_intervals = [
         later["at"] - earlier["at"]
