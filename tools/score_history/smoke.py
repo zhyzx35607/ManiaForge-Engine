@@ -72,14 +72,7 @@ def launch_song(library, difficulty: str, errors: list[str]):
     game.wait_for_function("document.querySelector('#chart-audio').readyState >= 4")
     expect(game.locator("#chart-details")).to_contain_text(difficulty)
     game.locator("#ghost-select").select_option("target")
-    if game.locator("#loop-enabled").is_checked():
-        game.locator("label.toggle").filter(has=game.locator("#loop-enabled")).click()
-    game.locator("#timeline-position").evaluate("""input => {
-        input.value = input.max;
-        input.dispatchEvent(new Event('input', {bubbles: true}));
-        input.dispatchEvent(new Event('change', {bubbles: true}));
-    }""")
-    game.locator("#mark-b").click()
+    game.locator("#clear-clip").click()
     expect(game.locator("#point-a")).to_have_text("A 00:00.0")
     return game
 
@@ -105,7 +98,7 @@ def play_song(game, notes: list[tuple[int, int, int]], round_number: int) -> dic
 
 def run_smoke() -> None:
     player = library_server = None
-    with tempfile.TemporaryDirectory(prefix=".score-history-smoke-", dir=ROOT) as temporary:
+    with tempfile.TemporaryDirectory(prefix="score-history-smoke-") as temporary:
         data = Path(temporary)
         songs = data / "songs"
         shutil.copytree(LIBRARY / "fixtures", songs)

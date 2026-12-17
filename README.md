@@ -100,7 +100,8 @@ python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "N
 可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需要先按下方说明安装 Playwright 与 Chromium）：
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${TMPDIR:-/tmp}/venv/browsers}" \
+"${TMPDIR:-/tmp}/venv/bin/python" tools/score_history/smoke.py
 ```
 
 该冒烟会隔离成绩文件，启动播放器并实际游玩 `Evening Garden — Warmup`，等待结算写入 `/api/results`，刷新成绩历史后按歌曲和难度筛选，并核对记录、最佳分、最近分、游玩次数和最高分趋势。
@@ -146,27 +147,31 @@ python3 tools/midi_chart_maker/smoke.py
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
-逐键判定分析会在每轮结算后生成可读的乐段统计、逐键记录和可点击时间轴。真实浏览器冒烟会在隔离设置中载入仓库示例谱面，通过播放器实际判定并打开分析页；每个十秒乐段应各有 1 次早击、1 次晚击、2 个命中样本和 1 次漏击。要在本机复现，先准备隔离的 Python 环境和 Playwright Chromium：
+从仓库根目录创建 Python 3 虚拟环境，并安装 Playwright 和 Chromium。安装和运行均使用 `PLAYWRIGHT_BROWSERS_PATH` 指定的浏览器目录，默认路径为 `${TMPDIR:-/tmp}/venv/browsers`。
 
 ```sh
-SMOKE_TMPDIR="${TMPDIR:-/tmp}"
-SMOKE_VENV="$SMOKE_TMPDIR/venv"
+SMOKE_VENV="${TMPDIR:-/tmp}/venv"
 python3 -m venv "$SMOKE_VENV"
 "$SMOKE_VENV/bin/python" -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH="$SMOKE_VENV/browsers" "$SMOKE_VENV/bin/python" -m playwright install chromium
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$SMOKE_VENV/browsers}" \
+"$SMOKE_VENV/bin/python" -m playwright install chromium
 ```
 
-运行统计测试、真实播放器冒烟并保留分析页截图：
+Linux 环境缺少 Chromium 所需的系统库时，可在安装命令的 `install` 后加上 `--with-deps`。
+
+安装完成后，从仓库根目录用 Node.js 运行两项测试。最后一条命令执行真实浏览器冒烟并将完整分析页保存到 `${TMPDIR:-/tmp}/judgement-analysis.png`。
 
 ```sh
 node tools/judgement_analysis/analysis.test.cjs
 node tools/ghost_race/tests/judgement-ledger.test.cjs
-MANIAFORGE_JUDGEMENT_SCREENSHOT="$SMOKE_TMPDIR/judgement-analysis.png" \
-PLAYWRIGHT_BROWSERS_PATH="$SMOKE_VENV/browsers" \
-"$SMOKE_VENV/bin/python" tools/judgement_analysis/smoke.py
+MANIAFORGE_JUDGEMENT_SCREENSHOT="${TMPDIR:-/tmp}/judgement-analysis.png" \
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${TMPDIR:-/tmp}/venv/browsers}" \
+"${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py
 ```
 
-冒烟完成后，可打开 `$SMOKE_TMPDIR/judgement-analysis.png` 检查真实分析结果；终端应显示“真实游戏冒烟通过”。若要手动游玩并查看结算结果，运行 `python3 tools/ghost_race/serve.py`，再按下方“实机手动冒烟”步骤载入同一示例谱面。
+冒烟使用临时成绩和设置文件，以 `+25 ms` 输入偏移游玩示例谱面。截图中两个十秒乐段各应显示 1 次早击、1 次晚击、2 个命中样本和 1 次漏击。脚本还会检查逐键记录、时间轴定位及重开后清除旧分析，成功时在终端显示“真实游戏冒烟通过”。
+
+手动复现可按[实机手动冒烟](#实机手动冒烟)步骤载入同一示例谱面。
 
 ### 实机手动冒烟
 
