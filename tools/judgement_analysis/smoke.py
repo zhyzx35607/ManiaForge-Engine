@@ -31,15 +31,25 @@ def free_port() -> int:
 
 def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, chartTimeMs}) => new Promise(resolve => {
+        """({key, chartTimeMs, timeoutMs}) => new Promise((resolve, reject) => {
           const timeline = document.querySelector('#timeline-position');
+          let frameId = 0;
+          const timeoutId = window.setTimeout(() => {
+            cancelAnimationFrame(frameId);
+            reject(new Error(`谱面时间 ${chartTimeMs} ms 未在 ${timeoutMs} ms 内到达`));
+          }, timeoutMs);
           function scheduleHit(frameTime) {
             const position = Number(timeline.value);
             if (position < chartTimeMs - 120) {
-              requestAnimationFrame(scheduleHit);
+              frameId = requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            window.clearTimeout(timeoutId);
+            const event = new KeyboardEvent('keydown', {
+              key,
+              code: `Key${key.toUpperCase()}`,
+              bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
@@ -48,9 +58,9 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
             document.dispatchEvent(event);
             resolve();
           }
-          requestAnimationFrame(scheduleHit);
+          frameId = requestAnimationFrame(scheduleHit);
         })""",
-        {"key": key, "chartTimeMs": chart_time_ms},
+        {"key": key, "chartTimeMs": chart_time_ms, "timeoutMs": 10_000},
     )
 
 
@@ -113,6 +123,14 @@ def main() -> None:
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
             assert not page.locator("#loop-enabled").is_checked()
+            page.evaluate("""() => {
+              const timeline = document.querySelector('#timeline-position');
+              timeline.value = timeline.max;
+              timeline.dispatchEvent(new Event('input', { bubbles: true }));
+            }""")
+            page.locator("#mark-b").click()
+            page.locator("#nudge-b-forward").click()
+            assert page.locator("#point-b").inner_text() == "B 00:12.0"
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
@@ -135,6 +153,7 @@ def main() -> None:
             run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert run["timing_offset_ms"] == 25
             assert run["chart"]["duration_ms"] == 12001, run["chart"]
+            assert run["clip"]["end_ms"] == 12001, run["clip"]
             assert len(run["records"]) == 6, run["records"]
             assert [record["time_ms"] for record in run["records"]] == [0, 2000, 7000, 10000, 11000, 12000], run["records"]
             for early, late, missed in (run["records"][:3], run["records"][3:]):
