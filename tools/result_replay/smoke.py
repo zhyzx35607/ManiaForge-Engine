@@ -152,6 +152,29 @@ def run_smoke() -> None:
         library_file = data / "song-library.json"
         library_file.write_text(json.dumps({"version": 1, "roots": [str(song_root)]}), encoding="utf-8")
         records_file = data / "records.json"
+        preexisting_record = {
+            "schema_version": 1,
+            "chart_id": "preexisting-user-record",
+            "chart": {
+                "title": "既有成绩保留测试",
+                "artist": "隔离测试数据",
+                "difficulty": "历史难度",
+                "keys": 4,
+                "objects": 1,
+                "duration_ms": 1000,
+            },
+            "practice": False,
+            "rate": 1.0,
+            "score_mode": "maniaforge-practice-v1",
+            "score": 98765,
+            "accuracy": 0.99,
+            "combo": 1,
+            "played_at": "2024-01-02T03:04:05Z",
+            "song_id": "preexisting-user-song",
+            "chart_title": "既有成绩保留测试",
+            "chart_artist": "隔离测试数据",
+        }
+        records_file.write_text(json.dumps([preexisting_record], ensure_ascii=False), encoding="utf-8")
         env = os.environ.copy()
         env.update({
             "MANIAFORGE_SONG_LIBRARY_FILE": str(library_file),
@@ -234,16 +257,18 @@ def run_smoke() -> None:
 
                     deadline = time.monotonic() + 5
                     while time.monotonic() < deadline:
-                        if records_file.exists() and len(json.loads(records_file.read_text(encoding="utf-8"))) == 2:
+                        if records_file.exists() and len(json.loads(records_file.read_text(encoding="utf-8"))) == 3:
                             break
                         time.sleep(0.05)
                     records = json.loads(records_file.read_text(encoding="utf-8"))
-                    assert len(records) == 2, f"重玩前后应各写入一条成绩：{len(records)}"
-                    assert all(record["chart"]["title"] == "Loop Study" for record in records)
-                    assert all(record["chart"]["difficulty"] == "Four Lanes" for record in records)
-                    assert all(record["rate"] == float(RATE) for record in records)
-                    assert records[0]["played_at"] != records[1]["played_at"]
-                    assert all(record["accuracy"] > 0 for record in records)
+                    assert len(records) == 3, f"既有成绩应保留，且重玩前后各追加一条：{len(records)}"
+                    assert records[0] == preexisting_record, "既有成绩被覆盖或改写"
+                    replay_records = records[1:]
+                    assert all(record["chart"]["title"] == "Loop Study" for record in replay_records)
+                    assert all(record["chart"]["difficulty"] == "Four Lanes" for record in replay_records)
+                    assert all(record["rate"] == float(RATE) for record in replay_records)
+                    assert replay_records[0]["played_at"] != replay_records[1]["played_at"]
+                    assert all(record["accuracy"] > 0 for record in replay_records)
 
                     game.locator("#return-library").click()
                     game.wait_for_load_state("domcontentloaded")
@@ -253,7 +278,7 @@ def run_smoke() -> None:
                 finally:
                     if browser.is_connected():
                         browser.close()
-            print("真实谱面冒烟通过：从歌库启动 Loop Study / Four Lanes，以 0.90× 完成两轮同片段游玩；第二次结算与两条成绩记录正常，并能返回选歌页。")
+            print("真实谱面冒烟通过：从歌库启动 Loop Study / Four Lanes，以 0.90× 完成两轮同片段游玩；既有成绩保留、两条新成绩追加，并能返回选歌页。")
         finally:
             stop_server(library)
             stop_server(player)

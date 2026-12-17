@@ -47,7 +47,7 @@ python3 tools/song_library/serve.py
 
 “再来一次”会作为独立的一局运行，练习循环会在新局开始时停止，避免上一局的循环状态影响重玩。
 
-已安装 Playwright 和 Chromium 后，可运行真实浏览器冒烟，使用本地 Loop Study 谱面完成两局，并核对重玩时歌曲、难度、成绩记录及返回选歌入口：
+已安装 Playwright 和 Chromium 后，可运行真实浏览器冒烟，使用本地 Loop Study 谱面完成两局，并核对隔离记录中的既有成绩未变、新成绩正常追加，以及重玩时歌曲、难度和返回选歌入口：
 
 ```sh
 python3 tools/result_replay/smoke.py

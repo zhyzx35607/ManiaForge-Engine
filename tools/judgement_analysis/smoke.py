@@ -31,24 +31,40 @@ def free_port() -> int:
 
 def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, chartTimeMs}) => new Promise(resolve => {
+        """({key, chartTimeMs}) => new Promise((resolve, reject) => {
           const timeline = document.querySelector('#timeline-position');
+          const audio = document.querySelector('#chart-audio');
+          let frameId;
+          const timeoutId = setTimeout(() => {
+            if (frameId !== undefined) cancelAnimationFrame(frameId);
+            const position = timeline?.value ?? 'missing';
+            const state = document.querySelector('#race-state')?.textContent ?? 'missing';
+            const audioState = audio ? `${audio.currentTime.toFixed(3)}s, paused=${audio.paused}` : 'missing';
+            reject(new Error(`等待谱面时间 ${chartTimeMs} ms 超时；时间轴=${position} ms，练习状态=${state}，音频=${audioState}`));
+          }, 15000);
           function scheduleHit(frameTime) {
-            const position = Number(timeline.value);
-            if (position < chartTimeMs - 120) {
-              requestAnimationFrame(scheduleHit);
+            if (!timeline) {
+              clearTimeout(timeoutId);
+              reject(new Error('等待谱面时间时找不到时间轴 #timeline-position'));
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const position = Number(timeline.value);
+            if (position < chartTimeMs - 120) {
+              frameId = requestAnimationFrame(scheduleHit);
+              return;
+            }
+            const event = new KeyboardEvent('keydown', { key, code: `Key${key.toUpperCase()}`, bubbles: true });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
               value: frameTime + chartTimeMs - position
             });
             document.dispatchEvent(event);
+            clearTimeout(timeoutId);
+            cancelAnimationFrame(frameId);
             resolve();
           }
-          requestAnimationFrame(scheduleHit);
+          frameId = requestAnimationFrame(scheduleHit);
         })""",
         {"key": key, "chartTimeMs": chart_time_ms},
     )
@@ -111,8 +127,10 @@ def main() -> None:
             page.wait_for_function("!document.querySelector('#start-button').disabled")
             page.wait_for_function("typeof window.JudgementLedger?.captureRun === 'function'")
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
-            page.locator("label.toggle:has(#loop-enabled) .switch").click()
+            page.locator("#clear-clip").click()
             assert not page.locator("#loop-enabled").is_checked()
+            assert page.locator("#timeline-position").get_attribute("max") == "12001"
+            page.locator("#timeline-position").evaluate("timeline => { timeline.step = '1'; }")
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
