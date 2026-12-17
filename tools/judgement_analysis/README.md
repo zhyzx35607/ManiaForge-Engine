@@ -19,4 +19,4 @@ node tools/ghost_race/tests/judgement-ledger.test.cjs
 python3 tools/judgement_analysis/smoke.py
 ```
 
-主 README 的[实机手动冒烟步骤](../../README.md#实机手动冒烟)使用隔离的零偏移设置，检查一次提前、一次滞后、一次漏击以及时间轴定位。
+主 README 的[实机手动冒烟步骤](../../README.md#实机手动冒烟)使用隔离的 `+25 ms` 输入偏移设置，检查一次提前、一次滞后、一次漏击以及时间轴定位。自动冒烟会清除默认练习片段，覆盖整段 12 秒示例谱面，并核对播放器判定记录与分析页显示的毫秒偏差。

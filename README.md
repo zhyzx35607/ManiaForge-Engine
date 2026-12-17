@@ -146,20 +146,27 @@ python3 tools/midi_chart_maker/smoke.py
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
-首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
+逐键判定分析会在每轮结算后生成可读的乐段统计、逐键记录和可点击时间轴。真实浏览器冒烟会在隔离设置中载入仓库示例谱面，通过播放器实际判定并打开分析页；每个十秒乐段应各有 1 次早击、1 次晚击、2 个命中样本和 1 次漏击。要在本机复现，先准备隔离的 Python 环境和 Playwright Chromium：
 
 ```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+SMOKE_TMPDIR="${TMPDIR:-/tmp}"
+SMOKE_VENV="$SMOKE_TMPDIR/venv"
+python3 -m venv "$SMOKE_VENV"
+"$SMOKE_VENV/bin/python" -m pip install playwright
+PLAYWRIGHT_BROWSERS_PATH="$SMOKE_VENV/browsers" "$SMOKE_VENV/bin/python" -m playwright install chromium
 ```
 
-运行逐键分析的统计测试和真实浏览器冒烟：
+运行统计测试、真实播放器冒烟并保留分析页截图：
 
 ```sh
 node tools/judgement_analysis/analysis.test.cjs
 node tools/ghost_race/tests/judgement-ledger.test.cjs
-python3 tools/judgement_analysis/smoke.py
+MANIAFORGE_JUDGEMENT_SCREENSHOT="$SMOKE_TMPDIR/judgement-analysis.png" \
+PLAYWRIGHT_BROWSERS_PATH="$SMOKE_VENV/browsers" \
+"$SMOKE_VENV/bin/python" tools/judgement_analysis/smoke.py
 ```
+
+冒烟完成后，可打开 `$SMOKE_TMPDIR/judgement-analysis.png` 检查真实分析结果；终端应显示“真实游戏冒烟通过”。若要手动游玩并查看结算结果，运行 `python3 tools/ghost_race/serve.py`，再按下方“实机手动冒烟”步骤载入同一示例谱面。
 
 ### 实机手动冒烟
 

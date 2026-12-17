@@ -40,6 +40,7 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
               return;
             }
             const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            Object.defineProperty(event, 'code', { value: `Key${key.toUpperCase()}` });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
@@ -59,6 +60,15 @@ def segment_count(segment_text: str, label_pattern: str) -> int:
     if not match:
         raise AssertionError(f"乐段摘要缺少 {label_pattern!r} 计数：{segment_text!r}")
     return int(match.group(1))
+
+
+def error_label(error_ms: float) -> str:
+    rounded_ms = int(abs(error_ms) + 0.5)
+    if error_ms < 0:
+        return f"提前 {rounded_ms} ms"
+    if error_ms > 0:
+        return f"滞后 {rounded_ms} ms"
+    return "正时"
 
 
 def main() -> None:
@@ -113,6 +123,9 @@ def main() -> None:
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
             assert not page.locator("#loop-enabled").is_checked()
+            page.locator("#clear-clip").click()
+            assert page.locator("#point-b").inner_text() == "B 00:12.0"
+            page.locator("#timeline-position").evaluate("timeline => { timeline.step = 'any'; }")
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
@@ -151,7 +164,7 @@ def main() -> None:
             assert "本局时机" in page.locator("#phrases-title").inner_text()
             segments = page.locator("#phrase-summary .phrase-card")
             assert segments.count() == 2, "十二秒谱面应归入两个固定十秒乐段"
-            for segment in segments.all():
+            for phrase_index, segment in enumerate(segments.all()):
                 summary = segment.inner_text()
                 assert segment_count(summary, r"早击") == 1, (summary, run["records"])
                 assert segment_count(summary, r"晚击") == 1, summary
@@ -164,9 +177,16 @@ def main() -> None:
                 late_row = segment.locator(".phrase-record.late")
                 miss_row = segment.locator(".phrase-record.miss")
                 assert early_row.count() == late_row.count() == miss_row.count() == 1
-                assert "提前 15 ms" in early_row.inner_text(), rows.all_inner_texts()
-                assert "滞后 45 ms" in late_row.inner_text(), rows.all_inner_texts()
+                phrase_records = run["records"][phrase_index * 3:phrase_index * 3 + 3]
+                assert error_label(phrase_records[0]["error_ms"]) in early_row.inner_text(), rows.all_inner_texts()
+                assert error_label(phrase_records[1]["error_ms"]) in late_row.inner_text(), rows.all_inner_texts()
                 assert "漏击 · 无命中偏差" in miss_row.inner_text(), rows.all_inner_texts()
+
+            screenshot_path = os.environ.get("MANIAFORGE_JUDGEMENT_SCREENSHOT")
+            if screenshot_path:
+                screenshot_file = Path(screenshot_path)
+                screenshot_file.parent.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(screenshot_file), full_page=True)
 
             markers = page.locator("#song-timeline .timeline-marker")
             assert markers.count() == 6, "时间轴应逐条标出本局真实判定事件"
