@@ -146,20 +146,26 @@ python3 tools/midi_chart_maker/smoke.py
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
-首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
+首次运行真实浏览器冒烟前，使用隔离的 Python 环境安装 Playwright 与 Chromium。以下准备命令与 CI 一致：
 
 ```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+python3 -m venv "${TMPDIR:-/tmp}/venv"
+"${TMPDIR:-/tmp}/venv/bin/python" -m pip install playwright
+PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers "${TMPDIR:-/tmp}/venv/bin/python" -m playwright install --with-deps chromium
 ```
 
-运行逐键分析的统计测试和真实浏览器冒烟：
+判定分析冒烟使用 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`，谱面时间为 `0、2000、7000、10000、11000、12000 ms`。测试隔离设置为 `+25 ms` 输入偏移；自动输入在每段前两个音符分别安排约 `+10 ms`、`+70 ms` 的目标时间，故应记录约 `-15 ms`、`+45 ms` 的判定偏差，第三个音符不输入并应判为漏击。区段练习冒烟使用仓库自带的 `Loop Study` 谱面和音频，设置 A/B 为 `11250/13000 ms`，真实输入短按及 `12 秒` 长按，并覆盖 `0.50×、0.75×、0.90×、1.00×`；最后单独核验 `0.75×` 循环回跳。
+
+运行逐键分析统计测试，以及两条真实 Chromium 端到端冒烟：
 
 ```sh
 node tools/judgement_analysis/analysis.test.cjs
 node tools/ghost_race/tests/judgement-ledger.test.cjs
-python3 tools/judgement_analysis/smoke.py
+PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers "${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py
+PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers "${TMPDIR:-/tmp}/venv/bin/python" tools/section_practice/smoke.py
 ```
+
+预期判定冒烟输出“真实游戏冒烟通过”，并验证两个固定乐段分别记录 1 次早击、1 次晚击和 1 次漏击；区段练习冒烟输出“真实播放器冒烟通过”及循环回跳证据，所有回跳倍速均为 `0.75×`。原始失败、修复后实际运行结果和当前提交检查记录见[CI 恢复执行记录](tools/judgement_analysis/ci-recovery-record.md)。
 
 ### 实机手动冒烟
 

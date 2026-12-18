@@ -33,13 +33,20 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
         """({key, chartTimeMs}) => new Promise(resolve => {
           const timeline = document.querySelector('#timeline-position');
+          // The range's UI step is 10 ms; keep its frame readout precise so
+          // synthetic event timestamps can target exact chart milliseconds.
+          timeline.step = 'any';
           function scheduleHit(frameTime) {
             const position = Number(timeline.value);
             if (position < chartTimeMs - 120) {
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const event = new KeyboardEvent('keydown', {
+              key,
+              code: `Key${key.toUpperCase()}`,
+              bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
@@ -107,7 +114,11 @@ def main() -> None:
             page.goto(base, wait_until="domcontentloaded")
             page.locator("#ghost-select").select_option("target")
             page.locator("#chart-file").set_input_files(str(CHART))
-            page.wait_for_function("document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱')")
+            try:
+                page.wait_for_function("document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱')")
+            except Exception as error:
+                diagnostics = page.evaluate("""() => ({ notice: document.querySelector('#notice').textContent, title: document.querySelector('#chart-title').textContent })""")
+                raise AssertionError(f"初始谱面未加载：{diagnostics}; {page_errors}") from error
             page.wait_for_function("!document.querySelector('#start-button').disabled")
             page.wait_for_function("typeof window.JudgementLedger?.captureRun === 'function'")
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
@@ -215,7 +226,18 @@ def main() -> None:
             # clear the real stored run before any input is received.
             page.go_back(wait_until="domcontentloaded")
             page.wait_for_url(base)
-            page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
+            try:
+                page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
+            except Exception as error:
+                diagnostics = page.evaluate("""() => ({
+                  url: location.href,
+                  hidden: document.querySelector('#judgement-analysis')?.hidden,
+                  storage: sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null,
+                  navigation: performance.getEntriesByType('navigation')[0]?.type,
+                  chart: document.querySelector('#chart-title')?.textContent,
+                  state: document.querySelector('#race-state')?.textContent
+                })""")
+                raise AssertionError(f"返回练习页后判定分析未恢复：{diagnostics}") from error
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
             page.locator("#start-button").click()
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
@@ -223,6 +245,13 @@ def main() -> None:
             page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
             empty_run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
+            assert empty_run is not None, page.evaluate("""() => ({
+              state: document.querySelector('#race-state')?.textContent,
+              analysisHidden: document.querySelector('#judgement-analysis')?.hidden,
+              notice: document.querySelector('#notice')?.textContent,
+              records: document.querySelector('#round-stats')?.textContent,
+              storedRun: sessionStorage.getItem('maniaforge.judgement-analysis.v1')
+            })""")
             assert len(empty_run["records"]) == 6
             assert all(record["judgment"] == "miss" and record["error_ms"] is None for record in empty_run["records"]), empty_run["records"]
             page.locator("#judgement-analysis").click()

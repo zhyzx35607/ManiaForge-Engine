@@ -814,6 +814,13 @@
       const analysisButton = doc.getElementById('judgement-analysis');
       if (analysisButton) analysisButton.hidden = true;
     }
+    function readSavedJudgementAnalysis() {
+      try {
+        const run = JSON.parse(root.sessionStorage.getItem(JUDGEMENT_ANALYSIS_KEY));
+        if (run?.schema_version === 1 && run.chart && typeof run.chart_text === 'string' && run.chart_text.trim() && Array.isArray(run.records)) return run;
+      } catch (_) {}
+      return null;
+    }
     function setClipRange(start, end) {
       clearJudgementAnalysis();
       if (state.practice.timer) { clearTimeout(state.practice.timer); state.practice.timer = 0; els.start.disabled = false; }
@@ -1045,7 +1052,6 @@
     }
 
     function resetRace() {
-      clearJudgementAnalysis();
       cancelAnimationFrame(state.raf);
       clearTimeout(state.practice.timer); state.practice.timer = 0;
       els.audio.pause();
@@ -1532,16 +1538,18 @@
       renderTimeline();
       draw();
     });
-    els.chartSelect.addEventListener('change', () => { state.fileReplay = null; els.chartFile.value = ''; if (!state.playlist.active) state.audioUrl = ''; loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text); });
+    els.chartSelect.addEventListener('change', () => { clearJudgementAnalysis(); state.fileReplay = null; els.chartFile.value = ''; if (!state.playlist.active) state.audioUrl = ''; loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text); });
     els.chartFile.addEventListener('change', async () => {
       const file = els.chartFile.files[0]; if (!file) return;
+      clearJudgementAnalysis();
       state.fileReplay = null;
       if (!state.playlist.active) state.audioUrl = '';
       await loadChartText(await file.text(), file.name);
     });
-    els.ghostSelect.addEventListener('change', () => { resetRace(); state.fileReplay = null; els.replayFile.value = ''; resolveGhost(); });
+    els.ghostSelect.addEventListener('change', () => { clearJudgementAnalysis(); resetRace(); state.fileReplay = null; els.replayFile.value = ''; resolveGhost(); });
     els.replayFile.addEventListener('change', async () => {
       const file = els.replayFile.files[0]; if (!file) return;
+      clearJudgementAnalysis();
       resetRace(); state.ghost = null; els.start.disabled = true;
       try { state.fileReplay = { text: await file.text(), name: file.name }; await resolveGhost(); }
       catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
@@ -1637,7 +1645,10 @@
     let handoff = null;
     try { handoff = decodeChart(root.location?.hash || ''); }
     catch (error) { setStatus(error.message, 'error'); notice(error.message, true); }
+    const savedJudgementAnalysis = readSavedJudgementAnalysis();
+    if (analysisButton) analysisButton.hidden = !savedJudgementAnalysis;
     if (state.playlist.active) {
+      clearJudgementAnalysis();
       els.ghostSelect.value = 'target';
       loadPlaylistContext().catch(error => {
         const message = `歌单无法启动：${error.message}`;
@@ -1653,8 +1664,12 @@
         notice(message, true);
       });
     } else if (handoff !== null) {
+      clearJudgementAnalysis();
       els.ghostSelect.value = 'target';
       loadChartText(handoff, 'Edited chart from Chart Editor');
+    } else if (savedJudgementAnalysis) {
+      els.ghostSelect.value = 'target';
+      loadChartText(savedJudgementAnalysis.chart_text, savedJudgementAnalysis.chart.title || '上次练习谱面');
     } else {
       loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text);
     }
