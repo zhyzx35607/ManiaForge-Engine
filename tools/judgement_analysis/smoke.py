@@ -34,7 +34,7 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
         """({key, chartTimeMs}) => new Promise((resolve, reject) => {
           const timeline = document.querySelector('#timeline-position');
           const timeout = setTimeout(() => {
-            reject(new Error(`Timeline stalled at ${timeline.value} ms before ${chartTimeMs} ms`));
+            reject(new Error(`时间轴在到达 ${chartTimeMs} ms 前停滞于 ${timeline.value} ms`));
           }, 10000);
           function scheduleHit(frameTime) {
             const position = Number(timeline.value);
