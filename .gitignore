@@ -17,3 +17,6 @@ dist/
 # Browser profiles and downloaded browser/cache probes created by smoke runs.
 .runtime-input-calibration-chrome/
 .browser-cache/
+
+# Temporary settings and records emitted by judgement-analysis smoke runs.
+/judgement-analysis-smoke-*/

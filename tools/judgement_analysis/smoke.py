@@ -31,21 +31,26 @@ def free_port() -> int:
 
 def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, chartTimeMs}) => new Promise(resolve => {
+        """({key, chartTimeMs}) => new Promise((resolve, reject) => {
           const timeline = document.querySelector('#timeline-position');
+          const timeout = setTimeout(() => {
+            reject(new Error(`Timeline stalled at ${timeline.value} ms before ${chartTimeMs} ms`));
+          }, 10000);
           function scheduleHit(frameTime) {
             const position = Number(timeline.value);
             if (position < chartTimeMs - 120) {
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const code = key.length === 1 ? `Key${key.toUpperCase()}` : '';
+            const event = new KeyboardEvent('keydown', { key, code, bubbles: true });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
               value: frameTime + chartTimeMs - position
             });
             document.dispatchEvent(event);
+            clearTimeout(timeout);
             resolve();
           }
           requestAnimationFrame(scheduleHit);
@@ -63,8 +68,11 @@ def segment_count(segment_text: str, label_pattern: str) -> int:
 
 def main() -> None:
     port = free_port()
+    temporary_root = Path(os.environ.get("TMPDIR", tempfile.gettempdir())).resolve()
+    if temporary_root == ROOT or ROOT in temporary_root.parents:
+        temporary_root = ROOT.parent
     temporary = tempfile.TemporaryDirectory(
-        prefix="judgement-analysis-smoke-", dir=os.environ.get("TMPDIR", "/tmp")
+        prefix="judgement-analysis-smoke-", dir=temporary_root
     )
     temp_path = Path(temporary.name)
     settings_file = temp_path / "settings.json"
@@ -111,8 +119,10 @@ def main() -> None:
             page.wait_for_function("!document.querySelector('#start-button').disabled")
             page.wait_for_function("typeof window.JudgementLedger?.captureRun === 'function'")
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
-            page.locator("label.toggle:has(#loop-enabled) .switch").click()
+            page.locator("#clear-clip").click()
+            assert page.locator("#clip-range-label").inner_text().endswith("00:12.0")
             assert not page.locator("#loop-enabled").is_checked()
+            page.locator("#timeline-position").evaluate("timeline => { timeline.step = '1'; }")
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.

@@ -144,7 +144,7 @@ python3 tools/midi_chart_maker/smoke.py
 
 曲目详情页可以导入本机 `.lrc` 歌词；进入播放器后启用歌词显示。歌词依音频时间定位，也可按歌曲调整毫秒偏移。播放器顶部的输入偏移校准会根据节拍敲击给出建议，偏移只用于判定输入，不会改动谱面。
 
-Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
+Ghost Race 每轮结算后可点击“查看逐键偏差分析”进入分析页；页内“本局时机”按固定谱面时间乐段汇总本局实际判定。点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期记录。
 
 首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
 
@@ -173,7 +173,7 @@ MANIAFORGE_RECORDS_FILE="$SMOKE_SETTINGS_DIR/records.json" \
 python3 tools/ghost_race/serve.py
 ```
 
-打开 <http://127.0.0.1:8765/>，确认当前输入偏移为 `+25 ms`，选择 Ghost Race 的 target 对手并上传 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`。开始前关闭默认开启的“循环播放”。玩家时间轴会把谱面起始音符归一到 `0 ms`；六个音符位于 `0、2000、7000、10000、11000、12000 ms`，前 3 个在第一个固定 10 秒乐段，后 3 个在第二个乐段。每段的前两个音符分别用于早击和晚击，第三个音符留作漏击。自动冒烟使用相对目标时间约 `+10 ms` 和 `+70 ms` 的按键输入，在 `+25 ms` 偏移下记录约 `提前 15 ms` 和 `滞后 45 ms`；手动按键误差较大时，以结算标记的方向和实际按键先后为准。结算后打开“本局乐段时机”，确认两个乐段各显示早击 1、晚击 1、命中样本 2、漏击 1；时间轴应显示带方向的毫秒标记和不带偏差值的漏击标记。点击乐段查看明细，再点击命中标记确认播放器定位到对应音符附近，并且仍保留本局结算结果。重新开始但不按任何键并完成短谱，确认页面显示无有效击打提示且不残留上一局统计。完成后按 `Ctrl+C` 结束服务，再在原终端执行 `rm -r "$SMOKE_SETTINGS_DIR"` 清理临时设置目录。
+打开 <http://127.0.0.1:8765/>，确认当前输入偏移为 `+25 ms`，选择 Ghost Race 的“完美目标线”对手并上传 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`。开始前关闭默认开启的“循环播放”。玩家时间轴会把谱面起始音符归一到 `0 ms`；六个音符位于 `0、2000、7000、10000、11000、12000 ms`，前 3 个在第一个固定 10 秒乐段，后 3 个在第二个乐段。每段的前两个音符分别用于早击和晚击，第三个音符留作漏击。自动冒烟使用相对目标时间约 `+10 ms` 和 `+70 ms` 的按键输入，在 `+25 ms` 偏移下记录约 `提前 15 ms` 和 `滞后 45 ms`；手动按键误差较大时，以结算标记的方向和实际按键先后为准。结算后点击“查看逐键偏差分析”，确认分析页标题为“本局时机”，两个乐段各显示早击 1、晚击 1、命中样本 2、漏击 1；时间轴应显示带方向的毫秒标记和不带偏差值的漏击标记。点击乐段查看明细，再点击命中标记确认播放器定位到对应音符附近，并且仍保留本局结算结果。重新开始但不按任何键并完成短谱，确认页面显示无有效击打提示且不残留上一局统计。完成后按 `Ctrl+C` 结束服务，再在原终端执行 `rm -r "$SMOKE_SETTINGS_DIR"` 清理临时设置目录。
 
 可用仓库自带的原创曲目“窗沿的晨光”体验歌词导入：分别在两个终端启动曲库和播放器，将 `tools/lrc_lyrics/fixtures` 添加为曲库目录并扫描；在歌曲详情中选择 `skyline-demo.lrc` 预览并保存，再启动该曲目。播放器中勾选“显示歌词”，按 `S`、`D`、`K`、`L` 游玩。演示谱面、WAV、LRC 和 CC0 授权说明都在 `tools/lrc_lyrics/fixtures`，无需下载外部歌曲或歌词。播放器使用音频当前播放时间定位歌词；暂停菜单可以保存该歌曲的歌词提前/延后毫秒数。
 
@@ -187,6 +187,20 @@ cargo run -p mania-cli -- --help
 ```
 
 命令行帮助以简体中文列出谱面检查、难度分析、转换和批量扫描等命令；成绩历史命令可运行 `python3 -m tools.score_history.cli --help` 查看。
+
+Rust 回放分析器 `mania-replay-analysis` 与浏览器逐键偏差分析是独立工具。它使用工作区 JSON 谱面格式和 JSON 或 MFR1 回放；不能直接读取 `.osu` 谱面，需先将谱面转换为 JSON。分析及 JSON 回放检查命令如下：
+
+```sh
+cargo run -p mania-replay-analysis -- analyze CHART.json REPLAY.json
+cargo run -p mania-replay-analysis -- analyze CHART.json REPLAY.mfr [CONFIG.json]
+cargo run -p mania-replay-analysis -- inspect REPLAY.json
+```
+
+`inspect` 只接受 JSON 回放。运行该分析器的 Rust 测试：
+
+```sh
+cargo test -p mania-replay-analysis
+```
 
 运行 Rust 工作区和 MIDI 制谱检查：
 
@@ -205,6 +219,7 @@ GitHub Actions 还会执行 Python、Node.js 和浏览器交互检查，完整�
 - `crates/mania-chart-converter`：osu!mania、StepMania 与版本化 JSON 格式转换。
 - `crates/mania-difficulty`、`crates/mania-difficulty-rating`、`crates/mania-pp`：谱面特征、难度估算与表现分析。
 - `crates/mania-cli`：Rust 命令行工具，例如 `cargo run -p mania-cli -- inspect FILE.osu`。
+- `crates/mania-replay-analysis`：将工作区 JSON 谱面与 JSON 或 MFR1 回放进行对齐分析的独立 Rust CLI。
 - `tools/midi_chart_maker`：本地 MIDI 轨道读取、四键制谱、合成音频与冒烟检查。
 - `tools/ghost_race`、`tools/section_practice`：浏览器播放器、区间循环和练习统计。
 - `tools/song_library`、`tools/playlists`：本地曲库、收藏和歌单。
