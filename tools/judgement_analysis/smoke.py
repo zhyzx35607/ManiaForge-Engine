@@ -143,10 +143,21 @@ def main() -> None:
             # when looping starts another round.
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=15_000)
             run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
+            assert run["schema_version"] == 1
+            assert run["chart_text"] == CHART.read_text(encoding="utf-8")
             assert run["timing_offset_ms"] == 25
-            assert run["chart"]["duration_ms"] == 12001, run["chart"]
+            assert run["chart"] == {
+                "title": "双乐段判定分析冒烟短谱",
+                "artist": "ManiaForge",
+                "difficulty": "两段提前滞后漏击",
+                "keys": 2,
+                "duration_ms": 12001,
+            }, run["chart"]
+            assert run["clip"] == {"start_ms": 0, "end_ms": 12001}, run["clip"]
             assert len(run["records"]) == 6, run["records"]
+            assert [record["object_index"] for record in run["records"]] == list(range(6)), run["records"]
             assert [record["time_ms"] for record in run["records"]] == [0, 2000, 7000, 10000, 11000, 12000], run["records"]
+            assert [record["column"] for record in run["records"]] == [0, 1, 0, 1, 0, 1], run["records"]
             for early, late, missed in (run["records"][:3], run["records"][3:]):
                 assert early["error_ms"] is not None and early["error_ms"] < 0, run["records"]
                 assert late["error_ms"] > 0, run["records"]
@@ -226,6 +237,14 @@ def main() -> None:
             page.go_back(wait_until="domcontentloaded")
             page.wait_for_url(base)
             page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
+            assert "双乐段判定分析冒烟短谱" in page.locator("#chart-title").inner_text()
+            assert page.locator("#timeline-position").get_attribute("max") == "12001"
+            assert page.locator("#clip-range-label").inner_text() == "练习片段 00:00.0–00:12.0"
+            assert page.locator("#timeline-position").input_value() == "0"
+            assert page.locator("#timeline-position").is_enabled()
+            assert page.locator("#start-button").is_enabled()
+            assert page.locator("#pause-button").is_disabled()
+            assert not page.locator("#loop-enabled").is_checked()
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
             page.locator("#start-button").click()
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
@@ -233,7 +252,15 @@ def main() -> None:
             page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
             empty_run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
-            assert len(empty_run["records"]) == 6
+            assert empty_run["schema_version"] == 1
+            assert empty_run["chart_text"] == run["chart_text"]
+            assert empty_run["chart"] == run["chart"]
+            assert empty_run["clip"] == run["clip"]
+            assert empty_run["timing_offset_ms"] == 25
+            assert len(empty_run["records"]) == 6, empty_run["records"]
+            assert [record["object_index"] for record in empty_run["records"]] == list(range(6)), empty_run["records"]
+            assert [record["time_ms"] for record in empty_run["records"]] == [0, 2000, 7000, 10000, 11000, 12000], empty_run["records"]
+            assert [record["column"] for record in empty_run["records"]] == [0, 1, 0, 1, 0, 1], empty_run["records"]
             assert all(record["judgment"] == "miss" and record["error_ms"] is None for record in empty_run["records"]), empty_run["records"]
             page.locator("#judgement-analysis").click()
             page.wait_for_url("**/judgement-analysis/")
@@ -251,6 +278,14 @@ def main() -> None:
                 assert rows.count() == 3
                 assert segment.locator(".phrase-record.miss").count() == 3
                 assert all("无命中偏差" in row for row in rows.all_inner_texts())
+            empty_markers = page.locator("#song-timeline .timeline-marker")
+            empty_events = page.locator("#song-timeline .timeline-event")
+            assert empty_markers.count() == empty_events.count() == 6
+            assert page.locator("#song-timeline .timeline-marker.is-miss").count() == 6
+            assert page.locator("#song-timeline .timeline-event.is-miss").count() == 6
+            empty_labels = empty_events.all_inner_texts()
+            assert all("漏击" in label and "无命中偏差" in label for label in empty_labels), empty_labels
+            assert all(not re.search(r"(?:提前|滞后)\s+\d+\s*ms", label) for label in empty_labels), empty_labels
             assert not page_errors, f"浏览器脚本异常：{page_errors}"
             browser.close()
 

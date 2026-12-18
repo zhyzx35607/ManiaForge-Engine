@@ -177,6 +177,48 @@ python3 tools/ghost_race/serve.py
 
 可用仓库自带的原创曲目“窗沿的晨光”体验歌词导入：分别在两个终端启动曲库和播放器，将 `tools/lrc_lyrics/fixtures` 添加为曲库目录并扫描；在歌曲详情中选择 `skyline-demo.lrc` 预览并保存，再启动该曲目。播放器中勾选“显示歌词”，按 `S`、`D`、`K`、`L` 游玩。演示谱面、WAV、LRC 和 CC0 授权说明都在 `tools/lrc_lyrics/fixtures`，无需下载外部歌曲或歌词。播放器使用音频当前播放时间定位歌词；暂停菜单可以保存该歌曲的歌词提前/延后毫秒数。
 
+## 用户帮助与常见操作
+
+### 启动本地服务
+
+从仓库根目录分别在终端运行以下命令，并保持终端运行。播放器、曲库和成绩历史页面的地址分别是 <http://127.0.0.1:8765/>、<http://127.0.0.1:8768/> 和 <http://127.0.0.1:8769/>。
+
+```sh
+python3 tools/ghost_race/serve.py
+python3 tools/song_library/serve.py
+python3 -m tools.score_history.cli serve
+```
+
+三个服务需要在各自的终端启动，按 `Ctrl+C` 可停止对应服务。
+
+### 导入谱面和音频
+
+- 播放器的“导入 Mania 谱面”文件选择器接受本地 `.osu` 文件，也可以直接选择页面提供的示例谱面。
+- 曲库选择“添加本机曲目文件夹并扫描”后，会读取其中的 osu!mania `.osu`、StepMania `.sm` 或规范 JSON 谱面，以及谱面 `AudioFilename` 指定的本地音频。曲库不会复制导入文件，并且 `.sm` 和规范 JSON 会在启动时转换为可游玩的 `.osu`。
+- 按上述相对路径使用示例素材时，请从仓库根目录启动播放器和曲库。导入自己的素材前请确认谱面和音频位于仍然可访问的本机路径。
+
+### 导入回放并分析
+
+播放器的“导入 MFR1 / 回放 JSON”可选择 `.mfr`、`.mfr1` 或 JSON 回放，也可以选择“完美目标线”。JSON 回放需要包含 `keys` 和 `events`，每个事件包含 `time_ms`、`column` 以及 `down` 或 `up` 的 `action`。MFR1 文本以 `MFR1` 开头，随后声明 `keys=N`，再按 `time_ms,column,down|up` 列出事件。
+
+Rust 分析器要求工作区 JSON 谱面。谱面仍是 `.osu` 或 `.sm` 时，先转换为 JSON，再运行分析命令：
+
+```sh
+cargo run -p mania-chart-convert -- convert CHART.osu --to json --output CHART.json
+cargo run -p mania-replay-analysis -- analyze CHART.json REPLAY.json
+cargo run -p mania-replay-analysis -- analyze CHART.json REPLAY.mfr [CONFIG.json]
+cargo run -p mania-replay-analysis -- inspect REPLAY.json
+```
+
+`inspect` 只接受 JSON 回放。分析器没有独立的 `--help` 选项，参数错误时会输出 usage。配置样例位于 `crates/mania-replay-analysis/fixtures/config.json`。
+
+### 查看帮助和排查常见问题
+
+- Rust 命令行帮助可运行 `cargo run -p mania-cli -- --help`，成绩历史帮助可运行 `python3 -m tools.score_history.cli --help`，播放器服务帮助可运行 `python3 tools/ghost_race/serve.py --help`。
+- 如果页面无法打开，确认服务是从仓库根目录启动且对应端口没有被其他进程占用。需要更换端口时可先运行服务的 `--help` 查看可用选项。
+- 曲库没有显示新谱面时，重新扫描已登记的目录，并确认谱面中的 `AudioFilename` 指向存在的本地音频。
+- 分析器提示输入格式错误时，确认 chart 参数是转换后的 JSON，回放参数是包含 `keys` 和 `events` 的 JSON 或有效 MFR1 文本，并检查文件后缀是否为 `.mfr`。
+
 ## 构建与检查
 
 构建 Rust 命令行工具：

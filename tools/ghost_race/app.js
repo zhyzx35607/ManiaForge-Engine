@@ -814,6 +814,26 @@
       const analysisButton = doc.getElementById('judgement-analysis');
       if (analysisButton) analysisButton.hidden = true;
     }
+    function restoreJudgementAnalysisButton() {
+      const analysisButton = doc.getElementById('judgement-analysis');
+      if (!analysisButton) return;
+      try {
+        const stored = root.sessionStorage.getItem(JUDGEMENT_ANALYSIS_KEY);
+        const run = stored ? JSON.parse(stored) : null;
+        const valid = run?.schema_version === 1 && run.chart && Array.isArray(run.records);
+        if (!valid && stored) root.sessionStorage.removeItem(JUDGEMENT_ANALYSIS_KEY);
+        analysisButton.hidden = !valid;
+      } catch (_) {
+        root.sessionStorage.removeItem(JUDGEMENT_ANALYSIS_KEY);
+        analysisButton.hidden = true;
+      }
+    }
+    function clearChartHandoff() {
+      const location = root.location;
+      if (!location?.hash?.startsWith('#osu=')) return;
+      const cleanUrl = `${location.pathname || '/'}${location.search || ''}`;
+      if (root.history?.replaceState) root.history.replaceState(null, '', cleanUrl);
+    }
     function setClipRange(start, end) {
       clearJudgementAnalysis();
       if (state.practice.timer) { clearTimeout(state.practice.timer); state.practice.timer = 0; els.start.disabled = false; }
@@ -918,6 +938,9 @@
     }
 
     async function loadChartText(text, label, sourceUrl = '', options = {}) {
+      const preserveJudgementAnalysis = options.preserveJudgementAnalysis === true
+        ? root.sessionStorage.getItem(JUDGEMENT_ANALYSIS_KEY)
+        : null;
       resetRace();
       state.chart = null;
       state.ghost = null;
@@ -929,7 +952,12 @@
         applyRequestedPracticeRange();
         const queryAutostart = !state.playlist.active && new URLSearchParams(root.location?.search || '').get('autostart') === '1';
         if (options.autoStart ?? queryAutostart) start();
-        return Boolean(state.chart && state.ghost);
+        const loaded = Boolean(state.chart && state.ghost);
+        if (loaded && preserveJudgementAnalysis !== null) {
+          root.sessionStorage.setItem(JUDGEMENT_ANALYSIS_KEY, preserveJudgementAnalysis);
+          restoreJudgementAnalysisButton();
+        }
+        return loaded;
       } catch (error) {
         setStatus(error.message, 'error'); notice(error.message, true);
         return false;
@@ -1072,6 +1100,7 @@
       const chartAtStart = state.chart;
       const ghostAtStart = state.ghost;
       if (state.playlist.active && state.done) cancelPlaylistCountdown('已取消自动续玩倒计时。');
+      clearJudgementAnalysis();
       state.starting = true;
       if (playerSettings) {
         state.timingOffsetMs = playerSettings.timingOffsetMs;
@@ -1183,11 +1212,12 @@
         }
       };
       const hasRun = state.practice.current.total > 0;
+      const hasAnalysis = clipChart.objects.length > 0;
       els.exportJson.disabled = !hasRun; els.exportHtml.disabled = !hasRun;
       const analysisButton = doc.getElementById('judgement-analysis');
       if (analysisButton) {
-        analysisButton.hidden = !hasRun;
-        if (hasRun) {
+        analysisButton.hidden = !hasAnalysis;
+        if (hasAnalysis) {
           try {
             const ledger = root.JudgementLedger;
             if (!ledger || typeof ledger.captureRun !== 'function') throw new Error('逐键记录模块尚未载入。');
@@ -1537,7 +1567,13 @@
       const file = els.chartFile.files[0]; if (!file) return;
       state.fileReplay = null;
       if (!state.playlist.active) state.audioUrl = '';
-      await loadChartText(await file.text(), file.name);
+      const text = await file.text();
+      const loaded = await loadChartText(text, file.name);
+      if (loaded) {
+        const hash = `#osu=${encodeChart(text)}`;
+        if (root.history?.replaceState) root.history.replaceState(null, '', hash);
+        else if (root.location) root.location.hash = hash;
+      }
     });
     els.ghostSelect.addEventListener('change', () => { resetRace(); state.fileReplay = null; els.replayFile.value = ''; resolveGhost(); });
     els.replayFile.addEventListener('change', async () => {
@@ -1654,7 +1690,8 @@
       });
     } else if (handoff !== null) {
       els.ghostSelect.value = 'target';
-      loadChartText(handoff, 'Edited chart from Chart Editor');
+      loadChartText(handoff, 'Edited chart from Chart Editor', '', { preserveJudgementAnalysis: true })
+        .then(loaded => { if (loaded) clearChartHandoff(); });
     } else {
       loadChart(els.chartSelect.value, els.chartSelect.options[els.chartSelect.selectedIndex].text);
     }
