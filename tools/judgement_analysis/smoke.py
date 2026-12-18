@@ -111,6 +111,19 @@ def main() -> None:
             page = context.new_page()
             page.set_default_timeout(10_000)
             page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.add_init_script("""(() => {
+              const key = 'judgement-smoke-lifecycle';
+              const record = entry => {
+                const entries = JSON.parse(sessionStorage.getItem(key) || '[]');
+                entries.push(entry);
+                sessionStorage.setItem(key, JSON.stringify(entries));
+              };
+              addEventListener('pageshow', event => record({ type: 'pageshow', persisted: event.persisted }));
+              addEventListener('pagehide', event => record({ type: 'pagehide', persisted: event.persisted }));
+              addEventListener('change', event => {
+                if (event.target?.id === 'loop-enabled') record({ type: 'loop-change', checked: event.target.checked });
+              }, true);
+            })()""")
             page.goto(base, wait_until="domcontentloaded")
             page.locator("#ghost-select").select_option("target")
             page.locator("#chart-file").set_input_files(str(CHART))
@@ -243,7 +256,24 @@ def main() -> None:
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
             assert page.locator("#judgement-analysis").is_hidden()
             page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
-            page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
+            try:
+                page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
+            except Exception as error:
+                diagnostics = page.evaluate("""() => ({
+                  url: location.href,
+                  state: document.querySelector('#race-state')?.textContent,
+                  analysisHidden: document.querySelector('#judgement-analysis')?.hidden,
+                  loopEnabled: document.querySelector('#loop-enabled')?.checked,
+                  notice: document.querySelector('#notice')?.textContent,
+                  roundStats: document.querySelector('#round-stats')?.textContent,
+                  chartTitle: document.querySelector('#chart-title')?.textContent,
+                  timeline: document.querySelector('#timeline-position')?.value,
+                  runStored: sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null,
+                  run: sessionStorage.getItem('maniaforge.judgement-analysis.v1'),
+                  navigation: performance.getEntriesByType('navigation')[0]?.type,
+                  lifecycle: JSON.parse(sessionStorage.getItem('judgement-smoke-lifecycle') || '[]')
+                })""")
+                raise AssertionError(f"全漏击结算未显示逐键分析：{diagnostics}; page errors: {page_errors}") from error
             empty_run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert empty_run is not None, page.evaluate("""() => ({
               state: document.querySelector('#race-state')?.textContent,

@@ -1078,6 +1078,7 @@
       const chartAtStart = state.chart;
       const ghostAtStart = state.ghost;
       if (state.playlist.active && state.done) cancelPlaylistCountdown('已取消自动续玩倒计时。');
+      clearJudgementAnalysis();
       state.starting = true;
       if (playerSettings) {
         state.timingOffsetMs = playerSettings.timingOffsetMs;
@@ -1190,10 +1191,11 @@
       };
       const hasRun = state.practice.current.total > 0;
       els.exportJson.disabled = !hasRun; els.exportHtml.disabled = !hasRun;
+      const hasAnalysis = clipChart.objects.length > 0;
       const analysisButton = doc.getElementById('judgement-analysis');
       if (analysisButton) {
-        analysisButton.hidden = !hasRun;
-        if (hasRun) {
+        analysisButton.hidden = !hasAnalysis;
+        if (hasAnalysis) {
           try {
             const ledger = root.JudgementLedger;
             if (!ledger || typeof ledger.captureRun !== 'function') throw new Error('逐键记录模块尚未载入。');
