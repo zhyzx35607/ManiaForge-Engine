@@ -776,7 +776,7 @@
       els.exitLoop.disabled = !state.practice.looping;
     }
     function resetClipRange() {
-      const defaults = sectionPractice.clampRange(0, Math.min(10000, state.chart.duration_ms), state.chart.duration_ms);
+      const defaults = sectionPractice.clampRange(0, state.chart.duration_ms, state.chart.duration_ms);
       state.practice.startMs = defaults.start_ms;
       state.practice.endMs = defaults.end_ms;
       state.practice.playheadMs = defaults.start_ms;
