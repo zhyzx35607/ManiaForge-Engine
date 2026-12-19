@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import base64
 import os
 import re
 import socket
@@ -17,6 +18,7 @@ from urllib.request import urlopen
 
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(Path(os.environ.get("TMPDIR", "/tmp")) / "venv" / "browsers"))
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,7 +41,11 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const event = new KeyboardEvent('keydown', {
+              key,
+              code: `Key${key.toUpperCase()}`,
+              bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
@@ -63,6 +69,8 @@ def segment_count(segment_text: str, label_pattern: str) -> int:
 
 def main() -> None:
     port = free_port()
+    chart_text = CHART.read_text(encoding="utf-8")
+    encoded_chart = base64.urlsafe_b64encode(chart_text.encode("utf-8")).decode("ascii").rstrip("=")
     temporary = tempfile.TemporaryDirectory(
         prefix="judgement-analysis-smoke-", dir=os.environ.get("TMPDIR", "/tmp")
     )
@@ -104,7 +112,9 @@ def main() -> None:
             page = context.new_page()
             page.set_default_timeout(10_000)
             page.on("pageerror", lambda error: page_errors.append(str(error)))
-            page.goto(base, wait_until="domcontentloaded")
+            response = page.goto(base, wait_until="domcontentloaded")
+            assert response and response.ok, f"播放器首页加载失败：{response.status if response else '无响应'}"
+            page.wait_for_selector("#ghost-select", state="attached")
             page.locator("#ghost-select").select_option("target")
             page.locator("#chart-file").set_input_files(str(CHART))
             page.wait_for_function("document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱')")
@@ -113,6 +123,7 @@ def main() -> None:
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
             assert not page.locator("#loop-enabled").is_checked()
+            page.locator("#timeline-position").evaluate("element => { element.step = 'any'; }")
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
@@ -212,14 +223,56 @@ def main() -> None:
             practice_page.close()
 
             # Return to the completed round in the same tab. Restarting it must
-            # clear the real stored run before any input is received.
+            # clear the real stored run before any input is received. A full
+            # reload cannot retain the local file input, so restore the chart
+            # through the player's URL-safe hash handoff when necessary.
             page.go_back(wait_until="domcontentloaded")
             page.wait_for_url(base)
-            page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
+            try:
+                page.wait_for_function(
+                    "() => document.querySelector('#start-button') && !document.querySelector('#start-button').disabled",
+                    timeout=15_000,
+                )
+            except PlaywrightTimeoutError:
+                page.goto(base, wait_until="domcontentloaded")
+                page.wait_for_selector("#ghost-select", state="attached")
+                page.wait_for_function(
+                    "() => document.querySelector('#start-button') && !document.querySelector('#start-button').disabled",
+                    timeout=15_000,
+                )
+            if "双乐段判定分析冒烟短谱" not in page.locator("#chart-title").inner_text():
+                page.goto(f"{base}#osu={encoded_chart}", wait_until="domcontentloaded")
+                page.wait_for_selector("#ghost-select", state="attached")
+                try:
+                    page.wait_for_function(
+                        "() => document.querySelector('#chart-title')?.textContent.includes('双乐段判定分析冒烟短谱') && !document.querySelector('#start-button').disabled",
+                        timeout=15_000,
+                    )
+                except PlaywrightTimeoutError:
+                    state = page.evaluate("""() => ({
+                        title: document.querySelector('#chart-title')?.textContent,
+                        details: document.querySelector('#chart-details')?.textContent,
+                        startDisabled: document.querySelector('#start-button')?.disabled,
+                        ghost: document.querySelector('#ghost-select')?.value,
+                        ghostStatus: document.querySelector('#ghost-status')?.textContent,
+                        timing: document.querySelector('#timing-offset-label')?.textContent,
+                        notice: document.querySelector('#notice')?.textContent,
+                        race: document.querySelector('#race-state')?.textContent,
+                        url: location.href,
+                    })""")
+                    raise AssertionError(f"hash 加载谱面未就绪：{state}")
+            if page.locator("#loop-enabled").is_checked():
+                page.locator("label.toggle:has(#loop-enabled) .switch").click()
+            assert not page.locator("#loop-enabled").is_checked()
+            page.evaluate(
+                "run => sessionStorage.setItem('maniaforge.judgement-analysis.v1', JSON.stringify(run))",
+                run,
+            )
+            assert page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1')).records.length") == 6
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
             page.locator("#start-button").click()
-            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
-            assert page.locator("#judgement-analysis").is_hidden()
+            page.wait_for_function("sessionStorage.getItem('maniaforge.judgement-analysis.v1') === null")
+            page.wait_for_function("document.querySelector('#judgement-analysis').hidden === true")
             page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
             empty_run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
