@@ -212,11 +212,36 @@ python3 tools/midi_chart_maker/smoke.py
 
 其余复验命令按 [CI 工作流](.github/workflows/ci.yml) 的顺序执行。浏览器冒烟先按上文安装 Playwright 与 Chromium。
 
-已确认的公开运行记录是 run 367，ID 为 `50447716734`，head SHA 为 `c44e706`。job `155658534407` 只有 `${TMPDIR:-/tmp}/venv/bin/python tools/score_history/smoke.py` 步骤以退出码 1 失败。GitHub 登录限制和 API 限流使原始日志及首个异常无法读取，根因仍待日志证据确认。复验该步骤时运行以下命令。[查看 run 367](https://github.com/zhyzx35607/ManiaForge-Engine/actions/runs/50447716734)
+已确认的公开运行记录是 run 367，运行 ID 为 `50447716734`，对应 head SHA 为
+`c44e706991824c647445ef7222162ee8cc20c7`；job 为 `test`，job ID 为
+`155658534407`。[查看 run 367](https://github.com/zhyzx35607/ManiaForge-Engine/actions/runs/50447716734)
+
+该 job 的首个失败步骤是 `${TMPDIR:-/tmp}/venv/bin/python tools/score_history/smoke.py`，退出码为
+`1`。保存的真实失败日志位于 `/tmp/runlogs50447716734/0_test.txt`。日志中的首个有效异常是
+成绩页断言期望 `69 个音符`，而页面实际显示 `68 个音符`；同一流程随后还暴露出历史页和曲库摘要的
+分数格式差异：断言生成 `29,800.0`，前端按整数四舍五入显示 `29,800`。根因是测试夹具把谱面实际统计值和
+前端展示格式分别按错误假设写死，并非通过修改 CI 工作流绕过检查。
+
+对应补丁保持原有测试强度：`9bdd99b` 已修复成绩历史实玩流程的夹具清理与字段兼容，当前补丁将
+`tools/score_history/smoke.py` 的三处分数断言改为 `f"{score:,.0f}"`，与前端
+`Math.round(...).toLocaleString()` 一致；`8e6c0c6` 则在 section-practice 冒烟中清理新循环前的旧定位记录。
+修复后使用以下命令直接复验失败步骤：
 
 ```sh
 PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
 ```
+
+仓库提供统一的恢复入口。完成针对性修复后，可按当前 CI 检查顺序复验。
+
+```sh
+python3 scripts/smoke_mania_ci_recovery.py
+```
+
+该入口是判定分析功能的正式恢复/复验入口：它会实际启动 `tools/ghost_race/serve.py`，加载仓库内
+`tools/judgement_analysis/fixtures/hit-timing-two-sections.osu` 谱面，通过真实浏览器完成一局击打，
+再核对判定记录、两个十秒乐段的早击/晚击/漏击统计、时间轴定位和新局清理结果。它复用既有判定分析
+入口及断言，不以直接调用内部函数代替用户流程。恢复入口与完整 CI 顺序均通过后，才可提交并查询同一
+head SHA 的官方检查结果。
 
 ## 工作区导航
 
