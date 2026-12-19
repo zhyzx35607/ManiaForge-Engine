@@ -241,7 +241,11 @@ def main() -> None:
                     timeout=15_000,
                 )
             if "双乐段判定分析冒烟短谱" not in page.locator("#chart-title").inner_text():
-                page.goto(f"{base}#osu={encoded_chart}", wait_until="domcontentloaded")
+                # A distinct query makes this a document navigation when the
+                # current page is already at the player root. The chart handoff
+                # is read during app startup, so a hash-only navigation would
+                # leave the default chart mounted.
+                page.goto(f"{base}?smoke-recovery=1#osu={encoded_chart}", wait_until="domcontentloaded")
                 page.wait_for_selector("#ghost-select", state="attached")
                 try:
                     page.wait_for_function(

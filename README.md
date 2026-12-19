@@ -151,15 +151,17 @@ python3 tools/midi_chart_maker/smoke.py
 
 曲目详情页可以导入本机 `.lrc` 歌词；进入播放器后启用歌词显示。歌词依音频时间定位，也可按歌曲调整毫秒偏移。播放器顶部的输入偏移校准会根据节拍敲击给出建议，偏移只用于判定输入，不会改动谱面。
 
-Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
+Ghost Race 每轮结算后可点击“查看逐键偏差分析”打开分析页。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
-分析数据保存在当前浏览器标签页的 `sessionStorage` 中，必须在同一标签页完成一局后，从结算页点击“本局乐段时机”进入；直接打开分析页、新开标签页或清除站点数据都不会带入上一局记录。更详细的实现和测试说明见[逐键判定分析说明](tools/judgement_analysis/README.md)。
+分析数据保存在当前浏览器标签页的 `sessionStorage` 中，必须在同一标签页完成一局后，从结算页点击“查看逐键偏差分析”进入；直接打开分析页、新开标签页或清除站点数据都不会带入上一局记录。开始新一局也会清除上一局分析数据。更详细的实现和测试说明见[逐键判定分析说明](tools/judgement_analysis/README.md)。
 
-首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
+统计测试无需安装 JavaScript 依赖。真实浏览器冒烟需要在当前 `$TMPDIR` 下的 Python 虚拟环境中安装 Playwright，并预先安装 Chromium。以下命令创建 `${TMPDIR:-/tmp}/venv`，并将浏览器安装到冒烟脚本默认使用的 `${TMPDIR:-/tmp}/venv/browsers`；安装和运行时请保持相同的 `TMPDIR`：
 
 ```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+SMOKE_TMPDIR=${TMPDIR:-/tmp}
+python3 -m venv "$SMOKE_TMPDIR/venv"
+"$SMOKE_TMPDIR/venv/bin/python" -m pip install playwright
+PLAYWRIGHT_BROWSERS_PATH="$SMOKE_TMPDIR/venv/browsers" "$SMOKE_TMPDIR/venv/bin/python" -m playwright install chromium
 ```
 
 运行逐键分析的统计测试和真实浏览器冒烟：
@@ -167,7 +169,7 @@ PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromi
 ```sh
 node tools/judgement_analysis/analysis.test.cjs
 node tools/ghost_race/tests/judgement-ledger.test.cjs
-python3 tools/judgement_analysis/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/venv/browsers" "${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py
 ```
 
 ### 实机手动冒烟
@@ -182,15 +184,15 @@ MANIAFORGE_RECORDS_FILE="$SMOKE_SETTINGS_DIR/records.json" \
 python3 tools/ghost_race/serve.py
 ```
 
-打开 <http://127.0.0.1:8765/>，确认当前输入偏移为 `+25 ms`，选择 Ghost Race 的 target 对手并上传 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`。开始前关闭默认开启的“循环播放”。玩家时间轴会把谱面起始音符归一到 `0 ms`；六个音符位于 `0、2000、7000、10000、11000、12000 ms`，前 3 个在第一个固定 10 秒乐段，后 3 个在第二个乐段。每段的前两个音符分别用于早击和晚击，第三个音符留作漏击。自动冒烟使用相对目标时间约 `+10 ms` 和 `+70 ms` 的按键输入，在 `+25 ms` 偏移下记录约 `提前 15 ms` 和 `滞后 45 ms`；手动按键误差较大时，以结算标记的方向和实际按键先后为准。结算后打开“本局乐段时机”，确认两个乐段各显示早击 1、晚击 1、命中样本 2、漏击 1；时间轴应显示带方向的毫秒标记和不带偏差值的漏击标记。点击乐段查看明细，再点击命中标记确认播放器定位到对应音符附近，并且仍保留本局结算结果。重新开始但不按任何键并完成短谱，确认页面显示无有效击打提示且不残留上一局统计。完成后按 `Ctrl+C` 结束服务，再在原终端执行 `rm -rf "$SMOKE_SETTINGS_DIR"` 清理临时设置目录。
+打开 <http://127.0.0.1:8765/>，确认当前输入偏移为 `+25 ms`，选择 Ghost Race 的 target 对手并上传 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`。开始前关闭默认开启的“循环播放”。玩家时间轴会把谱面起始音符归一到 `0 ms`；六个音符位于 `0、2000、7000、10000、11000、12000 ms`，前 3 个在第一个固定 10 秒乐段，后 3 个在第二个乐段。每段的前两个音符分别用于早击和晚击，第三个音符留作漏击。自动冒烟使用相对目标时间约 `+10 ms` 和 `+70 ms` 的按键输入，在 `+25 ms` 偏移下记录约 `提前 15 ms` 和 `滞后 45 ms`；手动按键误差较大时，以结算标记的方向和实际按键先后为准。结算后点击“查看逐键偏差分析”，确认两个乐段各显示早击 1、晚击 1、命中样本 2、漏击 1；时间轴应显示带方向的毫秒标记和不带偏差值的漏击标记。点击乐段查看明细，再点击命中标记确认播放器定位到对应音符附近，并且仍保留本局结算结果。重新开始但不按任何键并完成短谱，确认页面显示无有效击打提示且不残留上一局统计。完成后按 `Ctrl+C` 结束服务，再在原终端执行 `rm -rf "$SMOKE_SETTINGS_DIR"` 清理临时设置目录。
 
 可用仓库自带的原创曲目“窗沿的晨光”体验歌词导入：分别在两个终端启动曲库和播放器，将 `tools/lrc_lyrics/fixtures` 添加为曲库目录并扫描；在歌曲详情中选择 `skyline-demo.lrc` 预览并保存，再启动该曲目。播放器中勾选“显示歌词”，按 `S`、`D`、`K`、`L` 游玩。演示谱面、WAV、LRC 和 CC0 授权说明都在 `tools/lrc_lyrics/fixtures`，无需下载外部歌曲或歌词。播放器使用音频当前播放时间定位歌词；暂停菜单可以保存该歌曲的歌词提前/延后毫秒数。
 
 ## 故障恢复
 
-- **分析页提示“当前会话没有逐键记录”**：回到同一浏览器标签页重新完成一局，并从结算页点击“本局乐段时机”。清除站点数据、使用隐私窗口、换浏览器标签页或开始新局后，旧一局的复盘数据不可恢复。
+- **分析页提示“当前会话没有逐键记录”**：回到同一浏览器标签页重新完成一局，并从结算页点击“查看逐键偏差分析”。清除站点数据、使用隐私窗口、换浏览器标签页或开始新一局后，旧一局的复盘数据不可恢复。
 - **分析页资源 404 或无法打开**：必须从仓库根目录启动 `python3 tools/ghost_race/serve.py`，再访问 <http://127.0.0.1:8765/>；不要用 `file://` 直接打开 HTML。若 `8765` 已占用，改用 `python3 tools/ghost_race/serve.py --port 8766`，并访问对应端口。
-- **Node 测试能跑、浏览器冒烟失败**：`node tools/judgement_analysis/analysis.test.cjs` 和 `node tools/ghost_race/tests/judgement-ledger.test.cjs` 不需要 npm 依赖；真实浏览器冒烟还需要安装 Playwright 和 Chromium。若系统 Python 不允许全局安装，请在虚拟环境中安装，并确保安装和运行时使用同一个 `PLAYWRIGHT_BROWSERS_PATH`；缺少浏览器时重新执行 `python3 -m playwright install chromium`。
+- **Node 测试能跑、浏览器冒烟失败**：两个 Node 测试不需要 npm 依赖。真实浏览器冒烟必须使用已安装 Playwright 且已预装 Chromium 的 Python 环境；若缺少 Playwright，在 `${TMPDIR:-/tmp}/venv` 中运行 `bin/python -m pip install playwright`，再用 `PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/venv/browsers" "${TMPDIR:-/tmp}/venv/bin/python" -m playwright install chromium` 安装浏览器。安装与运行时需使用相同的 `TMPDIR` 和浏览器路径，然后按上方命令重跑冒烟。
 - **冒烟测试改写了本机偏移或成绩**：使用“实机手动冒烟”中的 `MANIAFORGE_SETTINGS_PATH` 和 `MANIAFORGE_RECORDS_FILE` 临时路径，不要让测试使用默认文件。服务停止后再删除 `SMOKE_SETTINGS_DIR`；默认成绩文件位于 `$XDG_DATA_HOME/maniaforge/personal-records.json`，未设置时为 `~/.local/share/maniaforge/personal-records.json`。
 - **设置文件损坏导致服务报错**：先停止服务，备份并移走 `settings.json`，再重启让工具恢复默认设置。Linux 默认位置为 `$XDG_CONFIG_HOME/maniaforge/settings.json`，未设置时为 `~/.config/maniaforge/settings.json`；Windows 默认位置为 `%APPDATA%/ManiaForge/settings.json`。不要删除成绩文件。
 
