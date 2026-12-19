@@ -199,6 +199,25 @@ python3 tools/midi_chart_maker/smoke.py
 
 GitHub Actions 还会执行 Python、Node.js 和浏览器交互检查，完整命令见 [CI 工作流](.github/workflows/ci.yml)。
 
+### CI 失败后的恢复与复验
+
+具体故障根因以对应的 CI 运行日志为准。出现失败时，先定位日志中的第一个失败步骤，再在仓库根目录用相同命令复现。完成最小修复后，先重跑该步骤，再依次执行 Rust、Python、Node.js 和浏览器检查。所有命令通过后再提交变更。Rust 核心检查和本地 MIDI 冒烟可直接运行。
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --check
+python3 tools/midi_chart_maker/smoke.py
+```
+
+其余复验命令按 [CI 工作流](.github/workflows/ci.yml) 的顺序执行。浏览器冒烟先按上文安装 Playwright 与 Chromium。
+
+已确认的公开运行记录是 run 367，ID 为 `50447716734`，head SHA 为 `c44e706`。job `155658534407` 只有 `${TMPDIR:-/tmp}/venv/bin/python tools/score_history/smoke.py` 步骤以退出码 1 失败。GitHub 登录限制和 API 限流使原始日志及首个异常无法读取，根因仍待日志证据确认。复验该步骤时运行以下命令。[查看 run 367](https://github.com/zhyzx35607/ManiaForge-Engine/actions/runs/50447716734)
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
+```
+
 ## 工作区导航
 
 - `crates/mania-parser`、`crates/mania-validation`：谱面解析与验证。
