@@ -300,6 +300,7 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
         assert f"练习成绩 · {practice_rate:.2f}×" in page.locator("#round-stats").inner_text()
 
     page.locator("#rate").select_option("0.75")
+    page.evaluate("window.practiceLoopSeeks = []")
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
     wait_for_playback_start(page, len(RATES) + 1)
