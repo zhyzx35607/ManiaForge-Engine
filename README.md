@@ -100,7 +100,7 @@ python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "N
 可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需要先按下方说明安装 Playwright 与 Chromium）：
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" python3 tools/score_history/smoke.py
 ```
 
 该冒烟会隔离成绩文件，启动播放器并实际游玩 `Evening Garden — Warmup`，等待结算写入 `/api/results`，刷新成绩历史后按歌曲和难度筛选，并核对记录、最佳分、最近分、游玩次数和最高分趋势。
@@ -150,7 +150,8 @@ Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴
 
 ```sh
 python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+python3 -m playwright install chromium
 ```
 
 运行逐键分析的统计测试和真实浏览器冒烟：
@@ -179,11 +180,12 @@ python3 tools/ghost_race/serve.py
 
 ## 构建与检查
 
-构建 Rust 命令行工具：
+构建 Rust 命令行工具（包名为 `mania-cli`，正式二进制名为 `maniaforge`）：
 
 ```sh
-cargo build --release -p mania-cli
-cargo run -p mania-cli -- --help
+cargo build --release --locked -p mania-cli --bin maniaforge
+target/release/maniaforge --help
+cargo run --locked -p mania-cli --bin maniaforge -- --help
 ```
 
 命令行帮助以简体中文列出谱面检查、难度分析、转换和批量扫描等命令；成绩历史命令可运行 `python3 -m tools.score_history.cli --help` 查看。
@@ -199,25 +201,34 @@ python3 tools/midi_chart_maker/smoke.py
 
 GitHub Actions 还会执行 Python、Node.js 和浏览器交互检查，完整命令见 [CI 工作流](.github/workflows/ci.yml)。
 
-### Rust CI 浏览器红灯证据、Rust 核验与恢复验证
+### 当前 CI 失败证据、Rust 核验与恢复验证
 
-截至 2026-12-20，本仓库无法从官方原始日志确认当前 Rust CI 红灯的首个异常。可追溯的候选历史 PR #39 运行是 [run 50567430584](https://github.com/zhyzx35607/ManiaForge-Engine/actions/runs/50567430584)，候选提交完整 SHA 为 `d8a40a9ca8e42a4899a7c3ae20256b9e7dce4035`；官方可见记录仅注明 `judgement` 浏览器冒烟以退出码 `1` 结束。原始 Actions 日志目前不可得，因此不能确认首个异常，也不能据此声称该次运行或后续流程已经全绿。
+截至 2026-12-20，本地 `git rev-parse HEAD` 确认当前分支的完整 SHA 为 `c2f93d54bba895cf2e0cceb0ce7827ceb421856f`；公开 PR #43 显示相同分支和短 SHA `c2f93d5`。对应的官方失败记录包括 [push run 50670278732 / job 156352541234](https://github.com/zhyzx35607/ManiaForge-Engine/actions/runs/50670278732/job/156352541234) 和 [PR run 50670284179 / job 156352558715](https://github.com/zhyzx35607/ManiaForge-Engine/actions/runs/50670284179/job/156352558715)。公开注解可确认失败步骤为 `section_practice/smoke.py`（第 21 步），退出码为 `1`，不是 `judgement` 冒烟。
 
-本地曾检出上述历史 SHA 做复现，出现 `TypeError`，其中 `empty_run` 为 `None`。这是本地历史版本的复现现象，不是上述官方任务日志；它不能被写成官方任务的首个异常或根因。
+Actions 网页查看原始日志需要登录；本次匿名 REST API 请求实际因速率限制返回 `403`，不能将其当作日志下载权限拒绝的证据。官方原始日志尚未取得，因此获取首个 traceback 和确认因果关系仍被阻塞。浏览器步骤非零退出本身不能证明 Rust 编译、解析或难度分析存在错误，目前尚未发现可确认的 Rust 根因。官方日志不可得不代表 CI 通过，也不能视为放行。
+
+本地 `section_practice` 复现曾观察到回环测量混入先前 `0.90×`、`1.00×` 轮次的记录；这属于本地观察，不是官方 traceback，不能据此认定官方故障原因，也不能声称官方流水线已经全绿。
+
+安装前文所述的 Playwright 与 Chromium 后，可从仓库根目录运行现有入口进行本地复现，并沿用安装时的浏览器路径：
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" python3 tools/section_practice/smoke.py
+```
 
 若要先核对 Rust 解析和难度命令，使用仓库现有的合法六音符 osu!mania 样例 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`，不要临时拼接一个未验证的谱面：
 
 ```sh
-cargo run -q -p mania-cli -- inspect tools/judgement_analysis/fixtures/hit-timing-two-sections.osu --json
-cargo run -q -p mania-cli -- difficulty tools/judgement_analysis/fixtures/hit-timing-two-sections.osu --json
+cargo run -q --locked -p mania-cli --bin maniaforge -- inspect tools/judgement_analysis/fixtures/hit-timing-two-sections.osu --json
+cargo run -q --locked -p mania-cli --bin maniaforge -- difficulty tools/judgement_analysis/fixtures/hit-timing-two-sections.osu --json
 ```
 
 `inspect` 应报告 2 键、6 个物件且无解析警告。`difficulty` 的关键核对值为 `object_count: 6`、`star_rating: 1.5811388300841898` 和 `performance_points: 1.7378629580565461`；输出中的 `sparse_chart_estimate` 是这个稀疏六音符样例的正常诊断，不是失败。
 
-安装本节前文所述的 Playwright 与 Chromium 后，从仓库根目录运行恢复入口：
+安装本节前文所述的 Playwright 与 Chromium 后，从仓库根目录运行恢复入口。前文导出的 `PLAYWRIGHT_BROWSERS_PATH` 会被冒烟和恢复脚本的子进程继承；安装和运行必须使用同一路径，另开终端时也需重新设置。下面沿用已设置的缓存，否则使用当前用户的缓存目录：
 
 ```sh
-python scripts/smoke_mania_rust_recovery.py
+python3 scripts/smoke_mania_rust_recovery.py --help
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" python3 scripts/smoke_mania_rust_recovery.py
 ```
 
 该脚本复用正式的 `tools/judgement_analysis/smoke.py` 及其 Playwright 浏览器流程，不另写一套玩家冒烟；它会尝试启动本地 Ghost Race、完成真实击打和结算分析，再核对时间轴定位及空输入新局清理。脚本不对本机或 CI 给出不真实的成功保证，是否通过应以退出码、`result.json` 和对应日志为准。日志目录使用 `$TMPDIR`（未设置时使用系统临时目录），每次运行写入 `$TMPDIR/mania-rust-recovery-*/result.json`，并保留每个阶段的 `command`、`stdout`、`stderr` 记录，失败时应先查看这些文件。
@@ -227,7 +238,7 @@ python scripts/smoke_mania_rust_recovery.py
 - `crates/mania-parser`、`crates/mania-validation`：谱面解析与验证。
 - `crates/mania-chart-converter`：osu!mania、StepMania 与版本化 JSON 格式转换。
 - `crates/mania-difficulty`、`crates/mania-difficulty-rating`、`crates/mania-pp`：谱面特征、难度估算与表现分析。
-- `crates/mania-cli`：Rust 命令行工具，例如 `cargo run -p mania-cli -- inspect FILE.osu`。
+- `crates/mania-cli`：Rust 命令行工具，例如 `cargo run --locked -p mania-cli --bin maniaforge -- inspect FILE.osu`。
 - `tools/midi_chart_maker`：本地 MIDI 轨道读取、四键制谱、合成音频与冒烟检查。
 - `tools/ghost_race`、`tools/section_practice`：浏览器播放器、区间循环和练习统计。
 - `tools/song_library`、`tools/playlists`：本地曲库、收藏和歌单。

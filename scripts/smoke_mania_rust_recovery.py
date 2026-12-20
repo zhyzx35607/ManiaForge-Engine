@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""通过正式入口核验合法谱面，并复验现有浏览器分析冒烟。"""
+"""通过 maniaforge inspect/difficulty 核验合法谱面，并复验现有浏览器分析冒烟。"""
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -79,6 +80,7 @@ def run_stage(
         "timeout_seconds": TIMEOUT_SECONDS,
     }
     invocation_path.write_text(json.dumps(invocation, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"[{name}] {invocation['command']}", flush=True)
     process = subprocess.Popen(
         command,
         cwd=ROOT,
@@ -177,11 +179,18 @@ def write_result(run_directory: Path, result: dict[str, Any]) -> Path:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=(
+            "日志写入 $TMPDIR/mania-rust-recovery-*/result.json 及各阶段的 stdout.log、stderr.log；"
+            "未设置 TMPDIR 时使用系统临时目录。Playwright 环境沿用 tools/judgement_analysis/smoke.py。"
+        ),
+    )
+    parser.parse_args()
     temporary_root = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     temporary_root.mkdir(parents=True, exist_ok=True)
     run_directory = Path(tempfile.mkdtemp(prefix="mania-rust-recovery-", dir=temporary_root))
     environment = os.environ.copy()
-    environment.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/root/.cache/ms-playwright")
     result: dict[str, Any] = {
         "cwd": str(ROOT),
         "chart": str(CHART),
@@ -194,11 +203,11 @@ def main() -> int:
     stages = [
         (
             "rust-inspect",
-            ["cargo", "run", "--quiet", "--locked", "-p", "mania-cli", "--", "inspect", str(CHART), "--json"],
+            ["cargo", "run", "--quiet", "--locked", "-p", "mania-cli", "--bin", "maniaforge", "--", "inspect", str(CHART), "--json"],
         ),
         (
             "rust-difficulty",
-            ["cargo", "run", "--quiet", "--locked", "-p", "mania-cli", "--", "difficulty", str(CHART), "--json"],
+            ["cargo", "run", "--quiet", "--locked", "-p", "mania-cli", "--bin", "maniaforge", "--", "difficulty", str(CHART), "--json"],
         ),
         ("browser-analysis", [sys.executable, str(BROWSER_SMOKE)]),
     ]
@@ -224,6 +233,7 @@ def main() -> int:
                 require(SUCCESS_MESSAGE in stdout, "浏览器冒烟未报告完整的分析结果提示")
                 stage["validation"] = "已复验现有真实浏览器入口的判定、时间轴和空输入新局"
             write_result(run_directory, result)
+            print(f"[{name}] {stage['validation']}", flush=True)
         result["success"] = True
         result["message"] = "正式 Rust inspect/difficulty 与现有浏览器分析冒烟均已通过"
         result_path = write_result(run_directory, result)

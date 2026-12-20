@@ -1,5 +1,9 @@
 name: Rust CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -45,5 +49,9 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
       - run: ${TMPDIR:-/tmp}/venv/bin/python tools/score_history/smoke.py
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers
+      - name: 核验合法谱面与正式分析入口
+        run: ${TMPDIR:-/tmp}/venv/bin/python scripts/smoke_mania_rust_recovery.py
         env:
           PLAYWRIGHT_BROWSERS_PATH: /tmp/venv/browsers

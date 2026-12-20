@@ -109,12 +109,16 @@ def main() -> None:
             assert b"analyzeRun" in response.read()
 
         page_errors: list[str] = []
+        console_errors: list[str] = []
+        server_errors: list[str] = []
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             context = browser.new_context()
             page = context.new_page()
             page.set_default_timeout(10_000)
             page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
+            page.on("response", lambda response: server_errors.append(f"{response.status} {response.url}") if response.status >= 500 else None)
             page.goto(base, wait_until="domcontentloaded")
             page.locator("#ghost-select").select_option("target")
             page.locator("#chart-file").set_input_files(str(CHART))
@@ -259,9 +263,9 @@ def main() -> None:
                 }"""
             ) == "any"
             page.locator("#start-button").click()
+            page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
             assert page.locator("#judgement-analysis").is_hidden()
-            page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
             empty_run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert len(empty_run["records"]) == 6
@@ -283,9 +287,12 @@ def main() -> None:
                 assert segment.locator(".phrase-record.miss").count() == 3
                 assert all("无命中偏差" in row for row in rows.all_inner_texts())
             assert not page_errors, f"浏览器脚本异常：{page_errors}"
+            assert not console_errors, f"浏览器控制台错误：{console_errors}"
+            assert not server_errors, f"播放器服务错误：{server_errors}"
             browser.close()
 
         print("真实游戏冒烟通过：两个固定乐段各记录真实提前、滞后与漏击；时间轴可定位；空输入新局清空旧数据且只显示漏击。")
+        print("浏览器错误核对：pageerror=0，console.error=0，HTTP 5xx=0。")
     finally:
         server.terminate()
         try:
