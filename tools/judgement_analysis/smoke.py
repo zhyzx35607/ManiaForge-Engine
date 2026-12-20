@@ -149,6 +149,8 @@ def main() -> None:
             assert run["chart"]["duration_ms"] == 12001, run["chart"]
             assert len(run["records"]) == 6, run["records"]
             assert [record["time_ms"] for record in run["records"]] == [0, 2000, 7000, 10000, 11000, 12000], run["records"]
+            previous_run = page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')")
+            assert previous_run is not None
             for early, late, missed in (run["records"][:3], run["records"][3:]):
                 assert early["error_ms"] is not None and early["error_ms"] < 0, run["records"]
                 assert late["error_ms"] > 0, run["records"]
@@ -225,19 +227,21 @@ def main() -> None:
 
             page.go_back(wait_until="domcontentloaded")
             page.wait_for_url(base)
-            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
-            previous_run = page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')")
+            page.wait_for_function("!document.querySelector('#start-button').disabled")
+            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
+            assert page.locator("#judgement-analysis").is_hidden()
             page.locator("#ghost-select").select_option("target")
+            page.locator("#chart-file").evaluate("input => { input.value = ''; }")
             page.locator("#chart-file").set_input_files(str(CHART))
             page.wait_for_function("document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱')")
             page.wait_for_function("!document.querySelector('#start-button').disabled")
             page.locator("#clear-clip").click()
-            assert page.locator("#timeline-position").get_attribute("max") == "12001"
+            page.wait_for_function("document.querySelector('#timeline-position').max === '12001'")
             page.evaluate("stored => sessionStorage.setItem('maniaforge.judgement-analysis.v1', stored)", previous_run)
             page.locator("#start-button").click()
+            page.wait_for_function("/倒计时|练习中/.test(document.querySelector('#race-state').textContent)")
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
             assert page.locator("#judgement-analysis").is_hidden()
-            page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
             empty_run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert len(empty_run["records"]) == 6

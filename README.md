@@ -100,7 +100,8 @@ python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "N
 可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需要先按下方说明安装 Playwright 与 Chromium）：
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
+PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${TMPDIR:-/tmp}/venv/browsers}" \
+"${TMPDIR:-/tmp}/venv/bin/python" tools/score_history/smoke.py
 ```
 
 该冒烟会隔离成绩文件，启动播放器并实际游玩 `Evening Garden — Warmup`，等待结算写入 `/api/results`，刷新成绩历史后按歌曲和难度筛选，并核对记录、最佳分、最近分、游玩次数和最高分趋势。
@@ -144,13 +145,22 @@ python3 tools/midi_chart_maker/smoke.py
 
 曲目详情页可以导入本机 `.lrc` 歌词；进入播放器后启用歌词显示。歌词依音频时间定位，也可按歌曲调整毫秒偏移。播放器顶部的输入偏移校准会根据节拍敲击给出建议，偏移只用于判定输入，不会改动谱面。
 
-Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
+### 逐键判定分析
 
-首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
+练习播放器每轮结算后可以点击“查看逐键偏差分析”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量。单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后。漏击单独计数，不伪造时间偏差。本首歌没有有效击打时仍显示漏击计数和无有效击打提示，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
+
+首次运行真实浏览器冒烟前，在临时目录建立隔离的 Playwright 环境，并沿用已有的浏览器目录设置。
 
 ```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+python3 -m venv "${TMPDIR:-/tmp}/venv"
+"${TMPDIR:-/tmp}/venv/bin/python" -m pip install playwright
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${TMPDIR:-/tmp}/venv/browsers}"
+```
+
+该目录中缺少与 Playwright 匹配的 Chromium 时，再执行安装命令。安装与运行使用同一个浏览器目录。
+
+```sh
+"${TMPDIR:-/tmp}/venv/bin/python" -m playwright install chromium
 ```
 
 运行逐键分析的统计测试和真实浏览器冒烟：
@@ -158,7 +168,15 @@ PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromi
 ```sh
 node tools/judgement_analysis/analysis.test.cjs
 node tools/ghost_race/tests/judgement-ledger.test.cjs
-python3 tools/judgement_analysis/smoke.py
+"${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py
+```
+
+冒烟会加载 CC0 样例谱面 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`，在两个固定十秒乐段分别核对一次提前、一次滞后和一次漏击；摘要应各显示早击 1、晚击 1、样本数 2、漏击 1，命中偏差约为提前 15 ms、滞后 45 ms。脚本也会检查时间轴定位、漏击标记和空输入新局的结果。若出现断言失败或等待超时，请查看异常堆栈指出的交互步骤；若浏览器启动失败，请确认 Playwright 与 Chromium 安装和运行时使用相同的 `PLAYWRIGHT_BROWSERS_PATH`。
+
+成功时终端会输出以下内容：
+
+```text
+真实游戏冒烟通过：两个固定乐段各记录真实提前、滞后与漏击；时间轴可定位；空输入新局清空旧数据且只显示漏击。
 ```
 
 ### 实机手动冒烟
@@ -173,7 +191,22 @@ MANIAFORGE_RECORDS_FILE="$SMOKE_SETTINGS_DIR/records.json" \
 python3 tools/ghost_race/serve.py
 ```
 
-打开 <http://127.0.0.1:8765/>，确认当前输入偏移为 `+25 ms`，选择 Ghost Race 的 target 对手并上传 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`。开始前关闭默认开启的“循环播放”。玩家时间轴会把谱面起始音符归一到 `0 ms`；六个音符位于 `0、2000、7000、10000、11000、12000 ms`，前 3 个在第一个固定 10 秒乐段，后 3 个在第二个乐段。每段的前两个音符分别用于早击和晚击，第三个音符留作漏击。自动冒烟使用相对目标时间约 `+10 ms` 和 `+70 ms` 的按键输入，在 `+25 ms` 偏移下记录约 `提前 15 ms` 和 `滞后 45 ms`；手动按键误差较大时，以结算标记的方向和实际按键先后为准。结算后打开“本局乐段时机”，确认两个乐段各显示早击 1、晚击 1、命中样本 2、漏击 1；时间轴应显示带方向的毫秒标记和不带偏差值的漏击标记。点击乐段查看明细，再点击命中标记确认播放器定位到对应音符附近，并且仍保留本局结算结果。重新开始但不按任何键并完成短谱，确认页面显示无有效击打提示且不残留上一局统计。完成后按 `Ctrl+C` 结束服务，再在原终端执行 `rm -r "$SMOKE_SETTINGS_DIR"` 清理临时设置目录。
+打开 <http://127.0.0.1:8765/>，确认当前输入偏移为 `+25 ms`，在“对照轨迹”中选择“完美目标线”，通过“导入 Mania 谱面”上传 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`。点击“清除片段”恢复整谱范围并关闭循环，速度使用 `1.00×`。
+
+时间轴将首个音符归一到 `0 ms`。短谱为双键谱面，默认按键为 `S`、`D`。点击“开始练习”，尝试按下表输入，每次按下后松开。
+
+| 乐段 | 音符时间 | 按键与操作 |
+| --- | --- | --- |
+| 第一段 | 0 ms | S，目标时间后约 10 ms |
+| 第一段 | 2000 ms | D，目标时间后约 70 ms |
+| 第一段 | 7000 ms | 留空，形成漏击 |
+| 第二段 | 10000 ms | D，目标时间后约 10 ms |
+| 第二段 | 11000 ms | S，目标时间后约 70 ms |
+| 第二段 | 12000 ms | 留空，形成漏击 |
+
+在 `+25 ms` 输入偏移下，上述两类命中的修正偏差约为提前 15 ms 和滞后 45 ms。手动按键有误差，以分析页记录的实际方向和偏差为准。结算后点击“查看逐键偏差分析”，进入 `/judgement-analysis/`。两个固定十秒乐段应各显示早击 1、晚击 1、样本数 2、漏击 1。时间轴应显示六条记录，命中标记带方向和毫秒偏差，漏击标记显示“漏击 · 无命中偏差”。
+
+点击乐段查看明细，再点击命中标记，在新标签页确认播放器载入原谱并定位到对应音符附近，原分析页保留本局结果。在新开的播放器标签页选择“完美目标线”，再次点击“清除片段”，然后开始练习并全程不按键。结算后打开分析，确认两个乐段各显示早击 0、晚击 0、样本数 0、漏击 3，展开后显示无有效击打样本提示且不残留上一局命中统计。完成后按 `Ctrl+C` 结束服务，再在原终端执行 `rm -r "$SMOKE_SETTINGS_DIR"` 清理临时设置目录。
 
 可用仓库自带的原创曲目“窗沿的晨光”体验歌词导入：分别在两个终端启动曲库和播放器，将 `tools/lrc_lyrics/fixtures` 添加为曲库目录并扫描；在歌曲详情中选择 `skyline-demo.lrc` 预览并保存，再启动该曲目。播放器中勾选“显示歌词”，按 `S`、`D`、`K`、`L` 游玩。演示谱面、WAV、LRC 和 CC0 授权说明都在 `tools/lrc_lyrics/fixtures`，无需下载外部歌曲或歌词。播放器使用音频当前播放时间定位歌词；暂停菜单可以保存该歌曲的歌词提前/延后毫秒数。
 
