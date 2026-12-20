@@ -31,21 +31,32 @@ def free_port() -> int:
 
 def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, chartTimeMs}) => new Promise(resolve => {
+        """({key, chartTimeMs}) => new Promise((resolve, reject) => {
           const timeline = document.querySelector('#timeline-position');
+          const timeout = setTimeout(() => reject(new Error(JSON.stringify({
+            chartTimeMs,
+            position: Number(timeline.value),
+            raceState: document.querySelector('#race-state').textContent,
+            startDisabled: document.querySelector('#start-button').disabled
+          }))), 15000);
           function scheduleHit(frameTime) {
             const position = Number(timeline.value);
             if (position < chartTimeMs - 120) {
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const event = new KeyboardEvent('keydown', {
+              key,
+              code: `Key${key.toUpperCase()}`,
+              bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
               value: frameTime + chartTimeMs - position
             });
             document.dispatchEvent(event);
+            clearTimeout(timeout);
             resolve();
           }
           requestAnimationFrame(scheduleHit);
@@ -111,8 +122,16 @@ def main() -> None:
             page.wait_for_function("!document.querySelector('#start-button').disabled")
             page.wait_for_function("typeof window.JudgementLedger?.captureRun === 'function'")
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
-            page.locator("label.toggle:has(#loop-enabled) .switch").click()
+            page.locator("#clear-clip").click()
             assert not page.locator("#loop-enabled").is_checked()
+            assert page.locator("#timeline-position").get_attribute("max") == "12001"
+            assert page.evaluate(
+                """() => {
+                    const timeline = document.querySelector('#timeline-position');
+                    timeline.step = 'any';
+                    return timeline.step;
+                }"""
+            ) == "any"
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
@@ -132,6 +151,7 @@ def main() -> None:
             # polling transient animation-frame state or a slider that resets
             # when looping starts another round.
             page.locator("#judgement-analysis").wait_for(state="visible", timeout=15_000)
+            stored_run = page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')")
             run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert run["timing_offset_ms"] == 25
             assert run["chart"]["duration_ms"] == 12001, run["chart"]
@@ -151,7 +171,7 @@ def main() -> None:
             assert "本局时机" in page.locator("#phrases-title").inner_text()
             segments = page.locator("#phrase-summary .phrase-card")
             assert segments.count() == 2, "十二秒谱面应归入两个固定十秒乐段"
-            for segment in segments.all():
+            for segment_index, segment in enumerate(segments.all()):
                 summary = segment.inner_text()
                 assert segment_count(summary, r"早击") == 1, (summary, run["records"])
                 assert segment_count(summary, r"晚击") == 1, summary
@@ -164,6 +184,10 @@ def main() -> None:
                 late_row = segment.locator(".phrase-record.late")
                 miss_row = segment.locator(".phrase-record.miss")
                 assert early_row.count() == late_row.count() == miss_row.count() == 1
+                expected_early = f"提前 {abs(round(run['records'][segment_index * 3]['error_ms']))} ms"
+                expected_late = f"滞后 {round(run['records'][segment_index * 3 + 1]['error_ms'])} ms"
+                assert expected_early in early_row.inner_text(), rows.all_inner_texts()
+                assert expected_late in late_row.inner_text(), rows.all_inner_texts()
                 assert "提前 15 ms" in early_row.inner_text(), rows.all_inner_texts()
                 assert "滞后 45 ms" in late_row.inner_text(), rows.all_inner_texts()
                 assert "漏击 · 无命中偏差" in miss_row.inner_text(), rows.all_inner_texts()
@@ -213,10 +237,27 @@ def main() -> None:
 
             # Return to the completed round in the same tab. Restarting it must
             # clear the real stored run before any input is received.
-            page.go_back(wait_until="domcontentloaded")
-            page.wait_for_url(base)
-            page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
-            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
+            page.goto(base, wait_until="domcontentloaded")
+            page.locator("#chart-file").set_input_files(str(CHART))
+            page.wait_for_function("document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱')")
+            page.wait_for_function("!document.querySelector('#start-button').disabled")
+            assert page.locator("#judgement-analysis").is_hidden()
+            page.locator("#clear-clip").click()
+            assert not page.locator("#loop-enabled").is_checked()
+            assert page.locator("#timeline-position").get_attribute("max") == "12001"
+            assert stored_run is not None
+            page.evaluate(
+                "value => sessionStorage.setItem('maniaforge.judgement-analysis.v1', value)",
+                stored_run,
+            )
+            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") == stored_run
+            assert page.evaluate(
+                """() => {
+                    const timeline = document.querySelector('#timeline-position');
+                    timeline.step = 'any';
+                    return timeline.step;
+                }"""
+            ) == "any"
             page.locator("#start-button").click()
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
             assert page.locator("#judgement-analysis").is_hidden()

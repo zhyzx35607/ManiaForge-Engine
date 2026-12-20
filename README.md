@@ -199,6 +199,29 @@ python3 tools/midi_chart_maker/smoke.py
 
 GitHub Actions 还会执行 Python、Node.js 和浏览器交互检查，完整命令见 [CI 工作流](.github/workflows/ci.yml)。
 
+### Rust CI 浏览器红灯证据、Rust 核验与恢复验证
+
+截至 2026-12-20，本仓库无法从官方原始日志确认当前 Rust CI 红灯的首个异常。可追溯的候选历史 PR #39 运行是 [run 50567430584](https://github.com/zhyzx35607/ManiaForge-Engine/actions/runs/50567430584)，候选提交完整 SHA 为 `d8a40a9ca8e42a4899a7c3ae20256b9e7dce4035`；官方可见记录仅注明 `judgement` 浏览器冒烟以退出码 `1` 结束。原始 Actions 日志目前不可得，因此不能确认首个异常，也不能据此声称该次运行或后续流程已经全绿。
+
+本地曾检出上述历史 SHA 做复现，出现 `TypeError`，其中 `empty_run` 为 `None`。这是本地历史版本的复现现象，不是上述官方任务日志；它不能被写成官方任务的首个异常或根因。
+
+若要先核对 Rust 解析和难度命令，使用仓库现有的合法六音符 osu!mania 样例 `tools/judgement_analysis/fixtures/hit-timing-two-sections.osu`，不要临时拼接一个未验证的谱面：
+
+```sh
+cargo run -q -p mania-cli -- inspect tools/judgement_analysis/fixtures/hit-timing-two-sections.osu --json
+cargo run -q -p mania-cli -- difficulty tools/judgement_analysis/fixtures/hit-timing-two-sections.osu --json
+```
+
+`inspect` 应报告 2 键、6 个物件且无解析警告。`difficulty` 的关键核对值为 `object_count: 6`、`star_rating: 1.5811388300841898` 和 `performance_points: 1.7378629580565461`；输出中的 `sparse_chart_estimate` 是这个稀疏六音符样例的正常诊断，不是失败。
+
+安装本节前文所述的 Playwright 与 Chromium 后，从仓库根目录运行恢复入口：
+
+```sh
+python scripts/smoke_mania_rust_recovery.py
+```
+
+该脚本复用正式的 `tools/judgement_analysis/smoke.py` 及其 Playwright 浏览器流程，不另写一套玩家冒烟；它会尝试启动本地 Ghost Race、完成真实击打和结算分析，再核对时间轴定位及空输入新局清理。脚本不对本机或 CI 给出不真实的成功保证，是否通过应以退出码、`result.json` 和对应日志为准。日志目录使用 `$TMPDIR`（未设置时使用系统临时目录），每次运行写入 `$TMPDIR/mania-rust-recovery-*/result.json`，并保留每个阶段的 `command`、`stdout`、`stderr` 记录，失败时应先查看这些文件。
+
 ## 工作区导航
 
 - `crates/mania-parser`、`crates/mania-validation`：谱面解析与验证。
