@@ -160,8 +160,9 @@ def run_smoke() -> None:
                     expect(history.locator("#difficulty-filter")).to_have_value("Four Lanes")
                     history.reload()
                     expect(history.locator("#record-count")).to_have_text("2 条记录")
-                    expect(history.locator("#best-score")).to_have_text(f"{second['score']:,}")
-                    expect(history.locator("#recent-score")).to_have_text(f"{second['score']:,}")
+                    expected_score = f"{round(second['score']):,}"
+                    expect(history.locator("#best-score")).to_have_text(expected_score)
+                    expect(history.locator("#recent-score")).to_have_text(expected_score)
                     expect(history.locator("#history-body tr")).to_have_count(2)
                     expect(history.locator(".trend-point")).to_have_count(2)
                     points = history.locator(".trend-point").evaluate_all("points => points.map(p => Number(p.getAttribute('cy')))")
@@ -191,10 +192,9 @@ def run_smoke() -> None:
 
                     library.reload()
                     library.get_by_role("button", name="选择 Four Lanes，4 键").click()
-                    expected = f"{second['score']:,}"
-                    expect(library.locator(".selected-score-summary .score-best")).to_have_text(f"最佳 {expected}")
-                    expect(library.locator(".selected-score-summary .score-recent")).to_have_text(f"最近 {expected}")
-                    expect(library.locator(".score-preview .score-best").filter(has_text=expected)).to_be_visible()
+                    expect(library.locator(".selected-score-summary .score-best")).to_have_text(f"最佳 {expected_score}")
+                    expect(library.locator(".selected-score-summary .score-recent")).to_have_text(f"最近 {expected_score}")
+                    expect(library.locator(".score-preview .score-best").filter(has_text=expected_score)).to_be_visible()
                     row = library.request.get(library_url + "api/library").json()["rows"]
                     summary = next(item["score_summary"] for item in row if item["difficulty"] == "Four Lanes")
                     assert summary["best"]["score"] == second["score"] == summary["recent"]["score"], summary
