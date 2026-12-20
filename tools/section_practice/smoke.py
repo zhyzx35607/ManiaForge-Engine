@@ -299,16 +299,17 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
         )
         assert f"练习成绩 · {practice_rate:.2f}×" in page.locator("#round-stats").inner_text()
 
+    loop_seek_start = page.evaluate("window.practiceLoopSeeks.length")
     page.locator("#rate").select_option("0.75")
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
     wait_for_playback_start(page, len(RATES) + 1)
-    page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
+    page.wait_for_function("""start => window.practiceLoopSeeks.slice(start).filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
-    ).length >= 2""", polling=10, timeout=20_000)
-    loopbacks = page.evaluate("""() => window.practiceLoopSeeks.filter(seek =>
+    ).length >= 2""", arg=loop_seek_start, polling=10, timeout=20_000)
+    loopbacks = page.evaluate("""start => window.practiceLoopSeeks.slice(start).filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
-    )""")
+    )""", loop_seek_start)
     assert all(abs(seek["rate"] - 0.75) < 0.001 for seek in loopbacks), loopbacks
     loop_intervals = [
         later["at"] - earlier["at"]

@@ -199,6 +199,31 @@ python3 tools/midi_chart_maker/smoke.py
 
 GitHub Actions 还会执行 Python、Node.js 和浏览器交互检查，完整命令见 [CI 工作流](.github/workflows/ci.yml)。
 
+### Rust CI 浏览器红灯复现与恢复验证
+
+2026-12-20 检查的失败运行：[Rust CI #375](https://github.com/zhyzx35607/ManiaForge-Engine/actions/runs/50555499330)，失败任务 [test / 日志入口](https://github.com/zhyzx35607/ManiaForge-Engine/actions/runs/50555499330/job/155993881207)；另一次失败运行：[Rust CI #374](https://github.com/zhyzx35607/ManiaForge-Engine/actions/runs/50555494522)，失败任务 [test / 日志入口](https://github.com/zhyzx35607/ManiaForge-Engine/actions/runs/50555494522/job/155993866808)。当前检出的对应提交完整 SHA 为 `f4ac930f2e0c802e61dd70a83fd23349186fa3dc`。GitHub 页面显示了失败步骤，但本环境未登录 GitHub，匿名 Actions API 因额度用尽返回 `403`，因此无法下载或核验 GitHub 保存的原始任务日志；请从上述任务日志入口下载原件。以下是本地执行同一失败命令时保存的原始复现摘录，并非 GitHub 原始日志：
+
+```text
+AssertionError: [{'fromMs': 15404.422, 'toMs': 11250, 'rate': 0.75, ...},
+                  {'fromMs': 15301.753, 'toMs': 11250, 'rate': 0.9, ...},
+                  {'fromMs': 15105.017, 'toMs': 11250, 'rate': 1, ...},
+                  {'fromMs': 15031.142, 'toMs': 11250, 'rate': 0.75, ...}]
+```
+
+首个根因位于 `tools/section_practice/smoke.py` 的循环回跳断言：浏览器探针跨整段冒烟保留跳转记录，专用循环轮次的检查误把前面 `0.90×`、`1.00×` 非循环轮次重新开始时的定位也当成循环回跳。产品循环行为没有出错；修复后断言仅检查进入专用循环轮次之后新记录的跳转。用 CI 同款入口复现或复验：
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers /tmp/venv/bin/python tools/section_practice/smoke.py
+```
+
+要通过正式玩家入口完成启动、真实击打、逐键判定分析和时间轴定位回放，先按本节“构建与检查”所述安装 Playwright 与 Chromium，再执行：
+
+```sh
+python3 scripts/smoke_mania_rust_recovery.py
+```
+
+该入口调用正式的 `tools/judgement_analysis/smoke.py`，由其启动本地 Ghost Race 玩家并实际游玩两段测试谱：每段记录提前、滞后与漏击，打开结算分析，点击时间轴标记定位回放，再开始空输入新局确认旧数据已清除且只显示漏击。运行结果会保存在临时目录的 `invocation.json`、`stdout.log`、`stderr.log` 和 `result.json` 中。
+
 ## 工作区导航
 
 - `crates/mania-parser`、`crates/mania-validation`：谱面解析与验证。
