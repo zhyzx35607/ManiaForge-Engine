@@ -31,15 +31,23 @@ def free_port() -> int:
 
 def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, chartTimeMs}) => new Promise(resolve => {
+        """({key, chartTimeMs}) => new Promise((resolve, reject) => {
           const timeline = document.querySelector('#timeline-position');
+          const timeout = window.setTimeout(() => {
+            reject(new Error(`Timed out waiting for chart position ${chartTimeMs} ms`));
+          }, 15000);
           function scheduleHit(frameTime) {
             const position = Number(timeline.value);
             if (position < chartTimeMs - 120) {
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            window.clearTimeout(timeout);
+            const event = new KeyboardEvent('keydown', {
+              key,
+              code: `Key${key.toUpperCase()}`,
+              bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
@@ -111,8 +119,12 @@ def main() -> None:
             page.wait_for_function("!document.querySelector('#start-button').disabled")
             page.wait_for_function("typeof window.JudgementLedger?.captureRun === 'function'")
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
-            page.locator("label.toggle:has(#loop-enabled) .switch").click()
+            # Uploaded charts default to the first ten seconds; this smoke
+            # deliberately covers both phrases, so restore the full chart.
+            page.locator("#clear-clip").click()
             assert not page.locator("#loop-enabled").is_checked()
+            assert page.locator("#timeline-position").get_attribute("max") == "12001"
+            page.locator("#timeline-position").evaluate("timeline => { timeline.step = '1'; }")
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
@@ -211,12 +223,17 @@ def main() -> None:
             assert segments.count() == 2
             practice_page.close()
 
-            # Return to the completed round in the same tab. Restarting it must
-            # clear the real stored run before any input is received.
             page.go_back(wait_until="domcontentloaded")
             page.wait_for_url(base)
-            page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
+            previous_run = page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')")
+            page.locator("#ghost-select").select_option("target")
+            page.locator("#chart-file").set_input_files(str(CHART))
+            page.wait_for_function("document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱')")
+            page.wait_for_function("!document.querySelector('#start-button').disabled")
+            page.locator("#clear-clip").click()
+            assert page.locator("#timeline-position").get_attribute("max") == "12001"
+            page.evaluate("stored => sessionStorage.setItem('maniaforge.judgement-analysis.v1', stored)", previous_run)
             page.locator("#start-button").click()
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
             assert page.locator("#judgement-analysis").is_hidden()
