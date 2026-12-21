@@ -190,23 +190,32 @@ cargo run -p mania-cli -- --help
 
 ### 使用合法样例分析谱面难度
 
-仓库提供可直接分析和游玩的四键谱面 `tools/song_library/fixtures/loop-study/loop-study.osu`，配套音频为同目录的 `loop-study.wav`。两份素材均为原创并按 CC0 1.0 发布，许可说明见 `tools/song_library/fixtures/loop-study/LICENSE.txt`。分析真实谱面时，将 `.osu` 文件路径传给 `difficulty`：
+仓库提供可由播放器加载的四键谱面 `tools/song_library/fixtures/loop-study/loop-study.osu`，配套音频为同目录的 `loop-study.wav`。两份素材均为原创并按 CC0 1.0 发布，许可说明见 `tools/song_library/fixtures/loop-study/LICENSE.txt`。把 `.osu` 文件路径传给 `difficulty` 可实际分析该谱面的难度：
 
 ```sh
-cargo run -p mania-cli -- difficulty tools/song_library/fixtures/loop-study/loop-study.osu
+cargo run -p mania-cli -- difficulty tools/song_library/fixtures/loop-study/loop-study.osu --json
 ```
 
-该命令输出难度分析 JSON；可加 `--timing-aware` 使用谱面节奏点。`inspect FILE.osu` 查看解析摘要，`difficulty explain FILE.osu` 查看难度组成。`difficulty --synthetic ...` 仅分析内置合成示例，不代表指定谱面的结果。
+该命令输出难度分析 JSON；加上 `--timing-aware` 可使用谱面节奏点。`inspect FILE.osu` 查看解析摘要，`difficulty explain FILE.osu` 查看难度组成。`difficulty --synthetic ...` 只分析内置合成示例，不能代替对指定谱面的分析。
 
-如果本地样例被误改或丢失，先备份需要保留的本地修改，再从当前 Git 版本恢复谱面和配套音频，并重新检查：
+也可以运行仓库内的 CLI 冒烟检查。它会创建临时四键谱面，分别调用 `difficulty` 和 `inspect`，并检查物件数量、长按、节奏点及解析警告：
+
+```sh
+python3 scripts/smoke_mania_rust_chart_recovery.py
+```
+
+若检查失败，请根据脚本报告的错误和日志目录，查看已生成的命令及输出日志：`commands.log`、`difficulty.stdout.log`、`difficulty.stderr.log`、`inspect.stdout.log` 和 `inspect.stderr.log`。
+
+如果本地样例被误改或丢失，先保存需要保留的本地改动，再从当前 Git 版本恢复谱面和配套音频。恢复后重新执行解析、正式难度分析和 CLI 冒烟检查：
 
 ```sh
 git restore --source=HEAD -- tools/song_library/fixtures/loop-study/loop-study.osu tools/song_library/fixtures/loop-study/loop-study.wav
 cargo run -p mania-cli -- inspect tools/song_library/fixtures/loop-study/loop-study.osu
-cargo run -p mania-cli -- difficulty tools/song_library/fixtures/loop-study/loop-study.osu
+cargo run -p mania-cli -- difficulty tools/song_library/fixtures/loop-study/loop-study.osu --json
+python3 scripts/smoke_mania_rust_chart_recovery.py
 ```
 
-`inspect` 与 `difficulty` 只读取输入，不会自动修复或改写谱面。遇到其他谱面错误时，检查 CLI 首条错误信息和源文件；不要通过清理构建缓存代替恢复谱面或定位 CI 中最先失败的命令。
+`inspect` 与 `difficulty` 只读取输入，不会自动改写谱面。处理其他分析失败时，先核对最先失败的命令及其输出，再检查对应输入文件。
 
 运行 Rust 工作区和 MIDI 制谱检查：
 
