@@ -188,6 +188,26 @@ cargo run -p mania-cli -- --help
 
 命令行帮助以简体中文列出谱面检查、难度分析、转换和批量扫描等命令；成绩历史命令可运行 `python3 -m tools.score_history.cli --help` 查看。
 
+### 使用合法样例分析谱面难度
+
+仓库提供可直接分析和游玩的四键谱面 `tools/song_library/fixtures/loop-study/loop-study.osu`，配套音频为同目录的 `loop-study.wav`。两份素材均为原创并按 CC0 1.0 发布，许可说明见 `tools/song_library/fixtures/loop-study/LICENSE.txt`。分析真实谱面时，将 `.osu` 文件路径传给 `difficulty`：
+
+```sh
+cargo run -p mania-cli -- difficulty tools/song_library/fixtures/loop-study/loop-study.osu
+```
+
+该命令输出难度分析 JSON；可加 `--timing-aware` 使用谱面节奏点。`inspect FILE.osu` 查看解析摘要，`difficulty explain FILE.osu` 查看难度组成。`difficulty --synthetic ...` 仅分析内置合成示例，不代表指定谱面的结果。
+
+如果本地样例被误改或丢失，先备份需要保留的本地修改，再从当前 Git 版本恢复谱面和配套音频，并重新检查：
+
+```sh
+git restore --source=HEAD -- tools/song_library/fixtures/loop-study/loop-study.osu tools/song_library/fixtures/loop-study/loop-study.wav
+cargo run -p mania-cli -- inspect tools/song_library/fixtures/loop-study/loop-study.osu
+cargo run -p mania-cli -- difficulty tools/song_library/fixtures/loop-study/loop-study.osu
+```
+
+`inspect` 与 `difficulty` 只读取输入，不会自动修复或改写谱面。遇到其他谱面错误时，检查 CLI 首条错误信息和源文件；不要通过清理构建缓存代替恢复谱面或定位 CI 中最先失败的命令。
+
 运行 Rust 工作区和 MIDI 制谱检查：
 
 ```sh
