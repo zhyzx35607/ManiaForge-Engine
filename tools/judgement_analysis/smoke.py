@@ -33,13 +33,19 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
         """({key, chartTimeMs}) => new Promise(resolve => {
           const timeline = document.querySelector('#timeline-position');
+          // Keep the frame's fractional chart time instead of rounding to 10 ms.
+          timeline.step = 'any';
           function scheduleHit(frameTime) {
             const position = Number(timeline.value);
             if (position < chartTimeMs - 120) {
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const event = new KeyboardEvent('keydown', {
+              key,
+              code: `Key${key.toUpperCase()}`,
+              bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
@@ -61,7 +67,7 @@ def segment_count(segment_text: str, label_pattern: str) -> int:
     return int(match.group(1))
 
 
-def main() -> None:
+def main() -> dict:
     port = free_port()
     temporary = tempfile.TemporaryDirectory(
         prefix="judgement-analysis-smoke-", dir=os.environ.get("TMPDIR", "/tmp")
@@ -80,6 +86,7 @@ def main() -> None:
         env=environment,
     )
     base = f"http://127.0.0.1:{port}/"
+    start_url = f"{base}?clipStart=0&clipEnd=12001"
     try:
         for _ in range(100):
             if server.poll() is not None:
@@ -101,10 +108,10 @@ def main() -> None:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             context = browser.new_context()
+            context.on("page", lambda opened_page: opened_page.on("pageerror", lambda error: page_errors.append(str(error))))
             page = context.new_page()
             page.set_default_timeout(10_000)
-            page.on("pageerror", lambda error: page_errors.append(str(error)))
-            page.goto(base, wait_until="domcontentloaded")
+            page.goto(start_url, wait_until="domcontentloaded")
             page.locator("#ghost-select").select_option("target")
             page.locator("#chart-file").set_input_files(str(CHART))
             page.wait_for_function("document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱')")
@@ -144,19 +151,34 @@ def main() -> None:
             assert all(abs(record["error_ms"] + 15) <= 3 for record in (run["records"][0], run["records"][3])), run["records"]
             assert all(abs(record["error_ms"] - 45) <= 3 for record in (run["records"][1], run["records"][4])), run["records"]
 
-            page.locator("#judgement-analysis").click()
+            # Opening a same-origin tab copies the browser's real sessionStorage
+            # and keeps the completed player available for an in-place restart.
+            player_page = page
+            with page.expect_popup() as analysis_popup:
+                page.evaluate("window.open('/judgement-analysis/', '_blank')")
+            page = analysis_popup.value
+            page.set_default_timeout(10_000)
             page.wait_for_url("**/judgement-analysis/")
             analysis = page.locator("#phrase-summary")
             analysis.wait_for(state="visible", timeout=10_000)
             assert "本局时机" in page.locator("#phrases-title").inner_text()
             segments = page.locator("#phrase-summary .phrase-card")
             assert segments.count() == 2, "十二秒谱面应归入两个固定十秒乐段"
+            phrase_counts = []
+            phrase_rows = []
             for segment in segments.all():
                 summary = segment.inner_text()
-                assert segment_count(summary, r"早击") == 1, (summary, run["records"])
-                assert segment_count(summary, r"晚击") == 1, summary
-                assert segment_count(summary, r"样本数") == 2, summary
-                assert segment_count(summary, r"漏击") == 1, summary
+                counts = {
+                    "early": segment_count(summary, r"早击"),
+                    "late": segment_count(summary, r"晚击"),
+                    "samples": segment_count(summary, r"样本数"),
+                    "miss": segment_count(summary, r"漏击"),
+                }
+                assert counts["early"] == 1, (summary, run["records"])
+                assert counts["late"] == 1, summary
+                assert counts["samples"] == 2, summary
+                assert counts["miss"] == 1, summary
+                phrase_counts.append(counts)
                 segment.locator("summary.phrase-overview").click()
                 rows = segment.locator(".phrase-records .phrase-record")
                 assert rows.count() == 3
@@ -167,6 +189,7 @@ def main() -> None:
                 assert "提前 15 ms" in early_row.inner_text(), rows.all_inner_texts()
                 assert "滞后 45 ms" in late_row.inner_text(), rows.all_inner_texts()
                 assert "漏击 · 无命中偏差" in miss_row.inner_text(), rows.all_inner_texts()
+                phrase_rows.append(rows.all_inner_texts())
 
             markers = page.locator("#song-timeline .timeline-marker")
             assert markers.count() == 6, "时间轴应逐条标出本局真实判定事件"
@@ -205,16 +228,18 @@ def main() -> None:
                 arg=late_time,
             )
             practice_url = urlparse(practice_page.url)
+            practice_position_ms = float(practice_page.locator("#timeline-position").input_value())
             assert practice_url.path == "/", practice_page.url
             assert parse_qs(practice_url.query).get("position") == [str(late_time)], practice_page.url
             assert analysis.is_visible(), "打开时间轴标记后原结算分析仍应显示"
             assert segments.count() == 2
             practice_page.close()
 
-            # Return to the completed round in the same tab. Restarting it must
+            # Return to the completed player. Restarting it must
             # clear the real stored run before any input is received.
-            page.go_back(wait_until="domcontentloaded")
-            page.wait_for_url(base)
+            page.close()
+            page = player_page
+            page.wait_for_url(start_url)
             page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
             page.locator("#start-button").click()
@@ -229,22 +254,50 @@ def main() -> None:
             page.wait_for_url("**/judgement-analysis/")
             empty_segments = page.locator("#phrase-summary .phrase-card")
             assert empty_segments.count() == 2
+            empty_phrase_counts = []
+            empty_phrase_rows = []
             for segment in empty_segments.all():
                 summary = segment.inner_text()
-                assert segment_count(summary, r"早击") == 0, summary
-                assert segment_count(summary, r"晚击") == 0, summary
-                assert segment_count(summary, r"样本数") == 0, summary
-                assert segment_count(summary, r"漏击") == 3, summary
+                counts = {
+                    "early": segment_count(summary, r"早击"),
+                    "late": segment_count(summary, r"晚击"),
+                    "samples": segment_count(summary, r"样本数"),
+                    "miss": segment_count(summary, r"漏击"),
+                }
+                assert counts["early"] == 0, summary
+                assert counts["late"] == 0, summary
+                assert counts["samples"] == 0, summary
+                assert counts["miss"] == 3, summary
+                empty_phrase_counts.append(counts)
                 segment.locator("summary.phrase-overview").click()
                 assert "本段没有有效击打样本；漏击只计数，不记录命中偏差。" in segment.locator(".phrase-no-samples").inner_text()
                 rows = segment.locator(".phrase-records .phrase-record")
                 assert rows.count() == 3
                 assert segment.locator(".phrase-record.miss").count() == 3
                 assert all("无命中偏差" in row for row in rows.all_inner_texts())
+                empty_phrase_rows.append(rows.all_inner_texts())
             assert not page_errors, f"浏览器脚本异常：{page_errors}"
             browser.close()
 
         print("真实游戏冒烟通过：两个固定乐段各记录真实提前、滞后与漏击；时间轴可定位；空输入新局清空旧数据且只显示漏击。")
+        result = {
+            "records": run["records"],
+            "phrase_counts": phrase_counts,
+            "phrase_rows": phrase_rows,
+            "event_labels": event_labels,
+            "timeline_position_ms": practice_position_ms,
+            "session_storage_key": "maniaforge.judgement-analysis.v1",
+            "empty_records": empty_run["records"],
+            "empty_phrase_counts": empty_phrase_counts,
+            "empty_phrase_rows": empty_phrase_rows,
+        }
+        print(f"首局实际偏差（ms）{json.dumps([record['error_ms'] for record in run['records']])}，共 {len(run['records'])} 条判定、{len(phrase_counts)} 个乐段。")
+        for index, counts in enumerate(phrase_counts, start=1):
+            print(f"第 {index} 段早击 {counts['early']}、晚击 {counts['late']}、有效样本 {counts['samples']}、漏击 {counts['miss']}。")
+        print(f"实际时间轴标签 {'；'.join(event_labels)}。")
+        print(f"时间轴实际定位 {practice_position_ms:g} ms，sessionStorage 键 {result['session_storage_key']}。")
+        print(f"空输入新局实际偏差（ms）{json.dumps([record['error_ms'] for record in empty_run['records']])}，两段漏击数 {[counts['miss'] for counts in empty_phrase_counts]}。")
+        return result
     finally:
         server.terminate()
         try:

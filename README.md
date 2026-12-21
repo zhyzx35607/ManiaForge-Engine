@@ -146,11 +146,14 @@ python3 tools/midi_chart_maker/smoke.py
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
-首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
+在仓库根目录执行以下命令，创建与 CI 相同的临时虚拟环境，安装 Playwright 并复用 `/tmp/venv/browsers` 中的 Chromium。
 
 ```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+python3 -m venv "${TMPDIR:-/tmp}/venv"
+"${TMPDIR:-/tmp}/venv/bin/python" -m pip install playwright
+export PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers
+"${TMPDIR:-/tmp}/venv/bin/python" -m playwright install chromium
+. "${TMPDIR:-/tmp}/venv/bin/activate"
 ```
 
 运行逐键分析的统计测试和真实浏览器冒烟：
@@ -158,8 +161,23 @@ PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromi
 ```sh
 node tools/judgement_analysis/analysis.test.cjs
 node tools/ghost_race/tests/judgement-ledger.test.cjs
-python3 tools/judgement_analysis/smoke.py
+python3 scripts/smoke_mania_judgement_recovery.py
 ```
+
+根目录冒烟脚本先核对双键短谱的标题和六个归一化音符，再通过真实 Chromium 验证提前、滞后和漏击记录、两个乐段统计、时间轴定位，以及空输入重开后的数据清理。运行 `python3 scripts/smoke_mania_judgement_recovery.py --help` 查看帮助。CI 使用的原入口也可以直接重跑。
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers "${TMPDIR:-/tmp}/venv/bin/python" tools/judgement_analysis/smoke.py
+```
+
+若提示缺少 `playwright`，重新执行上面的虚拟环境安装命令。若提示找不到 Chromium 可执行文件，可执行以下命令安装 Chromium 后重跑根目录脚本。
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers "${TMPDIR:-/tmp}/venv/bin/python" -m playwright install chromium
+python3 scripts/smoke_mania_judgement_recovery.py
+```
+
+脚本使用独立的临时设置和成绩文件，退出时结束服务并清理临时目录。手动中断后，确认该次冒烟进程已结束再重跑。
 
 ### 实机手动冒烟
 
