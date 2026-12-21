@@ -31,24 +31,34 @@ def free_port() -> int:
 
 def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, chartTimeMs}) => new Promise(resolve => {
+        """({key, chartTimeMs}) => new Promise((resolve, reject) => {
           const timeline = document.querySelector('#timeline-position');
+          let frame = 0;
+          const timeout = setTimeout(() => {
+            cancelAnimationFrame(frame);
+            reject(new Error(`等待 ${chartTimeMs} ms 输入超时，当前位置 ${timeline.value} ms`));
+          }, 15_000);
           function scheduleHit(frameTime) {
             const position = Number(timeline.value);
             if (position < chartTimeMs - 120) {
-              requestAnimationFrame(scheduleHit);
+              frame = requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const event = new KeyboardEvent('keydown', {
+              key,
+              code: `Key${key.toUpperCase()}`,
+              bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
               value: frameTime + chartTimeMs - position
             });
             document.dispatchEvent(event);
+            clearTimeout(timeout);
             resolve();
           }
-          requestAnimationFrame(scheduleHit);
+          frame = requestAnimationFrame(scheduleHit);
         })""",
         {"key": key, "chartTimeMs": chart_time_ms},
     )
@@ -111,7 +121,7 @@ def main() -> None:
             page.wait_for_function("!document.querySelector('#start-button').disabled")
             page.wait_for_function("typeof window.JudgementLedger?.captureRun === 'function'")
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
-            page.locator("label.toggle:has(#loop-enabled) .switch").click()
+            page.locator("#clear-clip").click()
             assert not page.locator("#loop-enabled").is_checked()
 
             page.locator("#start-button").click()
@@ -135,6 +145,7 @@ def main() -> None:
             run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert run["timing_offset_ms"] == 25
             assert run["chart"]["duration_ms"] == 12001, run["chart"]
+            assert run["clip"] == {"start_ms": 0, "end_ms": 12001}, run["clip"]
             assert len(run["records"]) == 6, run["records"]
             assert [record["time_ms"] for record in run["records"]] == [0, 2000, 7000, 10000, 11000, 12000], run["records"]
             for early, late, missed in (run["records"][:3], run["records"][3:]):
