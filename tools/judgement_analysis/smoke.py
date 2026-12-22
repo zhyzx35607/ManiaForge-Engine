@@ -31,21 +31,37 @@ def free_port() -> int:
 
 def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, chartTimeMs}) => new Promise(resolve => {
+        """({key, chartTimeMs}) => new Promise((resolve, reject) => {
+          let settled = false;
           const timeline = document.querySelector('#timeline-position');
+          const timeout = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            const position = Number(timeline?.value);
+            reject(new Error(`等待谱面时间 ${chartTimeMs} ms 超时，当前时间轴为 ${position} ms`));
+          }, 15000);
           function scheduleHit(frameTime) {
+            if (settled) return;
             const position = Number(timeline.value);
-            if (position < chartTimeMs - 120) {
+            if (position < chartTimeMs + 200) {
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const code = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key;
+            const anchor = window.__maniaforgeLastFrame;
+            if (!anchor) {
+              reject(new Error('未找到练习播放器渲染帧锚点'));
+              return;
+            }
+            const event = new KeyboardEvent('keydown', { key, code, bubbles: true });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
-              value: frameTime + chartTimeMs - position
+              value: anchor.timestamp + chartTimeMs - anchor.position
             });
             document.dispatchEvent(event);
+            settled = true;
+            clearTimeout(timeout);
             resolve();
           }
           requestAnimationFrame(scheduleHit);
@@ -104,6 +120,33 @@ def main() -> None:
             page = context.new_page()
             page.set_default_timeout(10_000)
             page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.add_init_script(
+                """
+                (() => {
+                  const nativeRequestAnimationFrame = window.requestAnimationFrame.bind(window);
+                  const valueDescriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+                  Object.defineProperty(HTMLInputElement.prototype, 'value', {
+                    ...valueDescriptor,
+                    set(value) {
+                      if (this.id === 'timeline-position') this.__maniaforgeRawValue = String(value);
+                      valueDescriptor.set.call(this, value);
+                    }
+                  });
+                  window.__maniaforgeLastFrame = null;
+                  window.requestAnimationFrame = callback => nativeRequestAnimationFrame(timestamp => {
+                    const result = callback(timestamp);
+                    if (callback.name !== 'scheduleHit') {
+                      const timeline = document.querySelector('#timeline-position');
+                      window.__maniaforgeLastFrame = {
+                        timestamp,
+                        position: Number(timeline?.__maniaforgeRawValue ?? timeline?.value)
+                      };
+                    }
+                    return result;
+                  });
+                })();
+                """
+            )
             page.goto(base, wait_until="domcontentloaded")
             page.locator("#ghost-select").select_option("target")
             page.locator("#chart-file").set_input_files(str(CHART))
@@ -113,6 +156,9 @@ def main() -> None:
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
             assert not page.locator("#loop-enabled").is_checked()
+            page.locator("#clear-clip").click()
+            assert not page.locator("#loop-enabled").is_checked()
+            assert page.locator("#clip-range-label").inner_text() == "练习片段 00:00.0–00:12.0"
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
@@ -137,6 +183,7 @@ def main() -> None:
             assert run["chart"]["duration_ms"] == 12001, run["chart"]
             assert len(run["records"]) == 6, run["records"]
             assert [record["time_ms"] for record in run["records"]] == [0, 2000, 7000, 10000, 11000, 12000], run["records"]
+            print("DEBUG records:", run["records"])
             for early, late, missed in (run["records"][:3], run["records"][3:]):
                 assert early["error_ms"] is not None and early["error_ms"] < 0, run["records"]
                 assert late["error_ms"] > 0, run["records"]
