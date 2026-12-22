@@ -129,6 +129,39 @@ def wait_for_playback_start(page, number: int) -> None:
         raise AssertionError(f"第 {number} 轮音频未从片段起点播放：{diagnostic}") from error
 
 
+def wait_for_clock_sync(page) -> None:
+    try:
+        page.wait_for_function(
+            """() => {
+                const audio = document.querySelector('#chart-audio');
+                const text = document.querySelector('#position-readout')?.textContent || '';
+                const match = text.match(/播放位置 (\\d+):(\\d+)\\.(\\d)/);
+                if (!match || !Number.isFinite(audio.currentTime)) return false;
+                if (audio.paused || audio.muted || audio.seeking) return false;
+                const chartMs = (Number(match[1]) * 60 + Number(match[2])) * 1000 + Number(match[3]) * 100;
+                return Math.abs(chartMs - audio.currentTime * 1000) < 120;
+            }""",
+            polling=10,
+            timeout=3_000,
+        )
+    except Exception as error:
+        diagnostic = page.evaluate("""() => {
+            const audio = document.querySelector('#chart-audio');
+            return {
+                position: document.querySelector('#position-readout')?.textContent,
+                raceState: document.querySelector('#race-state')?.textContent,
+                audio: {
+                    currentTime: audio.currentTime,
+                    paused: audio.paused,
+                    muted: audio.muted,
+                    seeking: audio.seeking,
+                    readyState: audio.readyState,
+                },
+            };
+        }""")
+        raise AssertionError(f"音乐与谱面时钟未在起播后收敛：{diagnostic}") from error
+
+
 def arm_clip_inputs(page, notes: list[tuple[int, int, int]]) -> None:
     actions: list[tuple[float, int, str, str]] = []
     for note_ms, lane, end_ms in notes:
@@ -182,6 +215,7 @@ def arm_clip_inputs(page, notes: list[tuple[int, int, int]]) -> None:
 
 
 def play_clip(page, rate: float) -> None:
+    wait_for_clock_sync(page)
     snapshot = page.evaluate("""() => {
         const audio = document.querySelector('#chart-audio');
         return {
@@ -299,6 +333,7 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
         )
         assert f"练习成绩 · {practice_rate:.2f}×" in page.locator("#round-stats").inner_text()
 
+    page.evaluate("() => { window.practiceLoopSeeks = []; }")
     page.locator("#rate").select_option("0.75")
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
