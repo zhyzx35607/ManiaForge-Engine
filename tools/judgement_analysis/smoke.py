@@ -258,17 +258,44 @@ def main() -> None:
             assert segments.count() == 2
             practice_page.close()
 
-            # Return to the completed round in the same tab. Restarting it must
-            # clear the real stored run before any input is received.
-            page.go_back(wait_until="domcontentloaded")
-            page.wait_for_url(base)
-            page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
+            # Load a fresh game page while keeping the same-tab stored run.
+            # Starting a new round must clear that prior run before input.
+            previous_run_payload = page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')")
+            assert previous_run_payload is not None
+            assert json.loads(previous_run_payload) == run
+            page.goto(base, wait_until="domcontentloaded")
+            page.locator("#ghost-select").select_option("target")
+            page.locator("#chart-file").set_input_files(str(CHART))
+            page.wait_for_function("document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱')")
+            page.wait_for_function("!document.querySelector('#start-button').disabled")
+            if page.locator("#loop-enabled").is_checked():
+                page.locator("label.toggle:has(#loop-enabled) .switch").click()
+            assert not page.locator("#loop-enabled").is_checked()
+            page.locator("#clear-clip").click()
+            assert page.locator("#clip-range-label").inner_text() == "练习片段 00:00.0–00:12.0"
+            page.evaluate(
+                "payload => sessionStorage.setItem('maniaforge.judgement-analysis.v1', payload)",
+                previous_run_payload,
+            )
+            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") == previous_run_payload
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
             page.locator("#start-button").click()
+            page.wait_for_function("sessionStorage.getItem('maniaforge.judgement-analysis.v1') === null")
             assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
             assert page.locator("#judgement-analysis").is_hidden()
             page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
-            page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
+            page.wait_for_function(
+                "document.querySelector('#race-state').textContent.includes('完成') || !document.querySelector('#judgement-analysis').hidden",
+                timeout=25_000,
+            )
+            assert page.locator("#judgement-analysis").is_visible(), {
+                "race_state": page.locator("#race-state").inner_text(),
+                "progress": page.locator("#progress-label").inner_text(),
+                "timeline": page.locator("#timeline-position").input_value(),
+                "clip": page.locator("#clip-range-label").inner_text(),
+                "round_stats": page.locator("#round-stats").inner_text(),
+                "page_errors": page_errors,
+            }
             empty_run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert len(empty_run["records"]) == 6
             assert all(record["judgment"] == "miss" and record["error_ms"] is None for record in empty_run["records"]), empty_run["records"]
