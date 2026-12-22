@@ -146,11 +146,13 @@ python3 tools/midi_chart_maker/smoke.py
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
+Ghost Race 默认载入仓库自带的原创曲目 **Loop Study**，可直接体验选段练习：启动 `python3 tools/ghost_race/serve.py`，然后打开 <http://127.0.0.1:8765/>。完整真实浏览器冒烟会运行片段内的点按和长按，验证速度、暂停恢复、重练、片段保存恢复及循环回跳；命令为 `python3 tools/section_practice/smoke.py`。它需要 Playwright 和 Chromium，首次运行前按下方步骤安装。
+
 首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
 
 ```sh
 python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
+python3 -m playwright install chromium
 ```
 
 运行逐键分析的统计测试和真实浏览器冒烟：
@@ -188,13 +190,14 @@ cargo run -p mania-cli -- --help
 
 命令行帮助以简体中文列出谱面检查、难度分析、转换和批量扫描等命令；成绩历史命令可运行 `python3 -m tools.score_history.cli --help` 查看。
 
-运行 Rust 工作区和 MIDI 制谱检查：
+运行 Rust 工作区、MIDI 制谱和选段练习检查：
 
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 python3 tools/midi_chart_maker/smoke.py
+python3 tools/section_practice/smoke.py
 ```
 
 GitHub Actions 还会执行 Python、Node.js 和浏览器交互检查，完整命令见 [CI 工作流](.github/workflows/ci.yml)。
