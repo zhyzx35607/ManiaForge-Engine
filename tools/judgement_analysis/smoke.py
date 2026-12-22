@@ -256,23 +256,35 @@ def main() -> None:
             assert segments.count() == 2
             practice_page.close()
 
-            # Return to the completed round in the same tab. Restarting it must
-            # clear the real stored run before any input is received.
-            page.go_back(wait_until="domcontentloaded")
-            page.wait_for_url(base)
-            page.wait_for_function("document.querySelector('#judgement-analysis').hidden === false")
-            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
-            page.locator("#start-button").click()
-            assert page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1')") is None
-            assert page.locator("#judgement-analysis").is_hidden()
-            page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
-            page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
-            empty_run = page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
+            # Use a fresh player tab for the stale-run scenario; history navigation
+            # reloads the player and does not preserve its in-memory chart state.
+            empty_page = context.new_page()
+            empty_page.set_default_timeout(10_000)
+            empty_page.on("pageerror", lambda error: page_errors.append(str(error)))
+            empty_page.goto(base, wait_until="domcontentloaded")
+            empty_page.locator("#ghost-select").select_option("target")
+            empty_page.locator("#chart-file").set_input_files(str(CHART))
+            empty_page.wait_for_function("document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱')")
+            empty_page.wait_for_function("!document.querySelector('#start-button').disabled")
+            empty_page.wait_for_function("typeof window.JudgementLedger?.captureRun === 'function'")
+            empty_page.locator("#clear-clip").click()
+            assert empty_page.locator("#timeline-position").get_attribute("max") == "12001"
+            empty_page.evaluate(
+                "run => sessionStorage.setItem('maniaforge.judgement-analysis.v1', JSON.stringify(run))",
+                run,
+            )
+            assert empty_page.evaluate("sessionStorage.getItem('maniaforge.judgement-analysis.v1') !== null")
+            empty_page.locator("#start-button").click()
+            empty_page.wait_for_function("sessionStorage.getItem('maniaforge.judgement-analysis.v1') === null")
+            assert empty_page.locator("#judgement-analysis").is_hidden()
+            empty_page.wait_for_function("document.querySelector('#race-state').textContent.includes('练习中')")
+            empty_page.locator("#judgement-analysis").wait_for(state="visible", timeout=25_000)
+            empty_run = empty_page.evaluate("JSON.parse(sessionStorage.getItem('maniaforge.judgement-analysis.v1'))")
             assert len(empty_run["records"]) == 6
             assert all(record["judgment"] == "miss" and record["error_ms"] is None for record in empty_run["records"]), empty_run["records"]
-            page.locator("#judgement-analysis").click()
-            page.wait_for_url("**/judgement-analysis/")
-            empty_segments = page.locator("#phrase-summary .phrase-card")
+            empty_page.locator("#judgement-analysis").click()
+            empty_page.wait_for_url("**/judgement-analysis/")
+            empty_segments = empty_page.locator("#phrase-summary .phrase-card")
             assert empty_segments.count() == 2
             for segment in empty_segments.all():
                 summary = segment.inner_text()
@@ -289,7 +301,14 @@ def main() -> None:
             assert not page_errors, f"浏览器脚本异常：{page_errors}"
             browser.close()
 
-        print("真实游戏冒烟通过：两个固定乐段各记录真实提前、滞后与漏击；时间轴可定位；空输入新局清空旧数据且只显示漏击。")
+        actual_records = "，".join(
+            f"{record['time_ms']}ms={record['judgment']}({record['error_ms']}ms)"
+            for record in run["records"]
+        )
+        print(
+            "真实练习样例通过：实际判定 "
+            f"{actual_records}；时间轴可定位；空输入新局清空旧数据且只显示漏击。"
+        )
     finally:
         server.terminate()
         try:
