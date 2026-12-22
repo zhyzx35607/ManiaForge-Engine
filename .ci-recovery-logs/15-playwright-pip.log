@@ -1,0 +1,6 @@
+
+===== 15-playwright-pip =====
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Requirement already satisfied: playwright in /data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/venv/lib/python3.12/site-packages (1.66.1)
+Requirement already satisfied: greenlet<4.0.0,>=3.1.1 in /data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/venv/lib/python3.12/site-packages (from playwright) (3.5.6)
+EXIT_CODE=0

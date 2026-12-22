@@ -1,0 +1,34 @@
+
+===== 04-python-unittest =====
+.........127.0.0.1 - - [22/Dec/2026 03:46:51] "POST /api/roots HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:51] "GET /api/library HTTP/1.1" 200 -
+.127.0.0.1 - - [22/Dec/2026 03:46:51] "POST /api/roots HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:51] "POST /api/lyrics HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "GET /api/lyrics?song_id=99056b2f63baab3a HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "POST /api/lyrics HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "GET /api/lyrics?song_id=99056b2f63baab3a HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "DELETE /api/lyrics HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "GET /api/lyrics?song_id=99056b2f63baab3a HTTP/1.1" 200 -
+.127.0.0.1 - - [22/Dec/2026 03:46:52] "OPTIONS /api/playlists HTTP/1.1" 204 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "POST /api/roots HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "POST /api/favorites HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "POST /api/playlists HTTP/1.1" 201 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "POST /api/playlists/ae8005b0ab354a8690d8b8ad02ff1e89/items HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "POST /api/playlists/ae8005b0ab354a8690d8b8ad02ff1e89/items HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "GET /api/playlists/ae8005b0ab354a8690d8b8ad02ff1e89 HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "PATCH /api/playlists/ae8005b0ab354a8690d8b8ad02ff1e89/items/order HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "DELETE /api/playlists/ae8005b0ab354a8690d8b8ad02ff1e89/items HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:52] "PATCH /api/playlists/preferences HTTP/1.1" 200 -
+.127.0.0.1 - - [22/Dec/2026 03:46:53] "GET /api/config HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:53] "POST /api/roots HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:46:53] "DELETE /api/roots HTTP/1.1" 200 -
+.127.0.0.1 - - [22/Dec/2026 03:46:53] "POST /api/roots HTTP/1.1" 200 -
+............127.0.0.1 - - [22/Dec/2026 03:47:40] "POST /api/results HTTP/1.1" 201 -
+127.0.0.1 - - [22/Dec/2026 03:47:40] "GET /api/history?song_id=library-song-id&difficulty=Normal HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 03:47:40] "GET /api/summary?chart_id=chart-demo&difficulty=Normal HTTP/1.1" 200 -
+....
+----------------------------------------------------------------------
+Ran 29 tests in 50.913s
+
+OK
+EXIT_CODE=0

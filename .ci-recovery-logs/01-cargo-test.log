@@ -1,0 +1,1008 @@
+
+===== 01-cargo-test =====
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded cfg-if v1.0.5
+  Downloaded hound v3.5.1
+  Downloaded wasm-bindgen-macro v0.2.130
+  Downloaded wasm-bindgen-shared v0.2.130
+  Downloaded itoa v1.0.19
+  Downloaded zmij v1.0.23
+  Downloaded rustversion v1.0.23
+  Downloaded quote v1.0.47
+  Downloaded unicode-ident v1.0.27
+  Downloaded serde_derive v1.0.229
+  Downloaded serde_core v1.0.229
+  Downloaded proc-macro2 v1.0.107
+  Downloaded bumpalo v3.20.4
+  Downloaded wasm-bindgen v0.2.130
+  Downloaded serde v1.0.229
+  Downloaded memchr v2.8.3
+  Downloaded wasm-bindgen-macro-support v0.2.130
+  Downloaded serde_json v1.0.154
+  Downloaded syn v3.0.10
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling syn v3.0.10
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+   Compiling serde_derive v1.0.229
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.154
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.19
+   Compiling mania-parser v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-parser)
+   Compiling mania-timing v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-timing)
+   Compiling mania-chart-converter v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-chart-converter)
+   Compiling mania-difficulty v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-difficulty)
+   Compiling wasm-bindgen-shared v0.2.130
+   Compiling rustversion v1.0.23
+   Compiling mania-beatgrid v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-beatgrid)
+   Compiling bumpalo v3.20.4
+   Compiling wasm-bindgen-macro-support v0.2.130
+   Compiling wasm-bindgen v0.2.130
+   Compiling mania-patterns v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-patterns)
+   Compiling mania-chart-canonicalizer v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-chart-canonicalizer)
+   Compiling wasm-bindgen-macro v0.2.130
+   Compiling mania-linter v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-linter)
+   Compiling cfg-if v1.0.5
+   Compiling mania-chart-convert v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-chart-convert)
+   Compiling mania-replay v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-replay)
+   Compiling mania-pattern-classifier v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-pattern-classifier)
+   Compiling mania-validation v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-validation)
+   Compiling hound v3.5.1
+   Compiling mania-wasm v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-wasm)
+   Compiling maniaforge-difficulty-arranger v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/tools/difficulty_arranger)
+   Compiling mania-performance-rating v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-performance-rating)
+   Compiling mania-audio-analysis v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-audio-analysis)
+   Compiling mania-chart-generator v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-chart-generator)
+   Compiling mania-replay-analysis v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-replay-analysis)
+   Compiling mania-chart-parser v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-chart-parser)
+   Compiling mania-audio v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-audio)
+   Compiling mania-generator v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-generator)
+   Compiling mania-wasm-api v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-wasm-api)
+   Compiling mania-difficulty-rating v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-difficulty-rating)
+   Compiling mania-strain-rating v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-strain-rating)
+   Compiling mania-pp v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-pp)
+   Compiling mania-performance v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-performance)
+   Compiling mania-judgement v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-judgement)
+   Compiling mania-chart-similarity v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-chart-similarity)
+   Compiling mania-pattern-analysis v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-pattern-analysis)
+   Compiling mania-hold-analysis v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-hold-analysis)
+   Compiling mania-chart-synth v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-chart-synth)
+   Compiling mania-rating v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-rating)
+   Compiling mania-scroll-analysis v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-scroll-analysis)
+   Compiling mania-audio-fingerprint v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-audio-fingerprint)
+   Compiling mania-replay-codec v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-replay-codec)
+   Compiling mania-beatgrid-alignment v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-beatgrid-alignment)
+   Compiling mania-event-index v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-event-index)
+   Compiling mania-cli v0.1.0 (/data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/crates/mania-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16m 12s
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-audio/f7abd48bdc32d2a4/out/mania_audio-f7abd48bdc32d2a4)
+
+running 5 tests
+test tests::pcm_input_validates_rate_channels_and_downmixes_stereo ... ok
+test tests::silence_is_reported_without_fabricated_tempo ... ok
+test tests::output_serializes_and_configuration_is_validated ... ok
+test tests::detector_configuration_changes_onset_evidence ... ok
+test tests::estimates_varied_click_tracks_and_stream_chunks_deterministically ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.37s
+
+     Running unittests src/bin/allocation_bench.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-audio/bf6d5611af614cb8/out/allocation_bench-bf6d5611af614cb8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-audio/b10dc34583626c24/out/mania_audio-b10dc34583626c24)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-audio-analysis/95de116496b174c7/out/mania_audio_analysis-95de116496b174c7)
+
+running 10 tests
+test tests::envelope_autocorrelation_ranks_the_beat_period_with_a_missing_click ... ok
+test tests::pcm_input_validates_rate_channels_and_downmixes_stereo ... ok
+test tests::isolated_impulse_produces_onset_evidence_without_a_tempo_claim ... ok
+test tests::detector_configuration_changes_onset_evidence ... ok
+test tests::silence_is_reported_without_fabricated_tempo ... ok
+test tests::output_serializes_and_configuration_is_validated ... ok
+test tests::subdivisions_expose_half_double_time_ambiguity ... ok
+test tests::rejects_non_finite_pcm_and_distinguishes_noise_from_noisy_beats ... ok
+test tests::stream_working_memory_is_independent_of_duration_and_impulses_are_timed ... ok
+test tests::estimates_varied_click_tracks_and_stream_chunks_deterministically ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.63s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-audio-analysis/5c74d104c6926c82/out/mania_audio_analysis-5c74d104c6926c82)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli_fixtures.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-audio-analysis/337072d6ee1b76b4/out/cli_fixtures-337072d6ee1b76b4)
+
+running 3 tests
+test raw_cli_rejects_oversized_input_before_reading ... ok
+test committed_click_and_silence_fixtures_have_deterministic_json ... ok
+test synthetic_cli_reports_tempo_at_supported_sample_rates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.01s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-audio-fingerprint/cb42d9ceaa7ff972/out/mania_audio_fingerprint-cb42d9ceaa7ff972)
+
+running 2 tests
+test tests::rejects_out_of_range_rate ... ok
+test tests::deterministic_format_and_shifted_match ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-audio-fingerprint/7c4b8cc7f194f0dd/out/mania_audio_fingerprint-7c4b8cc7f194f0dd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-beatgrid/2902e454f9dfaf73/out/mania_beatgrid-2902e454f9dfaf73)
+
+running 3 tests
+test tests::proposal_keeps_chords_and_hold_duration_with_a_read_only_preview ... ok
+test tests::rational_map_handles_negative_times_tempo_changes_and_beat_jumps ... ok
+test tests::serialized_rationals_reject_invalid_denominators ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-beatgrid/185bfdefd9f1eeb6/out/beatgrid-185bfdefd9f1eeb6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/beatgrid-bench.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-beatgrid/40c4b54e26e510e6/out/beatgrid_bench-40c4b54e26e510e6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/beatgrid-inspect.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-beatgrid/0f0b75d301b7590d/out/beatgrid_inspect-0f0b75d301b7590d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/beatgrid-propose.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-beatgrid/dbc6a7c47568f447/out/beatgrid_propose-dbc6a7c47568f447)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/beatgrid-verify.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-beatgrid/24d1f092161671f4/out/beatgrid_verify-24d1f092161671f4)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-beatgrid/04086d35b6cf4441/out/cli-04086d35b6cf4441)
+
+running 1 test
+test verify_cli_compares_the_optimizer_with_the_oracle ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-beatgrid-alignment/4be7b8968f116627/out/mania_beatgrid_alignment-4be7b8968f116627)
+
+running 2 tests
+test tests::refuses_insufficient_evidence_and_reads_audio_format ... ok
+test tests::recovers_grid_and_rejects_spurious_onsets ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.42s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-beatgrid-alignment/7d008e3b8ed47d0c/out/mania_beatgrid_alignment-7d008e3b8ed47d0c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-canonicalizer/8a17de4514c9523d/out/mania_chart_canonicalizer-8a17de4514c9523d)
+
+running 2 tests
+test tests::preserves_timing_and_explicit_long_note_endpoints ... ok
+test tests::overlapping_holds_are_diagnosed_and_validation_rejects_them ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-canonicalizer/bfeafbc84822555d/out/mania_chart_canonicalizer-bfeafbc84822555d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-convert/f64c03185f81dbd3/out/mania_chart_convert-f64c03185f81dbd3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-convert/8dfd71313ac461f8/out/mania_chart_convert-8dfd71313ac461f8)
+
+running 1 test
+test tests::synthetic_osu_convert_emits_canonical_chart_json ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-converter/f3b9e6a28eb14536/out/mania_chart_converter-f3b9e6a28eb14536)
+
+running 16 tests
+test tests::conversion_report_has_version_and_loss_diagnostics_are_stable ... ok
+test tests::normalization_orders_simultaneous_objects_by_lane_and_reports_loss_disposition ... ok
+test tests::json_adapter_rejects_invalid_lanes_and_non_finite_timing ... ok
+test tests::normalizes_deterministically_and_round_trip_diff_is_equal ... ok
+test tests::checked_in_json_fixture_preserves_normalized_events_and_timing ... ok
+test tests::reports_conflicting_timing_and_dropped_objects_as_loss ... ok
+test tests::stepmania_meter_is_rating_and_sixteenth_rows_round_trip_exactly ... ok
+test tests::stepmania_fixture_import_export_and_reports_unsupported_tags ... ok
+test tests::strict_policy_rejects_loss_and_provenance_is_available ... ok
+test tests::conversion_report_includes_target_format_losses ... ok
+test tests::independent_json_schema_round_trips_and_rejects_unknown_fields ... ok
+test tests::provenance_tracks_records_after_parser_sorting ... ok
+test tests::malformed_rows_and_unrepresented_sections_are_reported ... ok
+test tests::supported_formats_round_trip_semantics_both_directions ... ok
+test tests::both_encodings_reject_inputs_over_the_bound ... ok
+test tests::osu_source_adapter_returns_typed_chart_with_bounded_input ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-converter/8883a801219b698e/out/mania_chart_converter-8883a801219b698e)
+
+running 1 test
+test tests::synthetic_osu_convert_emits_canonical_chart_json ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/round_trip.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-converter/8bec9be1e88ca968/out/round_trip-8bec9be1e88ca968)
+
+running 3 tests
+test unsupported_osu_event_has_a_field_level_loss_diagnostic ... ok
+test osu_to_stepmania_reports_timing_quantization_and_metadata_losses ... ok
+test synthetic_osu_round_trips_through_canonical_json_deterministically ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-generator/e0eeafd4cf7d2afd/out/mania_chart_generator-e0eeafd4cf7d2afd)
+
+running 12 tests
+test tests::committed_onset_fixture_cli_output_is_byte_stable_and_valid ... ok
+test tests::committed_motif_fixture_is_deterministic_parser_accepted_and_grid_aligned ... ok
+test tests::evidence_spacing_boundary_matches_requested_interval ... ok
+test tests::difficulty_target_scales_density_and_classifies_pattern_evidence ... ok
+test tests::profiles_place_holds_and_enforce_lane_constraints ... ok
+test tests::maximum_lane_repetitions_is_enforced_during_scheduling ... ok
+test tests::evidence_candidates_are_seeded_auditable_and_constraint_bounded ... ok
+test tests::rejects_impossible_profile_and_reports_conflict_span ... ok
+test tests::seeded_generation_is_valid_and_canonical ... ok
+test tests::rejects_non_finite_evidence ... ok
+test tests::reports_unfillable_density ... ok
+test tests::parser_round_trip_preserves_every_supported_key_count ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-generator/8322352524ff0955/out/mania_chart_generator-8322352524ff0955)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-generator/61ddccfb0bbd7459/out/cli-61ddccfb0bbd7459)
+
+running 2 tests
+test infeasible_constraints_return_an_actionable_json_diagnostic ... ok
+test generate_flags_return_chart_and_constraint_report ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-parser/e8f0686d1bc57d96/out/mania_chart_parser-e8f0686d1bc57d96)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-parser/7ada7c54b3fc96a6/out/mania_chart_parser-7ada7c54b3fc96a6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/parser.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-parser/dddf2505894976a2/out/parser-dddf2505894976a2)
+
+running 3 tests
+test report_recovers_with_source_located_timing_and_hold_diagnostics ... ok
+test cli_json_serialization_is_repeatable ... ok
+test streaming_and_batch_limits_reject_excesses ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-similarity/1c5676c803fd73cc/out/mania_chart_similarity-1c5676c803fd73cc)
+
+running 3 tests
+test tests::rejects_invalid_lane_and_non_hold_duration ... ok
+test tests::supports_absolute_lanes_and_millisecond_time_bins ... ok
+test tests::lane_permutation_offset_and_tempo_scale_preserve_rank_and_score ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-similarity/43cb90bb9fdb2e90/out/mania_chart_similarity-43cb90bb9fdb2e90)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-synth/b57a48f07d20d156/out/mania_chart_synth-b57a48f07d20d156)
+
+running 2 tests
+test tests::validator_reports_density_and_lane_conflicts ... ok
+test tests::seeded_chart_is_deterministic_valid_and_parser_compatible ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-chart-synth/ed6125af4a447cda/out/mania_chart_synth-ed6125af4a447cda)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-cli/27ee43f9fff41c24/out/maniaforge-27ee43f9fff41c24)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-difficulty/fa0adf0266cec40e/out/mania_difficulty-fa0adf0266cec40e)
+
+running 9 tests
+test engine::tests::rejects_overlapping_hold_and_same_lane_simultaneous_notes ... ok
+test tests::timing_and_patterns_are_explainable_and_ordered ... ok
+test tests::empty_and_malformed_chart_behavior_is_explicit ... ok
+test engine::tests::ordering_chords_holds_decay_and_rating_are_deterministic ... ok
+test tests::attribution_is_stable_and_density_is_monotonic ... ok
+test tests::parser_adapter_preserves_holds_and_rejects_malformed_taps ... ok
+test tests::holds_chords_and_hand_movement_have_separate_attributions ... ok
+test tests::event_api_covers_empty_dense_mixed_and_boundary_timing_inputs ... ok
+test tests::rejects_oversized_and_malformed_event_charts ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-difficulty/2c1e315b1c46b0af/out/mania_difficulty-2c1e315b1c46b0af)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-difficulty-rating/e14f060a16aaeb0f/out/mania_difficulty_rating-e14f060a16aaeb0f)
+
+running 6 tests
+test tests::rates_parser_charts_and_rejects_malformed_note_ranges ... ok
+test tests::section_boundary_handles_the_largest_valid_timestamp ... ok
+test tests::strain_contributions_increase_with_isolated_density_chord_and_hold_changes ... ok
+test tests::ratings_explain_contributions_and_validate_inputs ... ok
+test tests::simultaneous_chords_do_not_create_internal_hand_transitions ... ok
+test tests::timing_concentration_is_independent_of_density_and_chord_demand ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-difficulty-rating/16fbfa3e099df385/out/mania_difficulty_rating-16fbfa3e099df385)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-event-index/9f244f5456e94acf/out/mania_event_index-9f244f5456e94acf)
+
+running 2 tests
+test tests::preserves_ties_and_applies_range_and_lane_bounds ... ok
+test tests::validates_inputs_and_empty_ranges ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-generator/2b6822ed126b86d9/out/mania_generator-2b6822ed126b86d9)
+
+running 6 tests
+test tests::conversion_reports_unsupported_spinner_and_preserves_timing_metadata ... ok
+test tests::seeded_patterns_place_chords_and_enforce_spacing_across_adjacent_ticks ... ok
+test tests::rejects_invalid_grid_and_reports_relaxed_pattern_target ... ok
+test tests::versioned_json_request_is_reproducible_and_structurally_valid ... ok
+test tests::onset_events_are_seeded_and_export_chart_and_report ... ok
+test tests::seeded_generation_is_reproducible_and_valid ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-generator/1bccc46a3e05b0df/out/mania_generator-1bccc46a3e05b0df)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-hold-analysis/42e86b4e7be0193c/out/mania_hold_analysis-42e86b4e7be0193c)
+
+running 2 tests
+test tests::reports_lane_conflict_overlap_and_release_transition_with_stable_provenance ... ok
+test tests::malformed_interval_has_actionable_source_index ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-hold-analysis/d8e50121314e3f83/out/mania_hold_analysis-d8e50121314e3f83)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-judgement/9042c76f7f9d1cd9/out/mania_judgement-9042c76f7f9d1cd9)
+
+running 3 tests
+test tests::invalid_windows_are_rejected ... ok
+test tests::boundaries_hold_simultaneity_and_sort_order_are_deterministic ... ok
+test tests::positive_late_and_negative_early_taps_are_compensated_without_moving_chart_times ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-judgement/5548de2a7c2c3764/out/mania_judgement-5548de2a7c2c3764)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-linter/58a5b05d94d44373/out/mania_linter-58a5b05d94d44373)
+
+running 1 test
+test tests::catches_overlaps_bursts_and_timing_anomalies ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-parser/1e54b601f33eebfe/out/mania_parser-1e54b601f33eebfe)
+
+running 6 tests
+test tests::reports_duplicate_malformed_and_bad_hold_with_locations ... ok
+test tests::configurable_limits_bound_lines_events_and_diagnostics ... ok
+test tests::report_json_is_deterministic_and_diagnostics_have_severity ... ok
+test tests::parses_key_mapping_hold_and_timing ... ok
+test tests::streaming_events_are_chunk_boundary_independent ... ok
+test tests::enforces_byte_limit ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-parser/007ef9e8b5e5570d/out/mania_parser-007ef9e8b5e5570d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-pattern-analysis/f8911acf75e3dd44/out/mania_pattern_analysis-f8911acf75e3dd44)
+
+running 2 tests
+test tests::malformed_and_oversized_inputs_are_rejected_and_holds_interact ... ok
+test tests::pattern_features_are_bounded_and_repeatable ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-pattern-analysis/abad804e4617e4ef/out/mania_pattern_analysis-abad804e4617e4ef)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-pattern-classifier/7b5496a5f57bc59d/out/mania_pattern_classifier-7b5496a5f57bc59d)
+
+running 23 tests
+test temporal::tests::thresholds_are_inclusive ... ok
+test temporal::tests::validates_order_and_accepts_empty_chart ... ok
+test temporal::tests::extracts_features_and_overlapping_classes ... ok
+test tests::features_treat_chords_as_one_onset_and_count_hold_interactions_once ... ok
+test tests::mapping_tolerance_hold_transitions_and_counts_are_exposed ... ok
+test tests::multi_event_chord_remains_a_bracket ... ok
+test tests::sparse_and_simultaneous_events_are_safe ... ok
+test tests::rejects_out_of_bounds_charts_and_classifies_lane_motifs ... ok
+test windowed::tests::a_chord_onset_cannot_fake_transition_families ... ok
+test windowed::tests::carries_chart_warnings_into_versioned_report_diagnostics ... ok
+test windowed::tests::chordstream_and_crossover_have_source_ranged_feature_evidence ... ok
+test tests::simultaneous_chord_cannot_exceed_segment_event_bound ... ok
+test windowed::tests::hold_interactions_expire_at_the_release_time_and_ignore_the_held_lane ... ok
+test windowed::tests::rejects_unbounded_or_out_of_day_event_ranges ... ok
+test tests::segmentation_is_bounded_explainable_and_deterministic ... ok
+test windowed::tests::overlap_windows_are_bounded_and_share_original_event_ranges ... ok
+test windowed::tests::rejects_lane_counts_outside_the_supported_chart_model ... ok
+test windowed::tests::extracts_and_classifies_overlapping_stream_and_jack_evidence_at_threshold ... ok
+test windowed::tests::configurable_window_features_expose_roll_hand_lock_and_lane_changes ... ok
+test windowed::tests::simultaneous_events_report_chord_burst_size_and_evidence ... ok
+test windowed::tests::sparse_windows_scale_with_occupied_buckets ... ok
+test tests::fingerprint_ignores_offset_and_lane_names_but_keeps_spacing ... ok
+test windowed::tests::empty_and_malformed_charts_are_handled ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-pattern-classifier/8afd004332dd8eab/out/mania_pattern_classifier-8afd004332dd8eab)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-patterns/6bab1af523f469d6/out/mania_patterns-6bab1af523f469d6)
+
+running 5 tests
+test tests::fixture_classifies_jacks_and_trills_with_feature_evidence ... ok
+test tests::validation_and_empty_chart_are_safe ... ok
+test tests::motif_ranges_are_valid_and_results_are_deterministic ... ok
+test tests::overlapping_windows_keep_stable_note_evidence_and_boundary_exclusive_end ... ok
+test tests::explicit_hands_are_reflected_in_event_features_and_transitions ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-patterns/21df13b8aec5d997/out/mania_patterns-21df13b8aec5d997)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-performance/1908e28f7254d5e4/out/mania_performance-1908e28f7254d5e4)
+
+running 3 tests
+test tests::pp_components_validate_and_profile_order_is_stable ... ok
+test tests::validates_key_mismatch_and_performance_statistics ... ok
+test tests::event_order_chords_timing_and_rating_are_explainable ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-performance/6548aa462647507d/out/mania_performance-6548aa462647507d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-performance-rating/76a21cf4bc7ea521/out/mania_performance_rating-76a21cf4bc7ea521)
+
+running 4 tests
+test tests::boundary_accuracy_and_repeatable_json_are_stable ... ok
+test tests::reports_composed_skills_and_applies_typed_modifiers ... ok
+test tests::curve_is_score_dependent_and_accuracy_override_is_reported ... ok
+test tests::rejects_boundary_and_impossible_values ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-performance-rating/d60f8193bbeb42a6/out/mania_performance_rating-d60f8193bbeb42a6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli_fixtures.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-performance-rating/ce73d62a243174de/out/cli_fixtures-ce73d62a243174de)
+
+running 2 tests
+test boundary_and_impossible_score_fixtures_are_checked ... ok
+test scores_synthetic_fixture_with_repeatable_json_and_sweeps_accuracy ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-pp/0528c47a090932cb/out/mania_pp-0528c47a090932cb)
+
+running 4 tests
+test tests::engine_is_monotone_bounded_and_reports_attribution ... ok
+test tests::rejects_inconsistent_score_and_unknown_schema ... ok
+test tests::engine_versions_empty_charts_and_validates_event_boundaries ... ok
+test tests::reports_reproducible_auditable_components ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-pp/9b8744b925e69a7f/out/mania_pp-9b8744b925e69a7f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-rating/03b194fd8ffef278/out/mania_rating-03b194fd8ffef278)
+
+running 1 test
+test tests::ratings_are_stable_and_reject_invalid_timing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-replay/87dc1c4519c49a97/out/mania_replay-87dc1c4519c49a97)
+
+running 4 tests
+test tests::scoring_uses_inclusive_profile_boundaries_and_rejects_invalid_windows ... ok
+test tests::reports_unmatched_presses_combo_and_windowed_instability ... ok
+test tests::alignment_reports_timing_histogram_holds_and_lane_summaries ... ok
+test tests::insufficient_samples_are_explicit_and_event_order_is_validated ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-replay/8f2b818d1426efe0/out/mania_replay-8f2b818d1426efe0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-replay-analysis/0cc0f14c3d22370d/out/mania_replay_analysis-0cc0f14c3d22370d)
+
+running 8 tests
+test tests::overlapping_windows_are_resolved_in_chart_order_and_reported ... ok
+test tests::missed_holds_have_no_tail_error_and_extreme_histogram_offsets_are_safe ... ok
+test tests::alignment_reserves_a_later_notes_only_press_and_keeps_maximum_matches ... ok
+test tests::checked_time_conversion_rejects_unrepresentable_milliseconds ... ok
+test tests::alignment_reports_accuracy_offsets_misses_extras_and_ambiguity ... ok
+test tests::timing_population_and_duplicate_press_treatment_are_reported ... ok
+test tests::validates_malformed_order_duplicates_and_lanes ... ok
+test tests::hold_lifecycle_reports_completion_broken_holds_and_duplicate_presses ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-replay-analysis/20930cb8adc5c6c1/out/mania_replay_analysis-20930cb8adc5c6c1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli_fixtures.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-replay-analysis/fa7065a28aa666f5/out/cli_fixtures-fa7065a28aa666f5)
+
+running 5 tests
+test cli_reports_exact_boundary_duplicate_miss_and_extra_results ... ok
+test cli_accepts_the_mfr1_replay_representation_deterministically ... ok
+test cli_applies_versioned_judgment_windows_and_histogram_width ... ok
+test cli_reports_hold_tail_outcomes_deterministically ... ok
+test generated_cli_cases_are_deterministic_and_malformed_input_is_localized ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-replay-codec/66a0742bfd6e6bbd/out/mania_replay_codec-66a0742bfd6e6bbd)
+
+running 2 tests
+test tests::deterministic_round_trip_and_truncation ... ok
+test tests::rejects_bad_order_lane_and_limits ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-replay-codec/19b86b9b575cbdee/out/mania_replay_codec-19b86b9b575cbdee)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-scroll-analysis/9a988d86a99add69/out/mania_scroll_analysis-9a988d86a99add69)
+
+running 8 tests
+test tests::constant_speed_round_trips_and_section_evidence_is_stable ... ok
+test tests::density_counts_holds_taps_and_boundary_simultaneous_events ... ok
+test tests::orders_coincident_tempo_and_inherited_events_and_integrates_velocity ... ok
+test tests::rejects_time_normalization_and_density_overflow ... ok
+test tests::rejects_unbounded_pause_events_and_documents_input_wrapper_deserialization ... ok
+test tests::rejects_duplicate_tempo_and_handles_extreme_note_boundaries ... ok
+test tests::pauses_freeze_scroll_and_inverse_queries_choose_the_plateau_start ... ok
+test tests::rejects_chart_arrays_over_resource_limits_and_invalid_timing ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-scroll-analysis/c850528a8be998a1/out/mania_scroll_analysis-c850528a8be998a1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-strain-rating/10a99bc308177368/out/mania_strain_rating-10a99bc308177368)
+
+running 3 tests
+test tests::malformed_chart_is_rejected ... ok
+test tests::sparse_burst_and_chord_order_is_monotonic_and_report_is_explainable ... ok
+test tests::coordination_and_lane_strain_are_reported_and_configurable ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-strain-rating/eeeaac3706deecfb/out/mania_strain_rating-eeeaac3706deecfb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-timing/95135af252f83862/out/mania_timing-95135af252f83862)
+
+running 2 tests
+test tests::converts_across_tempo_changes_and_offset ... ok
+test tests::validates_ambiguous_and_malformed_sequences ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-timing/20d6f05c38e37774/out/mania_timing-20d6f05c38e37774)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-validation/91343ff0e08e25e8/out/mania_validation-91343ff0e08e25e8)
+
+running 2 tests
+test tests::detects_lane_duration_timing_and_conflict_with_review_plan ... ok
+test tests::same_chart_serializes_deterministically ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-validation/21b8f40288612eee/out/mania_validation-21b8f40288612eee)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-wasm/203b2f3feff0dbe2/out/mania_wasm-203b2f3feff0dbe2)
+
+running 1 test
+test tests::abi_sizes_errors_and_determinism ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/bin/abi_harness.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-wasm/cc7c86cbe930fa1f/out/abi_harness-cc7c86cbe930fa1f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-wasm-api/9a8fd8965e4cfa66/out/mania_wasm_api-9a8fd8965e4cfa66)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/wasm_smoke.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/mania-wasm-api/76a1cc4590510073/out/wasm_smoke-76a1cc4590510073)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/maniaforge-difficulty-arranger/b1a21faeeb1c5602/out/maniaforge_difficulty_arranger-b1a21faeeb1c5602)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/maniaforge-difficulty-arranger/f08f5fd93d3825f5/out/difficulty_arranger-f08f5fd93d3825f5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (/data/factory-tmp/auto-20261222-mania-section-practice-ci-recovery/cargo-target/debug/build/maniaforge-difficulty-arranger/0bb5b50cb42c8ea1/out/cli-0bb5b50cb42c8ea1)
+
+running 2 tests
+difficulty-arranger: output must be a separate file so the source chart stays untouched
+test cli_refuses_a_hard_link_to_the_source_as_output ... ok
+Easy difficulty · 144 → 73 notes · target 50% · actual 50.7% · holds 4 → 2
+phrase 01 | original ███████████████████       36 | Easy    ██████████                19
+phrase 02 | original ███████████████████       36 | Easy    █████████                 17
+phrase 03 | original ████████████████████████  44 | Easy    ████████████              23
+phrase 04 | original ███████████████           28 | Easy    ███████                   14
+Wrote /data/factory-workspaces/auto-20261222-mania-section-practice-ci-recovery/tools/difficulty_arranger/fixtures/.smoke-3504010.osu
+test cli_exports_a_lighter_difficulty_without_changing_source_audio_or_timing ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests mania_audio
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_audio_analysis
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_audio_fingerprint
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_beatgrid
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_beatgrid_alignment
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_chart_canonicalizer
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_chart_convert
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_chart_converter
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_chart_generator
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_chart_parser
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_chart_similarity
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_chart_synth
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_difficulty
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_difficulty_rating
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_event_index
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_generator
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_hold_analysis
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_judgement
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_linter
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_parser
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_pattern_analysis
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_pattern_classifier
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_patterns
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_performance
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_performance_rating
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_pp
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_rating
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_replay
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_replay_analysis
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_replay_codec
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_scroll_analysis
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_strain_rating
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_timing
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_validation
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_wasm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mania_wasm_api
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests maniaforge_difficulty_arranger
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT_CODE=0
