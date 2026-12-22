@@ -16,6 +16,15 @@ ManiaForge Engine 是一套开源的 osu!mania 谱面工具，包含谱面分析
 
 浏览器工具需要 Python 3；Rust 命令行工具需要稳定版 Rust 和 Cargo。无需安装 JavaScript 前端套件。
 
+片段练习播放器运行时只需 Python 3 标准库。运行真实浏览器冒烟测试时，另需安装 Playwright 与 Chromium：
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install playwright
+python -m playwright install chromium
+```
+
 ### 一键启动曲库和播放器
 
 在仓库根目录运行以下命令，打开 <http://127.0.0.1:8768/> 使用曲库；播放器运行在 <http://127.0.0.1:8765/>。结束时按 `Ctrl+C`，脚本会停止另一个服务。
@@ -66,6 +75,14 @@ python3 tools/ghost_race/serve.py
 打开 <http://127.0.0.1:8765/>，使用 `S`、`D`、`K`、`L` 键或点击轨道游玩。循环练习示例位于 `tools/section_practice/fixtures`，素材许可见该目录的 [说明](tools/section_practice/fixtures/LICENSE.txt)。
 
 练习难段时，在时间轴拖到起点并点“当前位置设为 A”，再拖到终点并点“当前位置设为 B”；所选范围会显示在时间轴上。A、B 两端都可按每次 100 毫秒前移或后移，快速收窄或扩展片段，最短范围为 250 毫秒。打开“循环播放”后点“开始练习”，播放到 B 点会回到 A 点开始下一轮；练习速度可选 `0.50×`、`0.75×`、`0.90×` 或 `1.00×`，同时作用于谱面与配套音频。练习中可关闭循环或点“退出循环”，本轮结束后停止；点“清除片段”会恢复整谱范围并关闭循环。练习循环和速度只影响本机播放，不会修改原谱文件。
+
+每轮结束后可点“重练片段”再次播放当前 A/B 范围；“再来一次”会重新载入刚结束的歌曲和难度，并沿用可兼容的练习速度及片段设置。若选段不合适，先用 A/B 两侧的 100 毫秒微调按钮调整，或点“清除片段”恢复全谱后重新设置；若播放器服务中断，按 `Ctrl+C` 停止后重新运行 `python3 tools/ghost_race/serve.py`，再从曲库或播放器重新打开谱面。若浏览器冒烟提示缺少 Playwright 或 Chromium，按上面的安装命令补齐依赖后重跑：
+
+```sh
+python tools/section_practice/smoke.py
+```
+
+该真实浏览器检查会通过正式播放器选取 A/B、开始练习并观察 0.75× 循环实际回跳；也会完成结算后的“再来一次”并校验同曲同难度、练习片段和新成绩记录。
 
 ### 校准按键输入偏移
 
