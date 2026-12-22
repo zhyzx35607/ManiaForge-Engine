@@ -286,6 +286,10 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
     page.locator("#mark-b").click()
     assert_timeline_range(page, START_MS, END_MS)
 
+    if page.locator("#loop-enabled").is_checked():
+        page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
+    assert not page.locator("#loop-enabled").is_checked(), "独立速度档位验证前应关闭自动循环"
+
     for round_number, practice_rate in enumerate(RATES, start=1):
         page.locator("#rate").select_option(format(practice_rate, "g"))
         page.locator("#start-button").click()
@@ -303,12 +307,13 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
     wait_for_playback_start(page, len(RATES) + 1)
-    page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
+    loopback_start = page.evaluate("() => window.practiceLoopSeeks.length")
+    page.wait_for_function("""start => window.practiceLoopSeeks.slice(start).filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
-    ).length >= 2""", polling=10, timeout=20_000)
-    loopbacks = page.evaluate("""() => window.practiceLoopSeeks.filter(seek =>
+    ).length >= 2""", arg=loopback_start, polling=10, timeout=20_000)
+    loopbacks = page.evaluate("""start => window.practiceLoopSeeks.slice(start).filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
-    )""")
+    )""", loopback_start)
     assert all(abs(seek["rate"] - 0.75) < 0.001 for seek in loopbacks), loopbacks
     loop_intervals = [
         later["at"] - earlier["at"]

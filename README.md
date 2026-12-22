@@ -184,9 +184,10 @@ python3 tools/ghost_race/serve.py
 ```sh
 cargo build --release -p mania-cli
 cargo run -p mania-cli -- --help
+cargo run -p mania-cli -- inspect tools/section_practice/fixtures/loop-study.osu
 ```
 
-命令行帮助以简体中文列出谱面检查、难度分析、转换和批量扫描等命令；成绩历史命令可运行 `python3 -m tools.score_history.cli --help` 查看。
+命令行帮助以简体中文列出谱面检查、难度分析、转换和批量扫描等命令；成绩历史命令可运行 `python3 -m tools.score_history.cli --help` 查看。验证区间循环时，安装 Playwright 与 Chromium 后运行真实浏览器冒烟：`python3 tools/section_practice/smoke.py`。它会验证速度档位、播放同步、长按判定及 A/B 区间循环；只验证区间循环可加 `--loop-only`。
 
 运行 Rust 工作区和 MIDI 制谱检查：
 
