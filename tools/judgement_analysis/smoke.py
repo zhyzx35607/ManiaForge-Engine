@@ -31,26 +31,64 @@ def free_port() -> int:
 
 def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
     page.evaluate(
-        """({key, chartTimeMs}) => new Promise(resolve => {
+        """({key, chartTimeMs, timeoutMs}) => new Promise((resolve, reject) => {
           const timeline = document.querySelector('#timeline-position');
-          function scheduleHit(frameTime) {
+          const raceState = document.querySelector('#race-state');
+          if (!timeline || !raceState) {
+            reject(new Error('播放器缺少时间轴或练习状态元素'));
+            return;
+          }
+          timeline.step = 'any';
+          let settled = false;
+          const startedAt = performance.now();
+          const deadline = startedAt + timeoutMs;
+          const timeout = setTimeout(() => {
             const position = Number(timeline.value);
+            fail(`等待 ${chartTimeMs} ms 输入超时，当前时间轴 ${position} ms，状态：${raceState.textContent}`);
+          }, timeoutMs);
+          function fail(message) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            reject(new Error(message));
+          }
+          function scheduleHit(frameTime) {
+            if (settled) return;
+            const position = Number(timeline.value);
+            if (!Number.isFinite(position)) {
+              fail(`时间轴位置无效：${timeline.value}`);
+              return;
+            }
             if (position < chartTimeMs - 120) {
+              if (performance.now() >= deadline) {
+                fail(`等待 ${chartTimeMs} ms 输入超时，当前时间轴 ${position} ms，状态：${raceState.textContent}`);
+                return;
+              }
+              if (raceState.textContent.includes('完成')) {
+                fail(`播放器已在到达 ${chartTimeMs} ms 前完成，当前时间轴 ${position} ms`);
+                return;
+              }
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const event = new KeyboardEvent('keydown', {
+              key,
+              code: `Key${key.toUpperCase()}`,
+              bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
               value: frameTime + chartTimeMs - position
             });
             document.dispatchEvent(event);
+            settled = true;
+            clearTimeout(timeout);
             resolve();
           }
           requestAnimationFrame(scheduleHit);
         })""",
-        {"key": key, "chartTimeMs": chart_time_ms},
+        {"key": key, "chartTimeMs": chart_time_ms, "timeoutMs": 15_000},
     )
 
 
@@ -113,6 +151,13 @@ def main() -> None:
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
             assert not page.locator("#loop-enabled").is_checked()
+            # The product defaults to a ten-second practice clip. This fixture
+            # intentionally spans twelve seconds, so use the real UI action to
+            # restore the full chart before starting the analysis round.
+            page.locator("#clear-clip").click()
+            assert page.locator("#timeline-position").get_attribute("max") == "12001"
+            assert page.locator("#point-a").inner_text() == "A 00:00.0"
+            assert page.locator("#point-b").inner_text() == "B 00:12.0"
 
             page.locator("#start-button").click()
             # The player normalizes the six notes to 0/2000/7000/10000/11000/12000 ms.
