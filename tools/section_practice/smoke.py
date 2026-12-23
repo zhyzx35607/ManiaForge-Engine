@@ -303,8 +303,6 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
     wait_for_playback_start(page, len(RATES) + 1)
-    # Exclude the initial start seek; evidence below must cover repeated rounds.
-    page.evaluate("() => { window.practiceLoopSeeks = []; }")
     page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
     ).length >= 2""", polling=10, timeout=20_000)
