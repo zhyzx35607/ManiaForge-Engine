@@ -1246,12 +1246,12 @@
           (state.chart.origin_ms || 0) / 1000,
           0
         );
+        setAudioRate();
         els.audio.currentTime = audioStartSeconds;
         anchorAudio(state.practice.startMs, audioStartSeconds);
         state.clock = state.practice.startMs;
         state.lastFrame = timestamp;
         els.audio.muted = true;
-        setAudioRate();
         if (els.audio.paused) els.audio.play().catch(() => { notice('浏览器未能播放样例音频，仍可继续练习。', true); });
         if (!els.audio.seeking && Math.abs(els.audio.currentTime - audioStartSeconds) < 0.05) {
           state.practice.audioAnchorPending = false;
@@ -1572,6 +1572,7 @@
           state.practice.audioStarted = true;
           state.practice.audioAnchorPending = true;
           anchorAudio(position, audioSeconds);
+          setAudioRate();
           els.audio.currentTime = audioSeconds;
           if (!els.audio.seeking && Math.abs(els.audio.currentTime - audioSeconds) < 0.05) {
             state.practice.audioAnchorPending = false;

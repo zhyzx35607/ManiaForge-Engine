@@ -299,6 +299,9 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
         )
         assert f"练习成绩 · {practice_rate:.2f}×" in page.locator("#round-stats").inner_text()
 
+    # Ignore the seek back to A that ends each completed round.  Only seeks
+    # from the explicitly looped round belong in the loopback evidence.
+    page.evaluate("() => { window.practiceLoopSeeks = []; }")
     page.locator("#rate").select_option("0.75")
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
     page.locator("#start-button").click()
