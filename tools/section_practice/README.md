@@ -12,7 +12,7 @@
 
 从仓库根目录运行后续命令。手动体验只需 Python 3 标准库；自动冒烟另需 Playwright 和与其版本匹配的 Chromium，准备步骤见[浏览器冒烟环境](../../README.md#浏览器冒烟环境)。先执行 `export TMPDIR="${TMPDIR:-/tmp}"`，将虚拟环境、pip 缓存和冒烟临时文件放在该目录下。
 
-保留已导出的 `PLAYWRIGHT_BROWSERS_PATH`，复用现有浏览器；只有没有可用浏览器的全新机器才需安装，不要用其他机器的缓存路径覆盖当前设置。
+冒烟脚本未设置 `PLAYWRIGHT_BROWSERS_PATH` 时，默认从 `$TMPDIR/venv/browsers` 启动 Chromium；已导出的环境变量优先，沿用其目录。优先复用与当前 Playwright 版本匹配的浏览器；只有目录中缺少可用浏览器或版本不匹配时，才按[根目录环境说明](../../README.md#浏览器冒烟环境)安装 Chromium。
 
 ## 从真实入口完成一轮练习
 
@@ -36,16 +36,18 @@ python3 tools/ghost_race/serve.py --host 127.0.0.1 --port 28765
 
 ## 自动冒烟与结果记录
 
-完整检查会自行选择本机空闲端口，启动同一个真实播放器入口，并隔离设置与成绩文件，无需先手动启动服务：
+完整检查会自行选择本机空闲端口，启动同一个真实播放器入口，并隔离设置与成绩文件，无需先手动启动服务。不同于手动体验使用的固定端口 `28765`，冒烟不会占用固定服务端口：
 
 ```sh
-python3 tools/section_practice/smoke.py
+python tools/section_practice/smoke.py
 ```
+
+日志、结果、截图和操作记录默认保留在新建的临时证据目录；需要指定可复查位置时运行 `python tools/section_practice/smoke.py --artifacts-dir "$TMPDIR/evidence/section-practice"`。`result.json` 记录通过状态或异常，`server.log` 保存真实播放器启动输出；证据目录保留，隔离的设置和成绩目录则在脚本结束时清理。
 
 如只需聚焦 A/B 控件、各速度的一轮播放和实际循环回跳，使用 `--loop-only`：
 
 ```sh
-python3 tools/section_practice/smoke.py --loop-only
+python tools/section_practice/smoke.py --loop-only
 ```
 
 完整检查还覆盖重练、片段保存恢复、结算后的“再来一次”及练习成绩隔离。设置和成绩保存在 `$TMPDIR` 下的隔离临时目录，退出时清理；终端输出包含循环回跳数据与素材 SHA-256。是否通过以本次命令退出状态和输出为准。
@@ -53,7 +55,8 @@ python3 tools/section_practice/smoke.py --loop-only
 ## 故障排查与恢复
 
 - **找不到 Playwright**：激活 `$TMPDIR/venv`，用同一虚拟环境的 `python3` 安装依赖并执行冒烟。手动启动服务不依赖 Playwright。
-- **找不到 Chromium**：核对 `PLAYWRIGHT_BROWSERS_PATH` 和 Playwright/浏览器版本是否匹配，先修正路径或依赖，不必重复下载已有浏览器。
-- **服务无法启动或页面打不开**：检查终端日志、仓库根目录和访问端口。若 `28765` 已占用，停止自己之前启动的服务，或换空闲端口并修改浏览器地址；不要结束不明进程。
+- **找不到 Chromium**：冒烟默认查找 `$TMPDIR/venv/browsers`，但已导出的 `PLAYWRIGHT_BROWSERS_PATH` 优先；核对目录和 Playwright 版本是否匹配。仅在缺少浏览器或版本不匹配时安装 Chromium。
+- **服务无法启动或页面打不开**：检查证据目录中的 `server.log`、`result.json` 和页面截图。手动体验时若 `28765` 已占用，停止自己之前启动的服务或换空闲端口；自动冒烟会自行绑定空闲端口。不要结束不明进程。
+- **练习断言失败**：先检查结果 JSON、服务日志和最近截图，确认真实播放器是否已启动、页面是否加载、操作是否完成；不要把历史 Chromium 缺失直接当成本次根因。
 - **起播或循环超时**：保留终端错误，核对谱面、A/B 范围、速度、循环开关及媒体状态。暂停后点“继续”，重置本轮用“重练本轮”，结算后用“再来一次”。
 - **片段或页面状态异常**：停止游玩后点“清除片段”并重选范围；必要时记录错误，按 `Ctrl+C` 结束自己启动的服务，再重新启动并刷新页面。无需删除个人成绩或原始素材。
