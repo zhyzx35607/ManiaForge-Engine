@@ -16,6 +16,30 @@ ManiaForge Engine 是一套开源的 osu!mania 谱面工具，包含谱面分析
 
 浏览器工具需要 Python 3；Rust 命令行工具需要稳定版 Rust 和 Cargo。无需安装 JavaScript 前端套件。
 
+### 浏览器冒烟环境
+
+正常启动 Python 服务只需标准库；浏览器冒烟另需 Playwright 和与其版本匹配的 Chromium。以下 POSIX shell 命令在仓库根目录执行，将虚拟环境、pip 缓存和冒烟临时文件放在 `$TMPDIR` 下。已有可用虚拟环境时可直接激活，无需重建：
+
+```sh
+export TMPDIR="${TMPDIR:-/tmp}"
+export PIP_CACHE_DIR="$TMPDIR/pip-cache"
+mkdir -p "$TMPDIR" "$PIP_CACHE_DIR"
+if [ ! -x "$TMPDIR/venv/bin/python3" ]; then
+    python3 -m venv "$TMPDIR/venv"
+fi
+. "$TMPDIR/venv/bin/activate"
+python3 -m pip show playwright >/dev/null 2>&1 || python3 -m pip install playwright
+```
+
+保留已导出的 `PLAYWRIGHT_BROWSERS_PATH`，优先复用已有浏览器；未设置时，Playwright 使用本机默认缓存目录。可用 `printf '%s\n' "${PLAYWRIGHT_BROWSERS_PATH:-使用默认缓存}"` 核对当前设置，不要照搬其他机器的个人目录。
+
+**仅在没有可复用浏览器的全新机器上**，才执行以下安装；它仍保留已指定的浏览器目录，未指定时使用 `$TMPDIR` 下的目录：
+
+```sh
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$TMPDIR/venv/browsers}"
+python3 -m playwright install chromium
+```
+
 ### 一键启动曲库和播放器
 
 在仓库根目录运行以下命令，打开 <http://127.0.0.1:8768/> 使用曲库；播放器运行在 <http://127.0.0.1:8765/>。结束时按 `Ctrl+C`，脚本会停止另一个服务。
@@ -57,15 +81,23 @@ python3 tools/result_replay/smoke.py
 
 在播放器顶部打开“按键布局与试听”，按提示为各轨道录入新键；重复按键会显示冲突，解决冲突后即可用当前布局试听 10 秒，确认后再保存，也可一键恢复默认键位。保存后从曲库启动曲目即可使用新布局，首次运行时曲库会索引仓库自带的示例曲目。
 
-启动练习播放器：
+单独体验小节练习时，可在独立端口启动真实播放器入口；与上方曲库联动时仍使用默认的 `8765` 端口：
 
 ```sh
-python3 tools/ghost_race/serve.py
+python3 tools/ghost_race/serve.py --host 127.0.0.1 --port 28765
 ```
 
-打开 <http://127.0.0.1:8765/>，使用 `S`、`D`、`K`、`L` 键或点击轨道游玩。循环练习示例位于 `tools/section_practice/fixtures`，素材许可见该目录的 [说明](tools/section_practice/fixtures/LICENSE.txt)。
+打开 <http://127.0.0.1:28765/>，使用 `S`、`D`、`K`、`L` 键或点击轨道游玩。循环练习示例位于 `tools/section_practice/fixtures`，素材许可见该目录的 [说明](tools/section_practice/fixtures/LICENSE.txt)。
 
 练习难段时，在时间轴拖到起点并点“当前位置设为 A”，再拖到终点并点“当前位置设为 B”；所选范围会显示在时间轴上。A、B 两端都可按每次 100 毫秒前移或后移，快速收窄或扩展片段，最短范围为 250 毫秒。打开“循环播放”后点“开始练习”，播放到 B 点会回到 A 点开始下一轮；练习速度可选 `0.50×`、`0.75×`、`0.90×` 或 `1.00×`，同时作用于谱面与配套音频。练习中可关闭循环或点“退出循环”，本轮结束后停止；点“清除片段”会恢复整谱范围并关闭循环。练习循环和速度只影响本机播放，不会修改原谱文件。
+
+关闭循环并完成本轮后，在“每轮片段成绩”查看准确率、漏键、最高连击和速度；点击“再来一次”可用同一谱面、片段和速度重新开局，旧循环不会自动延续。默认 Loop Study 示例的逐步操作、自动冒烟与故障恢复见[小节循环练习说明](tools/section_practice/README.md)。按上方准备浏览器环境后，可运行真实浏览器冒烟：
+
+```sh
+python3 tools/section_practice/smoke.py
+```
+
+冒烟输出验证摘要、循环回跳数据及素材 SHA-256。隔离的设置和成绩写入 `$TMPDIR` 下的临时目录，退出时清理；是否通过以本次命令退出状态和输出为准。
 
 ### 校准按键输入偏移
 
@@ -97,10 +129,10 @@ python3 -m tools.score_history.cli list --song "窗沿的晨光" --difficulty "N
 
 省略筛选选项会列出全部成绩。执行 `python3 -m tools.score_history.cli --help` 或 `python3 -m tools.score_history.cli list --help` 查看简体中文帮助。
 
-可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需要先按下方说明安装 Playwright 与 Chromium）：
+可用仓库内的 CC0 示例谱面复现一次真实游玩、结算和历史筛选验证（需要先按上方说明准备 Playwright 与 Chromium）：
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 tools/score_history/smoke.py
+python3 tools/score_history/smoke.py
 ```
 
 该冒烟会隔离成绩文件，启动播放器并实际游玩 `Evening Garden — Warmup`，等待结算写入 `/api/results`，刷新成绩历史后按歌曲和难度筛选，并核对记录、最佳分、最近分、游玩次数和最高分趋势。
@@ -146,12 +178,7 @@ python3 tools/midi_chart_maker/smoke.py
 
 Ghost Race 每轮结算后可以打开“本局乐段时机”。歌曲时间轴按固定谱面时间乐段汇总本局实际判定，点击乐段可查看早击、晚击、命中样本和漏击数量；单个命中标记也可点击定位到对应谱面时间继续练习。偏差以毫秒显示，负数表示提前、正数表示滞后；漏击单独计数，不伪造时间偏差。本首歌没有有效击打时显示空结果，开始新一局会清除上一局复盘数据。该功能只分析当前一局，不建立长期遥测记录。
 
-首次运行真实浏览器冒烟前，安装 Playwright 与 Chromium：
-
-```sh
-python3 -m pip install playwright
-PLAYWRIGHT_BROWSERS_PATH=/tmp/venv/browsers python3 -m playwright install chromium
-```
+真实浏览器冒烟沿用上方的[浏览器冒烟环境](#浏览器冒烟环境)，保留已导出的浏览器目录，无需为不同工具重复安装 Chromium。
 
 运行逐键分析的统计测试和真实浏览器冒烟：
 

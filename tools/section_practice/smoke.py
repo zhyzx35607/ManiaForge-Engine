@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -73,132 +75,185 @@ def assert_timeline_range(page, start_ms: int, end_ms: int) -> None:
     assert abs(markers["end"] - end_ms * 100 / markers["duration"]) < 0.1, markers
 
 
-def wait_for_playback_start(page, number: int) -> None:
+def save_page_evidence(page, artifacts: Path, name: str, errors: list[dict]) -> None:
+    evidence: dict = {"url": page.url}
     try:
-        page.wait_for_function(
-            "number => document.querySelector('#race-state').textContent === `第 ${number} 轮练习中`",
-            arg=number,
-            timeout=10_000,
-        )
-    except Exception as error:
-        diagnostic = page.evaluate("""() => {
+        evidence.update(page.evaluate("""() => {
             const audio = document.querySelector('#chart-audio');
             return {
-                round: document.querySelector('#round-number')?.textContent,
-                raceState: document.querySelector('#race-state')?.textContent,
-                notice: document.querySelector('#notice')?.textContent,
-                startDisabled: document.querySelector('#start-button')?.disabled,
-                rateDisabled: document.querySelector('#rate')?.disabled,
-                audio: {
-                    currentTime: audio.currentTime,
-                    paused: audio.paused,
-                    muted: audio.muted,
-                    seeking: audio.seeking,
-                    readyState: audio.readyState,
-                    playbackRate: audio.playbackRate,
-                },
+                state: document.querySelector('#race-state')?.textContent,
+                stats: document.querySelector('#round-stats')?.textContent,
+                starts: window.practiceStarts || [],
+                playback: window.practicePlayback || null,
+                rounds: window.practiceRoundResults || [],
+                keys: window.practiceKeyTrace || [],
+                loopSeeks: window.practiceLoopSeeks || [],
+                audio: audio ? {timeMs: audio.currentTime * 1000, paused: audio.paused,
+                    muted: audio.muted, seeking: audio.seeking, rate: audio.playbackRate,
+                    readyState: audio.readyState} : null,
             };
-        }""")
-        raise AssertionError(f"第 {number} 轮未进入练习状态：{diagnostic}") from error
-    try:
-        page.wait_for_function(
-            "start => { const audio = document.querySelector('#chart-audio'); "
-            "return !audio.paused && !audio.muted && !audio.seeking "
-            "&& Math.abs(audio.currentTime * 1000 - start) < 180; }",
-            arg=START_MS,
-            polling=5,
-            timeout=10_000,
-        )
+        }"""))
+        page.screenshot(path=str(artifacts / f"{name}.png"), full_page=True, timeout=10_000)
     except Exception as error:
-        diagnostic = page.evaluate("""() => {
-            const audio = document.querySelector('#chart-audio');
-            return {
-                round: document.querySelector('#round-number')?.textContent,
-                raceState: document.querySelector('#race-state')?.textContent,
-                notice: document.querySelector('#notice')?.textContent,
-                audio: {
-                    currentTime: audio.currentTime,
-                    paused: audio.paused,
-                    muted: audio.muted,
-                    seeking: audio.seeking,
-                    readyState: audio.readyState,
-                    playbackRate: audio.playbackRate,
-                },
-            };
-        }""")
-        raise AssertionError(f"第 {number} 轮音频未从片段起点播放：{diagnostic}") from error
+        errors.append({"type": "evidence", "page": name, "message": str(error)})
+    evidence["browser_errors"] = list(errors)
+    (artifacts / f"{name}.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def arm_clip_inputs(page, notes: list[tuple[int, int, int]]) -> None:
+@contextmanager
+def evidence_browser(artifacts: Path, errors: list[dict]):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        context = browser.new_context()
+        context.set_default_timeout(10_000)
+        context.set_default_navigation_timeout(30_000)
+
+        def watch_page(page) -> None:
+            page.on("pageerror", lambda error: errors.append({"type": "pageerror", "url": page.url, "message": str(error)}))
+            page.on("console", lambda message: errors.append({"type": "console.error", "url": page.url, "message": message.text}) if message.type == "error" else None)
+            page.on("response", lambda response: errors.append({"type": "http5xx", "url": response.url, "status": response.status}) if response.status >= 500 else None)
+
+        context.on("page", watch_page)
+        try:
+            yield context
+        finally:
+            try:
+                for index, page in enumerate(context.pages, start=1):
+                    save_page_evidence(page, artifacts, f"page-{index}", errors)
+            finally:
+                browser.close()
+
+
+def arm_playback(page, number: int, notes: list[tuple[int, int, int]] | None = None) -> None:
     actions: list[tuple[float, int, str, str]] = []
-    for note_ms, lane, end_ms in notes:
-        due_down = note_ms
-        actions.append((due_down, 1, KEYS[lane], "down"))
+    for note_ms, lane, end_ms in notes or []:
+        actions.append((note_ms, 1, KEYS[lane], "down"))
         release_ms = end_ms if end_ms > note_ms else note_ms + 1
-        due_up = release_ms
-        actions.append((due_up, 0, KEYS[lane], "up"))
+        actions.append((release_ms, 0, KEYS[lane], "up"))
     actions.sort()
     scheduled_actions = [
         {"at_ms": max(0, due - INPUT_LEAD_MS), "key": key, "action": action}
         for due, _, key, action in actions
     ]
-    page.evaluate("""actions => {
+    page.evaluate("""({number, startMs, actions}) => {
         const audio = document.querySelector('#chart-audio');
-        let next = 0;
+        window.practicePlaybackCleanup?.();
+        const exactState = `第 ${number} 轮练习中`;
         let frame = 0;
-        let resolveClip;
-        let rejectClip;
-        window.practiceClipPromise = new Promise((resolve, reject) => {
-            resolveClip = resolve;
-            rejectClip = reject;
+        let next = 0;
+        let timeout = 0;
+        const read = source => ({
+            source,
+            at: performance.now(),
+            state: document.querySelector('#race-state')?.textContent || null,
+            timeMs: audio.currentTime * 1000,
+            paused: audio.paused,
+            muted: audio.muted,
+            seeking: audio.seeking,
+            readyState: audio.readyState,
+            rate: audio.playbackRate,
+            position: document.querySelector('#position-readout')?.textContent || null,
         });
-        const timeout = setTimeout(() => {
+        const playback = window.practicePlayback = {
+            round: number, firstActive: null, start: null, seek: {},
+            inputDone: actions.length === 0, error: null,
+        };
+        const fail = reason => {
+            playback.error = {reason, current: read('timeout'), remaining: actions.slice(next)};
             cancelAnimationFrame(frame);
-            rejectClip(new Error(JSON.stringify({
-                state: document.querySelector('#race-state')?.textContent || null,
-                audio: {paused: audio.paused, muted: audio.muted, time: audio.currentTime, rate: audio.playbackRate},
-                key_trace: window.practiceKeyTrace || [],
-                remaining: actions.slice(next),
-            })));
-        }, 10_000);
-        const dispatch = ({key, action}) => document.dispatchEvent(new KeyboardEvent(
-            action === 'down' ? 'keydown' : 'keyup',
-            {key, code: `Key${key.toUpperCase()}`, bubbles: true, cancelable: true},
-        ));
-        const tick = () => {
-            if (!audio.paused && !audio.muted && !audio.seeking) {
-                const audioMs = audio.currentTime * 1000;
-                while (next < actions.length && actions[next].at_ms <= audioMs) dispatch(actions[next++]);
+        };
+        const observe = source => {
+            const sample = read(source);
+            if (source === 'seeking' || source === 'seeked') playback.seek[source] = sample;
+            if (sample.state === exactState && !sample.paused && !sample.muted && !sample.seeking) {
+                playback.firstActive ||= sample;
+                if (!playback.start && Math.abs(sample.timeMs - startMs) < 180) {
+                    playback.start = sample;
+                    (window.practiceStarts ||= []).push({round: number, ...sample});
+                    clearTimeout(timeout);
+                    if (actions.length) timeout = setTimeout(() => fail('按键派发超过起播后 10 秒'), 10_000);
+                }
             }
-            if (next === actions.length) {
+            return sample;
+        };
+        const handlers = ['seeking', 'seeked', 'playing', 'volumechange', 'pause'].map(name => {
+            const listener = () => observe(name);
+            audio.addEventListener(name, listener);
+            return [name, listener];
+        });
+        const dispatch = ({key, action}) => {
+            document.dispatchEvent(new KeyboardEvent(action === 'down' ? 'keydown' : 'keyup', {
+                key,
+                code: `Key${key.toUpperCase()}`,
+                bubbles: true,
+                cancelable: true,
+            }));
+        };
+        const tick = () => {
+            const sample = observe('frame');
+            if (playback.start && sample.state === exactState && !sample.paused && !sample.muted && !sample.seeking) {
+                while (next < actions.length && actions[next].at_ms <= sample.timeMs) dispatch(actions[next++]);
+                playback.inputDone = next === actions.length;
+            }
+            if (playback.start && playback.inputDone) {
                 clearTimeout(timeout);
-                resolveClip();
             } else {
                 frame = requestAnimationFrame(tick);
             }
         };
+        timeout = setTimeout(() => fail('未捕获满足条件的真实起播'), 10_000);
+        window.practicePlaybackCleanup = () => {
+            cancelAnimationFrame(frame);
+            clearTimeout(timeout);
+            handlers.forEach(([name, listener]) => audio.removeEventListener(name, listener));
+        };
         frame = requestAnimationFrame(tick);
-    }""", scheduled_actions)
+    }""", {"number": number, "startMs": START_MS, "actions": scheduled_actions})
+
+
+def wait_for_playback_start(page, number: int) -> dict:
+    try:
+        page.wait_for_function("""number => {
+            const playback = window.practicePlayback;
+            return playback?.round === number && (playback.start || playback.error);
+        }""", arg=number, timeout=10_000)
+    except Exception as error:
+        diagnostic = page.evaluate("""() => ({
+            currentState: document.querySelector('#race-state')?.textContent,
+            playback: window.practicePlayback,
+            audio: (() => {
+                const audio = document.querySelector('#chart-audio');
+                return {timeMs: audio.currentTime * 1000, paused: audio.paused, muted: audio.muted,
+                    seeking: audio.seeking, readyState: audio.readyState, rate: audio.playbackRate};
+            })(),
+        })""")
+        raise AssertionError(f"第 {number} 轮未持久捕获真实起播：{diagnostic}") from error
+    playback = page.evaluate("window.practicePlayback")
+    assert playback["round"] == number, playback
+    assert not playback["error"], f"第 {number} 轮真实起播失败：{playback}"
+    snapshot = playback["start"]
+    assert snapshot["state"] == f"第 {number} 轮练习中", snapshot
+    assert not snapshot["paused"] and not snapshot["muted"] and not snapshot["seeking"], snapshot
+    assert abs(snapshot["timeMs"] - START_MS) < 180, f"第 {number} 轮起播偏离片段起点：{snapshot}"
+    return snapshot
 
 
 def play_clip(page, rate: float) -> None:
-    snapshot = page.evaluate("""() => {
-        const audio = document.querySelector('#chart-audio');
-        return {
-            rate: audio.playbackRate,
-            time: audio.currentTime,
-            position: document.querySelector('#position-readout').textContent,
-        };
-    }""")
+    snapshot = page.evaluate("window.practicePlayback.start")
     selected_rate = snapshot["rate"]
     assert abs(selected_rate - rate) < 0.001, f"音乐播放速度未应用所选倍速：选择 {rate}×，实际 {selected_rate}×"
-    after = snapshot["time"]
+    after = snapshot["timeMs"] / 1000
     position = snapshot["position"]
     match = re.search(r"播放位置 (\d+):(\d+)\.(\d)", position)
     assert match, f"无法读取谱面位置：{position}"
     chart_ms = (int(match.group(1)) * 60 + int(match.group(2))) * 1000 + int(match.group(3)) * 100
-    assert abs(chart_ms - after * 1000) < 180, f"音乐与谱面时钟不同步：{after:.3f} 秒，{position}"
-    page.evaluate("() => window.practiceClipPromise")
+    assert abs(chart_ms - snapshot["timeMs"]) < 180, f"音乐与谱面时钟不同步：{after:.3f} 秒，{position}"
+    try:
+        page.wait_for_function("window.practicePlayback.inputDone || window.practicePlayback.error", timeout=10_000)
+    except Exception as error:
+        raise AssertionError(f"自动派键未结束：{page.evaluate('window.practicePlayback')}") from error
+    playback = page.evaluate("window.practicePlayback")
+    assert not playback["error"], f"第 {playback['round']} 轮自动派键失败：{playback}"
 
 
 def wait_for_round(page, number: int, clip_note_count: int) -> None:
@@ -222,6 +277,9 @@ def wait_for_round(page, number: int, clip_note_count: int) -> None:
         if accuracy <= 0:
             raise AssertionError(f"第 {number} 轮没有有效按键判定：{stats}；逐键判定：{records}；按键轨迹：{inputs}")
         raise AssertionError(f"第 {number} 轮的短谱点按或长按尾判定未完成：{stats}；逐键判定：{records}；按键轨迹：{inputs}")
+    page.evaluate("""({number, stats}) => {
+        (window.practiceRoundResults ||= []).push({round: number, stats, start: window.practicePlayback.start});
+    }""", {"number": number, "stats": stats})
 
 
 def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
@@ -288,9 +346,10 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
 
     for round_number, practice_rate in enumerate(RATES, start=1):
         page.locator("#rate").select_option(format(practice_rate, "g"))
+        arm_playback(page, round_number)
         page.locator("#start-button").click()
-        wait_for_playback_start(page, round_number)
-        actual_rate = page.locator("#chart-audio").evaluate("audio => audio.playbackRate")
+        snapshot = wait_for_playback_start(page, round_number)
+        actual_rate = snapshot["rate"]
         assert abs(actual_rate - practice_rate) < 0.001, (practice_rate, actual_rate)
         page.wait_for_function(
             "number => document.querySelector('#race-state').textContent === `第 ${number} 轮完成`",
@@ -298,17 +357,23 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
             timeout=12_000,
         )
         assert f"练习成绩 · {practice_rate:.2f}×" in page.locator("#round-stats").inner_text()
+        page.evaluate("""number => {
+            (window.practiceRoundResults ||= []).push({round: number,
+                stats: document.querySelector('#round-stats').textContent, start: window.practicePlayback.start});
+        }""", round_number)
 
     page.locator("#rate").select_option("0.75")
     page.locator("label.toggle").filter(has=page.locator("#loop-enabled")).click()
+    arm_playback(page, len(RATES) + 1)
+    loop_seek_start_index = page.evaluate("window.practiceLoopSeeks.length")
     page.locator("#start-button").click()
     wait_for_playback_start(page, len(RATES) + 1)
-    page.wait_for_function("""() => window.practiceLoopSeeks.filter(seek =>
+    page.wait_for_function("""startIndex => window.practiceLoopSeeks.slice(startIndex).filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
-    ).length >= 2""", polling=10, timeout=20_000)
-    loopbacks = page.evaluate("""() => window.practiceLoopSeeks.filter(seek =>
+    ).length >= 2""", arg=loop_seek_start_index, polling=10, timeout=20_000)
+    loopbacks = page.evaluate("""startIndex => window.practiceLoopSeeks.slice(startIndex).filter(seek =>
         seek.fromMs >= 12_300 && Math.abs(seek.toMs - 11_250) < 180
-    )""")
+    )""", loop_seek_start_index)
     assert all(abs(seek["rate"] - 0.75) < 0.001 for seek in loopbacks), loopbacks
     loop_intervals = [
         later["at"] - earlier["at"]
@@ -318,22 +383,22 @@ def verify_section_loop(browser, base: str) -> list[dict[str, float]]:
         f"0.75× 循环回跳间隔过长，未形成连续片段播放：{loop_intervals}ms"
     )
     assert not page_errors, f"循环播放页面脚本异常：{page_errors}"
-    page.close()
     return loopbacks
 
 
-def run_loop_only() -> None:
+def run_loop_only(artifacts: Path, errors: list[dict]) -> None:
     port = free_port()
     temporary = tempfile.TemporaryDirectory(prefix="maniaforge-loop-practice-")
     server_env = os.environ.copy()
     server_env["MANIAFORGE_RECORDS_FILE"] = str(Path(temporary.name) / "records.json")
     server_env["MANIAFORGE_SETTINGS_PATH"] = str(Path(temporary.name) / "settings.json")
+    server_log = (artifacts / "server.log").open("w", encoding="utf-8")
     server = subprocess.Popen(
         [sys.executable, str(ROOT / "tools/ghost_race/serve.py"), "--host", "127.0.0.1", "--port", str(port)],
         cwd=ROOT,
         env=server_env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=server_log,
+        stderr=subprocess.STDOUT,
     )
     base = f"http://127.0.0.1:{port}/"
     try:
@@ -348,12 +413,9 @@ def run_loop_only() -> None:
         else:
             raise RuntimeError("练习播放器服务未能启动")
 
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
-            try:
-                loopbacks = verify_section_loop(browser, base)
-            finally:
-                browser.close()
+        with evidence_browser(artifacts, errors) as browser:
+            loopbacks = verify_section_loop(browser, base)
+        assert not errors, f"浏览器错误或证据采集异常：{errors}"
 
         loop_evidence = [
             {
@@ -377,16 +439,10 @@ def run_loop_only() -> None:
             server.kill()
             server.wait(timeout=5)
         temporary.cleanup()
+        server_log.close()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="真实浏览器冒烟：变速、长按、暂停恢复、重练和选段循环。")
-    parser.add_argument("--loop-only", action="store_true", help="仅运行真实 Chromium A/B 范围与循环回跳验证")
-    arguments = parser.parse_args()
-    if arguments.loop_only:
-        run_loop_only()
-        return
-
+def run_full(artifacts: Path, errors: list[dict]) -> None:
     notes, chart_count = clip_notes()
     expected_count = len(notes)
     assert expected_count > 0 and expected_count < chart_count
@@ -399,12 +455,13 @@ def main() -> None:
     server_env = os.environ.copy()
     server_env["MANIAFORGE_RECORDS_FILE"] = str(records_path)
     server_env["MANIAFORGE_SETTINGS_PATH"] = str(Path(temporary.name) / "settings.json")
+    server_log = (artifacts / "server.log").open("w", encoding="utf-8")
     server = subprocess.Popen(
         [sys.executable, str(ROOT / "tools/ghost_race/serve.py"), "--host", "127.0.0.1", "--port", str(port)],
         cwd=ROOT,
         env=server_env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=server_log,
+        stderr=subprocess.STDOUT,
     )
     base = f"http://127.0.0.1:{port}/"
     try:
@@ -420,8 +477,7 @@ def main() -> None:
             raise RuntimeError("练习播放器服务未能启动")
 
         page_errors: list[str] = []
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+        with evidence_browser(artifacts, errors) as browser:
             page = browser.new_page()
             page.set_default_timeout(10_000)
             page.on("pageerror", lambda error: page_errors.append(str(error)))
@@ -470,6 +526,7 @@ def main() -> None:
                     document.querySelector('#pause-button').click();
                 }, { once: true });
             }""")
+            arm_playback(page, round_number)
             page.locator("#start-button").click()
             page.wait_for_function("window.pausedDuringAudioSeek && !document.querySelector('#chart-audio').seeking", timeout=10_000)
             assert page.locator("#race-state").inner_text() == "已暂停", "音频重锚定期间暂停未生效"
@@ -482,12 +539,13 @@ def main() -> None:
             assert page.locator("#position-readout").inner_text() == paused_position, "暂停后谱面时钟仍在推进"
             page.locator("#pause-button").click()
             page.wait_for_function("!document.querySelector('#chart-audio').paused")
-            page.locator("#restart-button").click()
+            wait_for_playback_start(page, round_number)
             round_number += 1
+            arm_playback(page, round_number, notes)
+            page.locator("#restart-button").click()
             assert float(page.locator("#rate").input_value()) == RATES[0]
             assert not page.locator("#loop-enabled").is_checked()
             wait_for_playback_start(page, round_number)
-            arm_clip_inputs(page, notes)
             play_clip(page, RATES[0])
             wait_for_round(page, round_number, expected_count)
             assert "练习成绩 · 0.50×" in page.locator("#round-stats").inner_text()
@@ -499,10 +557,10 @@ def main() -> None:
 
             for next_rate in RATES[1:]:
                 page.locator("#rate").select_option(format(next_rate, "g"))
-                page.locator("#start-button").click()
                 round_number += 1
+                arm_playback(page, round_number, notes)
+                page.locator("#start-button").click()
                 wait_for_playback_start(page, round_number)
-                arm_clip_inputs(page, notes)
                 play_clip(page, next_rate)
                 wait_for_round(page, round_number, expected_count)
                 assert float(page.locator("#chart-audio").evaluate("audio => audio.playbackRate")) == next_rate
@@ -518,15 +576,15 @@ def main() -> None:
             assert finished_difficulty.startswith("Four Lanes"), finished_difficulty
             assert page.locator("#retry-song").evaluate("button => !button.disabled"), "结算后没有启用“再来一次”入口"
 
-            page.locator("#retry-song").click()
             round_number = 1
+            arm_playback(page, round_number, notes)
+            page.locator("#retry-song").click()
             assert page.locator("#chart-title").inner_text() == finished_song
             assert page.locator("#chart-details").inner_text() == finished_difficulty
             assert float(page.locator("#rate").input_value()) == finished_rate
             assert (page.locator("#point-a").inner_text(), page.locator("#point-b").inner_text()) == finished_range
             assert not page.locator("#loop-enabled").is_checked(), "再来一次应作为独立一轮运行"
             wait_for_playback_start(page, round_number)
-            arm_clip_inputs(page, notes)
             play_clip(page, finished_rate)
             wait_for_round(page, round_number, expected_count)
             assert page.locator("#retry-song").evaluate("button => !button.disabled"), "重玩后没有正常出现第二次结算"
@@ -547,6 +605,7 @@ def main() -> None:
             assert replay_record["chart"]["difficulty"] == "Four Lanes"
             assert replay_record["rate"] == finished_rate
 
+            save_page_evidence(page, artifacts, "completed-rounds", errors)
             page.reload(wait_until="domcontentloaded")
             page.wait_for_function("document.querySelector('#chart-title').textContent.includes('Loop Study')")
             page.wait_for_function("document.querySelector('#point-a').textContent === 'A 00:11.2'")
@@ -568,7 +627,7 @@ def main() -> None:
             assert page.locator("#clip-name").input_value() == "冒烟长按片段"
             assert not page_errors, f"浏览器脚本异常：{page_errors}"
             loopbacks = verify_section_loop(browser, base)
-            browser.close()
+        assert not errors, f"浏览器错误或证据采集异常：{errors}"
 
         loop_evidence = [
             {
@@ -584,22 +643,46 @@ def main() -> None:
         print(f"真实播放器冒烟通过：片段内 {expected_count}/{chart_count} 个音符（含 {hold_count} 个长按），长按尾判定、暂停恢复、重新开始、片段保存恢复及“再来一次”同曲同难度复跑均通过，速度 {', '.join(f'{rate:.2f}×' for rate in RATES)}；A/B 范围四向微调与清除恢复全谱均通过。")
         print(f"循环回跳证据：{json.dumps(loop_evidence, ensure_ascii=False, separators=(',', ':'))}")
         print(f"谱面 SHA-256：{chart_sha256}；音频 SHA-256：{audio_sha256}")
+    finally:
         server.terminate()
         try:
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
             server.wait(timeout=5)
+        if records_path.exists():
+            (artifacts / "records.json").write_bytes(records_path.read_bytes())
         temporary.cleanup()
+        server_log.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="真实浏览器冒烟：变速、长按、暂停恢复、重练和选段循环。")
+    parser.add_argument("--loop-only", action="store_true", help="仅运行真实 Chromium A/B 范围与循环回跳验证")
+    parser.add_argument("--artifacts-dir", type=Path, help="保留服务日志、截图和 JSON 证据的目录（默认在系统临时目录新建）")
+    arguments = parser.parse_args()
+    artifacts = arguments.artifacts_dir or Path(tempfile.mkdtemp(prefix="maniaforge-practice-evidence-"))
+    artifacts = artifacts.resolve()
+    artifacts.mkdir(parents=True, exist_ok=True)
+    print(f"本次验证证据目录：{artifacts}", flush=True)
+    errors: list[dict] = []
+    result = {
+        "status": "failed", "loop_only": arguments.loop_only,
+        "chart_sha256": hashlib.sha256(CHART.read_bytes()).hexdigest(),
+        "audio_sha256": hashlib.sha256(CHART.with_suffix(".wav").read_bytes()).hexdigest(),
+        "browser_errors": errors,
+    }
+    try:
+        if arguments.loop_only:
+            run_loop_only(artifacts, errors)
+        else:
+            run_full(artifacts, errors)
+        result["status"] = "passed"
     except BaseException:
-        server.terminate()
-        try:
-            server.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            server.kill()
-            server.wait(timeout=5)
-        temporary.cleanup()
+        result["traceback"] = traceback.format_exc()
         raise
+    finally:
+        (artifacts / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

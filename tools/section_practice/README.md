@@ -1,55 +1,57 @@
-# Loop Study practice sample
+# Loop Study 小节循环练习
 
-`loop-study.wav` is an original practice track by ManiaForge contributors. The
-paired `loop-study.osu` file charts it as a four-key osu!mania map titled
-**Loop Study**. Both files are dedicated under CC0 1.0. The complete license
-notice is in [LICENSE.txt](fixtures/LICENSE.txt).
+## 示例素材
 
-The 24-second chart contains tap notes and a 500 ms hold at 12 seconds. Ghost
-Race loads this sample by default. The browser workflow check uses the
-11.25–13-second section, including that hold, to verify speed selection, audio
-and chart synchronization, pause and resume, hold-tail judgement, and
-practice-score isolation:
+`fixtures/loop-study.wav` 是 ManiaForge 贡献者创作的原创练习音频，配套的 `fixtures/loop-study.osu` 是名为 **Loop Study** 的四键 osu!mania 谱面。两份文件均以 CC0 1.0 贡献，完整许可见 [LICENSE.txt](fixtures/LICENSE.txt)。
+
+谱面约 24 秒，包含单点音符和位于第 12 秒、持续 500 毫秒的长按。播放器默认加载该示例。浏览器冒烟使用包含该长按的 `11.25–13.00` 秒片段，检查速度选择、音频与谱面同步、暂停恢复、长按尾判定及练习成绩隔离。检查不会改写原始谱面或音频。
+
+## 环境准备
+
+从仓库根目录运行后续命令。手动体验只需 Python 3 标准库；自动冒烟另需 Playwright 和与其版本匹配的 Chromium，准备步骤见[浏览器冒烟环境](../../README.md#浏览器冒烟环境)。先执行 `export TMPDIR="${TMPDIR:-/tmp}"`，将虚拟环境、pip 缓存和冒烟临时文件放在该目录下。
+
+保留已导出的 `PLAYWRIGHT_BROWSERS_PATH`，复用现有浏览器；只有没有可用浏览器的全新机器才需安装，不要用其他机器的缓存路径覆盖当前设置。
+
+## 从真实入口完成一轮练习
+
+在终端运行实际播放器服务，并保持终端开启：
+
+```sh
+python3 tools/ghost_race/serve.py --host 127.0.0.1 --port 28765
+```
+
+打开 <http://127.0.0.1:28765/>。该端口用于独立体验；若从曲库联动启动播放器，请使用根目录说明中的默认端口 `8765`。
+
+1. 在“谱面难度”选择“循环练习 · 原创短谱（CC0）”，等待显示 **Loop Study** 和谱面信息。
+2. 拖动时间轴到约 `11.25` 秒，点击“当前位置设为 A”；再移到 `13.00` 秒，点击“当前位置设为 B”。页面显示约 `A 00:11.2`、`B 00:13.0`，时间轴标出所选范围。手动拖动不易精确到毫秒时，可先选接近的范围。
+3. 使用 A、B 各自的 `−0.1 秒` 和 `+0.1 秒` 按钮，以 100 毫秒为步长微调端点；范围最短为 250 毫秒。
+4. 开始前选择 `0.75×`，也可使用 `0.50×`、`0.90×` 或 `1.00×`。速度同时作用于谱面时间和配套音频。“循环播放”默认开启；点击“开始练习”，等待倒计时后用 `S`、`D`、`K`、`L` 或轨道按钮游玩，到 B 后会回到 A 开始下一轮。
+5. 可点击“暂停”，再点击“继续”。要观察停止后的结算，关闭“循环播放”或点击“退出循环”，等待本轮完成。在“每轮片段成绩”核对准确率、漏键、最高连击、音符数和本轮速度。
+6. 点击“再来一次”，确认仍是刚结束的谱面和难度，A/B 范围、速度及兼容的游玩设置保留。新一局会重新开始，上一局循环不会自动延续；完成后再次查看本轮成绩。
+7. 停止游玩后点击“清除片段”，确认范围恢复为整谱且循环关闭。练习范围和速度只影响本机播放，不会改写素材。
+
+完成后在服务终端按 `Ctrl+C` 退出。
+
+## 自动冒烟与结果记录
+
+完整检查会自行选择本机空闲端口，启动同一个真实播放器入口，并隔离设置与成绩文件，无需先手动启动服务：
 
 ```sh
 python3 tools/section_practice/smoke.py
 ```
 
-The check requires Playwright and Chromium. See the root README for setup
-instructions.
-
-To check just the live A/B controls and an actual loop without the longer
-round of automated key inputs, run:
+如只需聚焦 A/B 控件、各速度的一轮播放和实际循环回跳，使用 `--loop-only`：
 
 ```sh
 python3 tools/section_practice/smoke.py --loop-only
 ```
 
-On 2026-12-11, the focused check passed in Chromium with the bundled **Loop
-Study** chart. It displayed A=`00:11.2` and B=`00:13.0`, showed that range on
-the timeline, accepted both endpoints' 100 ms nudges, and clearing the
-selection restored the full chart and switched looping off. With the range
-restored and looping enabled at
-`0.75×`, playback sought from `13,420 ms` and `13,573 ms` back to exactly
-`11,250 ms`; the recorded interval was `5,106.7 ms`. The selected speed was
-present on both seeks. The chart SHA-256 was
-`8263e1729020e1a05f704186a72c8f983355a57eb455c4ce44ed607a99396dd8` and the
-audio SHA-256 was
-`dfad2b9d39e1dd7d84ec3d5a5aa68cc5f27bc5dc3687f069078457707480bb08`.
-These hashes make it possible to confirm that the verification did not modify
-the source chart or its audio.
+完整检查还覆盖重练、片段保存恢复、结算后的“再来一次”及练习成绩隔离。设置和成绩保存在 `$TMPDIR` 下的隔离临时目录，退出时清理；终端输出包含循环回跳数据与素材 SHA-256。是否通过以本次命令退出状态和输出为准。
 
-## Use the loop in the browser
+## 故障排查与恢复
 
-Start the local player with `python3 tools/ghost_race/serve.py` and open
-<http://127.0.0.1:8765/>. Choose a chart, drag the timeline to the passage
-start, and click **当前位置设为 A**; move to the passage end and click
-**当前位置设为 B**. Use the A/B `−0.1 秒` and `+0.1 秒` buttons to adjust either
-endpoint in 100 ms steps (the range must remain at least 250 ms).
-
-**循环播放** is enabled by default. Click **开始练习** to start at A; when the
-playhead reaches B it returns to A for the next round. Turn the switch off, or
-click **退出循环**, to stop repeating after the current round. Select a practice
-speed (`0.50×`, `0.75×`, `0.90×`, or `1.00×`) before starting; it can be used
-with the loop and applies to both the chart timing and the sample audio. Click
-**清除片段** to restore the full-chart range and disable looping.
+- **找不到 Playwright**：激活 `$TMPDIR/venv`，用同一虚拟环境的 `python3` 安装依赖并执行冒烟。手动启动服务不依赖 Playwright。
+- **找不到 Chromium**：核对 `PLAYWRIGHT_BROWSERS_PATH` 和 Playwright/浏览器版本是否匹配，先修正路径或依赖，不必重复下载已有浏览器。
+- **服务无法启动或页面打不开**：检查终端日志、仓库根目录和访问端口。若 `28765` 已占用，停止自己之前启动的服务，或换空闲端口并修改浏览器地址；不要结束不明进程。
+- **起播或循环超时**：保留终端错误，核对谱面、A/B 范围、速度、循环开关及媒体状态。暂停后点“继续”，重置本轮用“重练本轮”，结算后用“再来一次”。
+- **片段或页面状态异常**：停止游玩后点“清除片段”并重选范围；必要时记录错误，按 `Ctrl+C` 结束自己启动的服务，再重新启动并刷新页面。无需删除个人成绩或原始素材。
