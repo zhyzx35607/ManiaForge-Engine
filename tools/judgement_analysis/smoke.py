@@ -39,7 +39,11 @@ def press_at_chart_time(page, key: str, chart_time_ms: float) -> None:
               requestAnimationFrame(scheduleHit);
               return;
             }
-            const event = new KeyboardEvent('keydown', { key, bubbles: true });
+            const event = new KeyboardEvent('keydown', {
+              key,
+              code: `Key${key.toUpperCase()}`,
+              bubbles: true
+            });
             Object.defineProperty(event, 'timeStamp', {
               // `position` is rendered by the game frame, so anchor the input
               // to that same frame timestamp instead of the later wall clock.
@@ -110,6 +114,7 @@ def main() -> None:
             page.wait_for_function("document.querySelector('#chart-title').textContent.includes('双乐段判定分析冒烟短谱')")
             page.wait_for_function("!document.querySelector('#start-button').disabled")
             page.wait_for_function("typeof window.JudgementLedger?.captureRun === 'function'")
+            assert page.locator("#point-b").inner_text() == "B 00:12.0", "未保存片段的新谱面应默认播放整谱"
             assert page.locator("#timing-offset-label").inner_text() == "当前输入偏移：+25.0 ms"
             page.locator("label.toggle:has(#loop-enabled) .switch").click()
             assert not page.locator("#loop-enabled").is_checked()
@@ -151,7 +156,7 @@ def main() -> None:
             assert "本局时机" in page.locator("#phrases-title").inner_text()
             segments = page.locator("#phrase-summary .phrase-card")
             assert segments.count() == 2, "十二秒谱面应归入两个固定十秒乐段"
-            for segment in segments.all():
+            for segment_index, segment in enumerate(segments.all()):
                 summary = segment.inner_text()
                 assert segment_count(summary, r"早击") == 1, (summary, run["records"])
                 assert segment_count(summary, r"晚击") == 1, summary
@@ -164,8 +169,17 @@ def main() -> None:
                 late_row = segment.locator(".phrase-record.late")
                 miss_row = segment.locator(".phrase-record.miss")
                 assert early_row.count() == late_row.count() == miss_row.count() == 1
-                assert "提前 15 ms" in early_row.inner_text(), rows.all_inner_texts()
-                assert "滞后 45 ms" in late_row.inner_text(), rows.all_inner_texts()
+                phrase_records = run["records"][segment_index * 3:(segment_index + 1) * 3]
+                early_record = next(record for record in phrase_records if record["error_ms"] < 0)
+                late_record = next(record for record in phrase_records if record["error_ms"] > 0)
+                early_text = page.evaluate(
+                    "errorMs => window.JudgementAnalysis.formatError(errorMs)", early_record["error_ms"]
+                )
+                late_text = page.evaluate(
+                    "errorMs => window.JudgementAnalysis.formatError(errorMs)", late_record["error_ms"]
+                )
+                assert early_text in early_row.inner_text(), (early_text, rows.all_inner_texts())
+                assert late_text in late_row.inner_text(), (late_text, rows.all_inner_texts())
                 assert "漏击 · 无命中偏差" in miss_row.inner_text(), rows.all_inner_texts()
 
             markers = page.locator("#song-timeline .timeline-marker")

@@ -403,10 +403,10 @@ pub struct TimingPoint {
 }
 impl TimingPoint {
     pub fn bpm(&self) -> Option<f64> {
-        (self.uninherited && self.beat_length > 0.0).then(|| 60000.0 / self.beat_length)
+        (self.uninherited && self.beat_length > 0.0).then_some(60000.0 / self.beat_length)
     }
     pub fn sv(&self) -> Option<f64> {
-        (!self.uninherited && self.beat_length < 0.0).then(|| -100.0 / self.beat_length)
+        (!self.uninherited && self.beat_length < 0.0).then_some(-100.0 / self.beat_length)
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -978,6 +978,27 @@ mod tests {
         assert_eq!(c.hit_objects[1].end_time, 900);
         assert_eq!(c.timing_points[0].bpm(), Some(120.));
         assert_eq!(c.timing_points[1].sv(), Some(2.));
+    }
+    #[test]
+    fn timing_point_conversions_preserve_optional_values() {
+        for (uninherited, beat_length, expected_bpm, expected_sv) in [
+            (true, 500.0, Some(120.0), None),
+            (false, -50.0, None, Some(2.0)),
+            (false, 500.0, None, None),
+            (true, -50.0, None, None),
+            (true, 0.0, None, None),
+            (false, -0.0, None, None),
+            (true, f64::NAN, None, None),
+            (false, f64::NAN, None, None),
+        ] {
+            let point = TimingPoint {
+                time: 0.0,
+                beat_length,
+                uninherited,
+            };
+            assert_eq!(point.bpm(), expected_bpm, "{point:?}");
+            assert_eq!(point.sv(), expected_sv, "{point:?}");
+        }
     }
     #[test]
     fn reports_duplicate_malformed_and_bad_hold_with_locations() {
